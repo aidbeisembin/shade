@@ -32,9 +32,9 @@ import { TranscriptSettings } from '@/components/TranscriptSettings';
 import { SummaryModelSettings } from '@/components/SummaryModelSettings';
 import { BetaSettings } from '@/components/BetaSettings';
 import { LANGS, setLang, useLang, type Lang } from '@/shade/lib/lang';
-import { LanguageHint, LanguageSelect } from '@/shade/components/LanguageSelect';
+import { OtherLangSelect, useOtherLangVisible, VariantHint, VariantSelect } from '@/shade/components/SpeechVariantSelect';
 import { SpeechWords } from '@/shade/components/SpeechWords';
-import { SpeechEngineNotice } from '@/shade/components/SpeechEngineNotice';
+import { GIGAAM_PROVIDER } from '@/shade/lib/speech-variant';
 import { FeedbackMorph } from '@/shade/components/feedback/FeedbackMorph';
 import { LicensesDialog } from '@/shade/components/LicensesDialog';
 import { setAskEnabled, useAskEnabled } from '@/shade/lib/feedback/store';
@@ -239,19 +239,51 @@ function FeedbackRows() {
   );
 }
 
-/** Вкладка «Распознавание»: язык встреч и частые слова над моделями оригинала. */
+/**
+ * Вкладка «Распознавание»: вариант языка встреч и частые слова; ручной выбор движка и модели
+ * (секция оригинала) свёрнут в «Дополнительно».
+ */
 function SpeechTab() {
   useLang();
+  const otherLang = useOtherLangVisible();
   return (
     <div className="flex flex-col gap-8">
       <Section title={t('speechSectionTitle')}>
-        <SpeechEngineNotice />
-        <Row title={t('speechLangTitle')} hint={<LanguageHint />} wide>
-          <LanguageSelect />
+        <Row title={t('speechLangTitle')} hint={<VariantHint />} wide>
+          <VariantSelect />
         </Row>
+        {otherLang && (
+          <Row title={t('variantOtherLangTitle')} hint={t('variantOtherLangHint')} wide>
+            <OtherLangSelect />
+          </Row>
+        )}
         <SpeechWords />
       </Section>
     </div>
+  );
+}
+
+/** «Дополнительно»: выбор модели оригинала (Whisper любого размера, Parakeet), по кнопке. */
+function AdvancedSpeech() {
+  useLang();
+  const { transcriptModelConfig, setTranscriptModelConfig } = useConfig();
+  const [open, setOpen] = useState(false);
+  const gigaam = (transcriptModelConfig?.provider as string | undefined) === GIGAAM_PROVIDER;
+  return (
+    <Section title={t('speechAdvancedTitle')}>
+      <Row title={t('speechAdvancedRow')} hint={gigaam ? t('speechAdvancedGigaam') : t('speechAdvancedHint')}>
+        <Button variant="outline" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          {open ? t('speechAdvancedHide') : t('speechAdvancedShow')}
+        </Button>
+      </Row>
+      {open && (
+        <div className="shade-nest">
+          <Legacy>
+            <TranscriptSettings transcriptModelConfig={transcriptModelConfig} setTranscriptModelConfig={setTranscriptModelConfig} />
+          </Legacy>
+        </div>
+      )}
+    </Section>
   );
 }
 
@@ -312,7 +344,6 @@ function SettingsContent() {
   useLang();
   const params = useSearchParams();
   const router = useRouter();
-  const { transcriptModelConfig, setTranscriptModelConfig } = useConfig();
   const fromUrl = params.get('tab');
   const initial = TABS.some((tab) => tab.value === fromUrl) ? (fromUrl as TabValue) : 'general';
   const [tab, setTab] = useState<TabValue>(initial);
@@ -364,12 +395,7 @@ function SettingsContent() {
       </TabsContent>
       <TabsContent value="transcription" className={TAB}>
         <SpeechTab />
-        <LegacyTile title={t('settingsTranscription')}>
-          <TranscriptSettings
-            transcriptModelConfig={transcriptModelConfig}
-            setTranscriptModelConfig={setTranscriptModelConfig}
-          />
-        </LegacyTile>
+        <AdvancedSpeech />
       </TabsContent>
       <TabsContent value="summary" className={TAB}>
         {/* shade-no-autosummary: переключатель «Итоги автоматически» скрыт, Shade делает итоги только по кнопке */}

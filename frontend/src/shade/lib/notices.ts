@@ -27,6 +27,7 @@ export interface Notice {
 export const NOTICE_TEXT: Record<string, StringKey> = {
   core: 'noticeCore',
   kokonut: 'noticeKokonut',
+  gigaam: 'noticeGigaam',
 };
 
 const ID_RE = /^<!--\s*notice:\s*([a-z0-9-]+)\s*-->\s*$/;

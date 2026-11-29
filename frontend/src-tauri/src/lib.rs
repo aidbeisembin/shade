@@ -48,6 +48,7 @@ pub mod ollama;
 pub mod onboarding;
 pub mod openai;
 pub mod anthropic;
+pub mod gigaam_engine;
 pub mod groq;
 pub mod openrouter;
 pub mod parakeet_engine;
@@ -605,6 +606,13 @@ pub fn run() {
                 }
             });
 
+            // GigaAM: тот же каталог моделей, что у Parakeet (папка models/gigaam)
+            tauri::async_runtime::spawn(async {
+                if let Err(e) = gigaam_engine::commands::gigaam_init().await {
+                    log::error!("Failed to initialize GigaAM engine on startup: {}", e);
+                }
+            });
+
             // Initialize ModelManager for summary engine (async, non-blocking)
             let app_handle_for_model_manager = _app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -696,6 +704,13 @@ pub fn run() {
             parakeet_engine::commands::parakeet_cancel_download,
             parakeet_engine::commands::parakeet_delete_corrupted_model,
             parakeet_engine::commands::open_parakeet_models_folder,
+            // GigaAM (русский, ONNX): загрузка и обзор модели
+            gigaam_engine::commands::gigaam_init,
+            gigaam_engine::commands::gigaam_get_available_models,
+            gigaam_engine::commands::gigaam_has_available_models,
+            gigaam_engine::commands::gigaam_download_model,
+            gigaam_engine::commands::gigaam_cancel_download,
+            gigaam_engine::commands::gigaam_delete_corrupted_model,
             // Parallel processing commands
             whisper_engine::parallel_commands::initialize_parallel_processor,
             whisper_engine::parallel_commands::start_parallel_processing,

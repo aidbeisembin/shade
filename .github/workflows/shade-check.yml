@@ -78,8 +78,8 @@ jobs:
     name: core (macOS, ffmpeg, Parakeet)
     # Ядро собирается на macOS: build.rs скачивает закреплённый ffmpeg, сверяет SHA-256 архива
     # и бинарника и запускает ffmpeg -version; затем тесты загрузки модели Parakeet (источник,
-    # суммы, повреждённый файл, недоступный источник, уже скачанная модель) и нарезки живой
-    # записи на куски (VAD). Репозиторий
+    # суммы, повреждённый файл, недоступный источник, уже скачанная модель), нарезки живой
+    # записи на куски (VAD), GigaAM и выбора движка. Репозиторий
     # публичный, раннер macOS бесплатный. Решение: docs/case/decisions.md, 2026-11-17.
     runs-on: macos-15
     timeout-minutes: 60
@@ -111,6 +111,31 @@ jobs:
         env:
           CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
         run: cargo test -p shade --lib -- audio::vad audio::pipeline::tests
+
+      # GigaAM (русский): каталог, отказ модели (нет, повреждена, ядро не загрузило), разбор куска
+      # длиннее 25 с, жадный RNN-T, признаки звука против эталона onnx-asr, и сверка текста с
+      # onnx-asr на открытых записях (tests/fixtures/gigaam). Модель (226 МБ) качает штатный
+      # загрузчик ядра с суммами SHA-256, закреплена на коммите Hugging Face: ключ кэша тот же коммит.
+      # Без модели тесты сверки в CI падают (SHADE_REQUIRE_GIGAAM=1). Таблица: docs/isolation.md, раздел 13.
+      - name: GigaAM model cache
+        uses: actions/cache@v4
+        with:
+          path: ~/gigaam-models
+          key: gigaam-v3-e2e-rnnt-322c3b29492673eb7d0b434bfa9dfb8653e34d02
+
+      - name: GigaAM model (cargo test ... fetch_pinned_model_for_ci -- --ignored)
+        env:
+          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
+        run: |
+          mkdir -p ~/gigaam-models
+          SHADE_GIGAAM_MODELS_ROOT=~/gigaam-models cargo test -p shade --lib gigaam_engine::tests::fetch_pinned_model_for_ci -- --ignored
+
+      - name: GigaAM and engine choice (cargo test -p shade --lib -- gigaam_engine audio::transcription::engine audio::retranscription)
+        env:
+          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
+          SHADE_REQUIRE_GIGAAM: '1'
+        run: |
+          SHADE_GIGAAM_MODEL_DIR=~/gigaam-models/gigaam/gigaam-v3-e2e-rnnt cargo test -p shade --lib -- gigaam_engine audio::transcription::engine audio::retranscription
 
       - name: Pinned ffmpeg is the one in the build
         working-directory: frontend/src-tauri

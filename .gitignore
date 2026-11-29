@@ -47,6 +47,9 @@ next-env.d.ts
 
 # Audio files
 *.wav
+# Исключение: открытые записи для сверки GigaAM с эталоном (LibriVox, общественное достояние,
+# THIRD_PARTY_NOTICES.md). Реальные встречи в репозиторий не кладутся
+!frontend/src-tauri/tests/fixtures/gigaam/*.wav
 
 # Large media files
 docs/demo.mov

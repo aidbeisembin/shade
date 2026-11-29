@@ -283,9 +283,67 @@ const EXACT: Record<string, string> = {
   'Meeting title cannot be empty': 'Название не может быть пустым',
   'Transcript copied to clipboard': 'Транскрипт скопирован',
   'You are running the latest version': 'Установлена последняя версия',
+
+  // ---------- модели Whisper в «Дополнительно» (lib/whisper.ts оригинала) ----------
+  // Карточка модели: «{точность} accuracy», «{скорость} processing» отдельными узлами текста
+  accuracy: 'точность',
+  processing: 'скорость',
+  High: 'Высокая',
+  Good: 'Хорошая',
+  Decent: 'Приемлемая',
+  'Very Fast': 'Очень высокая',
+  Fast: 'Высокая',
+  Medium: 'Средняя',
+  Slow: 'Низкая',
+  // Значок сжатия модели
+  'Full Precision': 'Без сжатия',
+  'Balanced+': 'Сжатая+',
+  Balanced: 'Сжатая',
+  Standard: 'Обычная',
+  // Описания моделей (config.rs ядра, whisper.ts)
+  'Highest accuracy, best for important meetings. Slower processing.': 'Самая точная, для важных встреч. Работает медленнее',
+  'Best accuracy with improved speed.': 'Высокая точность и скорость',
+  'Balanced accuracy and speed. Good for most use cases.': 'Баланс точности и скорости, подходит для большинства встреч',
+  'Fast processing with good quality. Great for quick transcription.': 'Быстрая, хорошее качество',
+  'Good balance of speed and accuracy.': 'Баланс скорости и точности',
+  'Fastest processing, good for real-time use.': 'Самая быстрая, для работы в реальном времени',
+  'Quantized tiny model, ~50% faster processing.': 'Сжатая tiny, быстрее примерно в полтора раза',
+  'Quantized base model, good speed/accuracy balance.': 'Сжатая base, баланс скорости и точности',
+  'Quantized small model, faster than f16 version.': 'Сжатая small, быстрее несжатой',
+  'Quantized medium model, professional quality with better speed.': 'Сжатая medium, высокое качество и скорость выше',
+  'Quantized large turbo model, best balance.': 'Сжатая large turbo, лучший баланс',
+  'Quantized large model, best balance of speed and accuracy.': 'Сжатая large, лучший баланс скорости и точности',
 };
 
-const PATTERNS: Array<[RegExp, (...m: string[]) => string]> = [
+/** Подпись модели Whisper «скорость • особенность» (getModelTagline оригинала). */
+const TAGLINE_SPEED: Record<string, string> = {
+  'Real time': 'В реальном времени',
+  'Fast processing': 'Быстрая',
+  'Moderate speed': 'Средняя скорость',
+  'Slower processing': 'Медленнее',
+};
+const TAGLINE_FEATURE: Record<string, string> = {
+  'Most accurate': 'самая точная',
+  'Best accuracy with speed': 'высокая точность и скорость',
+  'Professional quality': 'высокое качество',
+  'Balanced quality': 'сбалансированное качество',
+  'Good accuracy': 'хорошая точность',
+  'Fastest option': 'самая быстрая',
+};
+const TAGLINE_SUFFIX: Record<string, string> = { optimized: 'сжатая', 'ultra fast': 'очень быстрая' };
+
+function tagline(speed: string, feature: string): string | null {
+  const [base, suffix] = feature.split(/, (.+)/);
+  const s = TAGLINE_SPEED[speed];
+  const f = TAGLINE_FEATURE[base];
+  if (!s || !f) return null;
+  if (!suffix) return `${s} • ${f}`;
+  const extra = TAGLINE_SUFFIX[suffix];
+  return extra ? `${s} • ${f}, ${extra}` : null;
+}
+
+const PATTERNS: Array<[RegExp, (...m: string[]) => string | null]> = [
+  [/^(Real time|Fast processing|Moderate speed|Slower processing) • (.+)$/, (_, sp, f) => tagline(sp, f)],
   [/^Supported formats: (.+)$/, (_, f) => `Подходят: ${f}`],
   [/^Using (.+) for transcription$/, (_, n) => `Выбрана модель: ${translate(n) ?? n}`],
   [/^Downloading (.+)\.\.\.$/, (_, n) => `Скачиваем ${n}…`],
@@ -331,7 +389,10 @@ export function translate(text: string): string | null {
   if (key in EXACT) return EXACT[key];
   for (const [re, fn] of PATTERNS) {
     const m = key.match(re);
-    if (m) return fn(...m);
+    if (m) {
+      const out = fn(...m);
+      if (out != null) return out;
+    }
   }
   return null;
 }
