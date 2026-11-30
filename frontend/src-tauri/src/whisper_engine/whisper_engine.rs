@@ -70,11 +70,65 @@ pub(crate) fn whisper_lang_params<'a>(lang: &'a WhisperLang, chunk_lang: Option<
 /// тишиной до `MIN_PIECE_SAMPLES`.
 pub(crate) const MIN_PIECE_SAMPLES: usize = 16_000 * 12 / 10;
 
-pub(crate) fn pad_short_piece(mut audio: Vec<f32>) -> Vec<f32> {
-    if !audio.is_empty() && audio.len() < MIN_PIECE_SAMPLES {
+/// Когда дополнять короткий кусок тишиной: всегда, никогда (как до «Русского и английского») или
+/// только если VAD уверенно слышит в нём речь. Выбрано замером на шуме (`pad_tests.rs`, описание PR).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PadPolicy {
+    Always,
+    Never,
+    IfSpeech,
+}
+
+pub(crate) const PAD_POLICY: PadPolicy = PadPolicy::Always;
+
+/// Речь в коротком куске, по которой VAD считается уверенным: столько же, сколько VAD требует от
+/// отрезка речи (`min_speech_time` в audio/vad.rs).
+pub(crate) const PAD_MIN_SPEECH_MS: usize = 250;
+
+/// Только для замера: правило вместо `PAD_POLICY` (0: нет, 1: Always, 2: Never, 3: IfSpeech).
+#[cfg(test)]
+pub(crate) static PAD_OVERRIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn pad_policy() -> PadPolicy {
+    #[cfg(test)]
+    match PAD_OVERRIDE.load(std::sync::atomic::Ordering::SeqCst) {
+        1 => return PadPolicy::Always,
+        2 => return PadPolicy::Never,
+        3 => return PadPolicy::IfSpeech,
+        _ => {}
+    }
+    PAD_POLICY
+}
+
+pub(crate) fn pad_short_piece(audio: Vec<f32>) -> Vec<f32> {
+    pad_with(audio, pad_policy())
+}
+
+pub(crate) fn pad_with(mut audio: Vec<f32>, policy: PadPolicy) -> Vec<f32> {
+    if audio.is_empty() || audio.len() >= MIN_PIECE_SAMPLES {
+        return audio;
+    }
+    let pad = match policy {
+        PadPolicy::Always => true,
+        PadPolicy::Never => false,
+        PadPolicy::IfSpeech => vad_hears_speech(&audio),
+    };
+    if pad {
         audio.resize(MIN_PIECE_SAMPLES, 0.0);
     }
     audio
+}
+
+/// VAD (Silero) находит в куске речь не короче `PAD_MIN_SPEECH_MS`. Ошибка VAD: считается речью,
+/// кусок дополняется (при сомнении слово не теряем).
+pub(crate) fn vad_hears_speech(audio: &[f32]) -> bool {
+    match crate::audio::vad::get_speech_chunks(audio, 400) {
+        Ok(segments) => segments.iter().map(|s| s.samples.len()).sum::<usize>() >= 16 * PAD_MIN_SPEECH_MS,
+        Err(e) => {
+            log::warn!("[shade] short piece: VAD failed ({e}), padding anyway");
+            true
+        }
+    }
 }
 
 pub(crate) fn is_download_cancelled(error: &anyhow::Error) -> bool {

@@ -143,7 +143,7 @@ pub fn detect_ctx(parts: &[Range<usize>]) -> usize {
 /// состоянии (`audio_ctx`), отдельной настройки нет. Поэтому один холостой проход по секунде
 /// тишины с нужным `audio_ctx`; на распознавание текста это состояние не идёт. Не вышло: окно
 /// полное, как раньше (медленнее, но верно).
-fn shrink_encoder(state: &mut WhisperState, ctx: usize) -> bool {
+pub(crate) fn shrink_encoder(state: &mut WhisperState, ctx: usize) -> bool {
     let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     p.set_language(Some("en"));
     p.set_audio_ctx(ctx as i32);

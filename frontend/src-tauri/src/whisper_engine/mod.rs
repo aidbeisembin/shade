@@ -5,8 +5,13 @@ pub mod system_monitor;
 pub mod parallel_processor;
 pub mod parallel_commands;
 pub mod ru_en;
+pub mod lang_guard;
 #[cfg(test)]
 mod ru_en_tests;
+#[cfg(test)]
+mod lang_guard_tests;
+#[cfg(test)]
+mod pad_tests;
 // pub mod stderr_suppressor;
 
 pub use whisper_engine::*;
