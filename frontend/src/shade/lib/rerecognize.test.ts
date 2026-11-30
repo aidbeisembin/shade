@@ -24,6 +24,7 @@ describe('«Распознать заново»: отказы и их слова
   });
   it('занято, пустой результат, всё остальное', () => {
     expect(classifyFailure('Retranscription already in progress')).toBe('busy');
+    expect(classifyFailure('Recording in progress, retranscription not started')).toBe('recording');
     expect(classifyFailure('No text recognized, old transcript kept')).toBe('no-text');
     expect(classifyFailure('No speech detected in audio file')).toBe('no-text');
     expect(classifyFailure('Decode task panicked: boom')).toBe('failed');

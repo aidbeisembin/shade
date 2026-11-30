@@ -4,8 +4,15 @@ import { invoke } from '@tauri-apps/api/core';
 import { corner } from './corner';
 import { obtainSpeechModel } from './speech-model';
 import { subscribe } from './tauri-events';
-import { ENGLISH_CARD_ID, type EnglishCard, type EnglishDeps } from './english-heard';
+import { ENGLISH_CARD_ID, isAutoRerecognizing, type EnglishCard, type EnglishDeps } from './english-heard';
+import { startSummary, summaryToMarkdown } from './meeting';
+import { summaryKindOf, type SummaryReply } from './summary-kind';
+import { isTrashed, onTrashChange } from './meeting-trash';
+import { shadeToast } from './toasts';
 import { t } from '@/shade/strings';
+
+/** Как часто спрашивать ядро, кончилась ли запись. */
+const IDLE_POLL_MS = 3000;
 
 /** Событие окна: текст встречи заменён не окном «Распознать заново» (MeetingDetails перечитывает). */
 export const TRANSCRIPT_REPLACED_EVENT = 'shade:transcript-replaced';
@@ -19,11 +26,12 @@ function show(card: EnglishCard) {
       corner.show({
         id: ENGLISH_CARD_ID,
         timeout: null,
-        view: { icon: 'progress', title: t('enHeardWorkingTitle'), hint: t(card.step === 'download' ? 'enHeardDownloading' : 'enHeardRerecognizing'), closable: false },
+        view: { icon: 'progress', title: t('enHeardWorkingTitle'), hint: t(card.step === 'download' ? 'enHeardDownloading' : card.step === 'wait' ? 'enHeardWaiting' : 'enHeardRerecognizing'), closable: false },
       });
       return;
     case 'done':
-      // Без срока: «Вернуть» нужно, пока человек не посмотрел текст
+      // Без срока: «Вернуть» нужно, пока человек не посмотрел текст. Снимается, когда текст встречи
+      // заменили ещё раз или встреча ушла в корзину (english-heard.ts, watchStale)
       corner.show({
         id: ENGLISH_CARD_ID,
         timeout: null,
@@ -44,7 +52,7 @@ function show(card: EnglishCard) {
       });
       return;
     case 'reverted':
-      corner.show({ id: ENGLISH_CARD_ID, view: { icon: 'done', title: t('enHeardRevertedTitle'), hint: t('enHeardRevertedHint') } });
+      corner.show({ id: ENGLISH_CARD_ID, view: { icon: 'done', title: t('enHeardRevertedTitle') } });
       return;
     case 'revert-failed':
       corner.show({
@@ -76,27 +84,86 @@ function rerecognize(args: { meetingId: string; meetingFolderPath: string; langu
   });
 }
 
+/** Дождаться конца записи: ядро знает о ней точнее окна (команда is_recording). */
+async function waitIdle(onWait: () => void) {
+  let told = false;
+  for (;;) {
+    const recording = await invoke<boolean>('is_recording').catch(() => false);
+    if (!recording) return;
+    if (!told) {
+      told = true;
+      onWait();
+    }
+    await new Promise((r) => setTimeout(r, IDLE_POLL_MS));
+  }
+}
+
+/** Снять «Вернуть», если текст встречи заменили ещё раз не этим переходом или встречу убрали в корзину. */
+function watchStale(meetingId: string, onStale: (why: 'rerecognized' | 'trashed') => void) {
+  let done = false;
+  const offs: (() => void)[] = [];
+  const fire = (why: 'rerecognized' | 'trashed') => {
+    if (done) return;
+    done = true;
+    offs.forEach((off) => off());
+    onStale(why);
+  };
+  offs.push(
+    subscribe<{ meeting_id?: string }>('retranscription-complete', (e) => {
+      if (e.payload?.meeting_id === meetingId && !isAutoRerecognizing(meetingId)) fire('rerecognized');
+    }),
+    onTrashChange(() => {
+      if (isTrashed(meetingId)) fire('trashed');
+    }),
+  );
+  return () => {
+    done = true;
+    offs.forEach((off) => off());
+  };
+}
+
+async function rebuildSummary(meetingId: string) {
+  await startSummary(meetingId);
+}
+
 export const englishDeps: EnglishDeps = {
   obtain: (spec) => obtainSpeechModel(spec),
+  waitIdle,
   rerecognize,
   restore: async (meetingId, folder) => {
     await invoke('restore_previous_transcript_command', { meetingId, meetingFolderPath: folder });
   },
+  summaryKind: async (meetingId) => summaryKindOf(await invoke<SummaryReply | null>('api_get_summary', { meetingId }), summaryToMarkdown),
+  rebuildSummary,
+  // То же предложение, что после ручного «Распознать заново» (RerecognizeDialog)
+  offerSummary: (meetingId) =>
+    shadeToast.success(t('rerecDone'), {
+      description: t('rerecDoneSummary'),
+      action: {
+        label: t('rerecUpdateSummary'),
+        onClick: () =>
+          void rebuildSummary(meetingId)
+            .then(() => englishDeps.replaced(meetingId))
+            .catch((error) => log('итоги не запустились', error)),
+      },
+    }),
+  watchStale,
   show,
+  hide: () => corner.dismiss(ENGLISH_CARD_ID),
   replaced: (meetingId) => window.dispatchEvent(new CustomEvent(TRANSCRIPT_REPLACED_EVENT, { detail: { meetingId } })),
   log,
 };
 
 /**
  * Только в разработке: карточка без настоящей записи для снимков.
- * ?english=download|rerec|done|offline|error|reverted|revert-failed (язык: ?lang=…).
+ * ?english=download|wait|rerec|done|offline|error|reverted|revert-failed (язык: ?lang=…).
  */
 export function previewEnglishCard(): boolean {
   if (process.env.NODE_ENV !== 'development' || typeof window === 'undefined') return false;
   const kind = new URLSearchParams(window.location.search).get('english');
   const noop = () => undefined;
   const card: EnglishCard | null =
-    kind === 'download' || kind === 'rerec'
+    kind === 'download' || kind === 'wait' || kind === 'rerec'
       ? { kind: 'working', step: kind }
       : kind === 'done'
         ? { kind: 'done', revert: () => show({ kind: 'reverted' }) }

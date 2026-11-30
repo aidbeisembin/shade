@@ -144,6 +144,13 @@ jobs:
         # 1,5 ГБ в CI не качается, их прогон на Mac и вывод в PR (docs/dev.md)
         run: cargo test -p shade --lib -- audio::transcript_quality whisper_engine::ru_en whisper_engine::lang_guard
 
+      - name: Whisper model download and engine (cargo test -p shade --lib -- whisper_engine::whisper_engine::tests)
+        env:
+          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
+        # Загрузка модели Whisper (User-Agent, проверка заголовка и размера) на локальном сервере, без сети.
+        # Раньше не гонялись: тест User-Agent ждал «Shade/» в строке нижнего регистра и не мог пройти
+        run: cargo test -p shade --lib -- whisper_engine::whisper_engine::tests
+
       - name: Pinned ffmpeg is the one in the build
         working-directory: frontend/src-tauri
         run: |

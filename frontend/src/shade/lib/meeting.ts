@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import type { BlockNoteBlock, Transcript } from '@/types';
+import { PROCESSING } from './summary-kind';
 import {
   detectAndCacheSummaryLanguage,
   readCachedDetectedSummaryLanguage,
@@ -364,7 +365,6 @@ export type MeetingState =
   | { kind: 'ready'; meta: MeetingMetadata };
 
 const PAGE = 200;
-const PROCESSING = ['processing', 'pending', 'started', 'running', 'summarizing', 'regenerating'];
 
 function summaryStateFrom(res: SummaryResponse | null): SummaryState {
   if (!res) return { kind: 'empty' };
@@ -384,6 +384,56 @@ function summaryStateFrom(res: SummaryResponse | null): SummaryState {
 
 function isNotFound(error: unknown) {
   return String(error).toLowerCase().includes('not found');
+}
+
+/** Весь текст встречи из ядра страницами (без открытой страницы встречи). */
+export async function loadAllSegments(meetingId: string): Promise<Segment[]> {
+  const all: Transcript[] = [];
+  let from = 0;
+  for (;;) {
+    const page = await invoke<TranscriptPage>('api_get_meeting_transcripts', { meetingId, limit: 1000, offset: from });
+    all.push(...(page.transcripts ?? []));
+    from += page.transcripts?.length ?? 0;
+    if (!page.has_more || !page.transcripts?.length) break;
+  }
+  return all.map(toSegment);
+}
+
+/**
+ * Запустить сборку итогов в ядре: страница встречи («Подвести итоги») и пересборка после
+ * «Услышан английский» (english-heard.ts). Готовность ядро сообщает статусом api_get_summary.
+ */
+export async function startSummary(meetingId: string, segments?: Segment[]): Promise<void> {
+  const all = segments ?? (await loadAllSegments(meetingId));
+  const texts = all.map((s) => (s.speaker ? `${s.speaker}: ${s.text}` : s.text));
+  const text = texts.join('\n');
+  if (!text.trim()) throw new Error(t('errNoTranscriptText'));
+
+  const config = await invoke<{ provider?: string; model?: string } | null>('api_get_model_config');
+  if (!config?.provider || !config?.model) throw new Error('model not configured');
+
+  let summaryLanguage: string | null = null;
+  try {
+    summaryLanguage =
+      (await readMeetingSummaryLanguage(meetingId)).language ??
+      (await readCachedDetectedSummaryLanguage(meetingId)) ??
+      (await detectAndCacheSummaryLanguage(meetingId, texts)).language ??
+      null;
+  } catch {
+    summaryLanguage = null; // ядро выберет язык само
+  }
+
+  await invoke('api_process_transcript', {
+    text,
+    model: config.provider,
+    modelName: config.model,
+    meetingId,
+    chunkSize: 40000,
+    overlap: 1000,
+    customPrompt: '',
+    templateId: 'standard_meeting',
+    summaryLanguage,
+  });
 }
 
 export function useMeeting(meetingId: string | null) {
@@ -502,15 +552,7 @@ export function useMeeting(meetingId: string | null) {
   const loadAll = useCallback(async (): Promise<Segment[]> => {
     if (!meetingId) return [];
     if (!hasMore) return segments;
-    const all: Transcript[] = [];
-    let from = 0;
-    for (;;) {
-      const page = await invoke<TranscriptPage>('api_get_meeting_transcripts', { meetingId, limit: 1000, offset: from });
-      all.push(...(page.transcripts ?? []));
-      from += page.transcripts?.length ?? 0;
-      if (!page.has_more || !page.transcripts?.length) break;
-    }
-    return all.map(toSegment);
+    return loadAllSegments(meetingId);
   }, [meetingId, hasMore, segments]);
 
   const generateSummary = useCallback(async () => {
@@ -518,36 +560,7 @@ export function useMeeting(meetingId: string | null) {
     const req = request.current;
     setSummary({ kind: 'processing' });
     try {
-      const all = await loadAll();
-      const texts = all.map((s) => (s.speaker ? `${s.speaker}: ${s.text}` : s.text));
-      const text = texts.join('\n');
-      if (!text.trim()) throw new Error(t('errNoTranscriptText'));
-
-      const config = await invoke<{ provider?: string; model?: string } | null>('api_get_model_config');
-      if (!config?.provider || !config?.model) throw new Error('model not configured');
-
-      let summaryLanguage: string | null = null;
-      try {
-        summaryLanguage =
-          (await readMeetingSummaryLanguage(meetingId)).language ??
-          (await readCachedDetectedSummaryLanguage(meetingId)) ??
-          (await detectAndCacheSummaryLanguage(meetingId, texts)).language ??
-          null;
-      } catch {
-        summaryLanguage = null; // ядро выберет язык само
-      }
-
-      await invoke('api_process_transcript', {
-        text,
-        model: config.provider,
-        modelName: config.model,
-        meetingId,
-        chunkSize: 40000,
-        overlap: 1000,
-        customPrompt: '',
-        templateId: 'standard_meeting',
-        summaryLanguage,
-      });
+      await startSummary(meetingId, await loadAll());
       if (req !== request.current) return;
       stopPolling();
       poll.current = setTimeout(() => void fetchSummary(meetingId, req), 1500);

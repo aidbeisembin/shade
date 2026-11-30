@@ -959,6 +959,20 @@ pub struct RetranscriptionStarted {
     pub message: String,
 }
 
+/// Shade: текст отказа ядра, если начинать нельзя. Слова ищет `classifyFailure` в lib/rerecognize.ts.
+pub(crate) const REFUSAL_RECORDING: &str = "Recording in progress, retranscription not started";
+pub(crate) const REFUSAL_BUSY: &str = "Retranscription already in progress";
+
+pub(crate) fn retranscription_refusal(recording: bool, in_progress: bool) -> Option<&'static str> {
+    if recording {
+        Some(REFUSAL_RECORDING)
+    } else if in_progress {
+        Some(REFUSAL_BUSY)
+    } else {
+        None
+    }
+}
+
 // Start retranscription (Beta gated using configContext.betaFeatures)
 #[tauri::command]
 pub async fn start_retranscription_command<R: Runtime>(
@@ -970,9 +984,15 @@ pub async fn start_retranscription_command<R: Runtime>(
     provider: Option<String>,
 ) -> Result<RetranscriptionStarted, String> {
 
+    // Shade: во время записи не начинаем. Живое распознавание и перераспознавание вместе делят
+    // процессор и память, запись может потерять куски. Интерфейс ждёт конца записи сам
+    // (lib/english-heard.ts), ручное окно показывает понятную ошибку (lib/rerecognize.ts).
     // Check if retranscription is already in progress (guard will be acquired in start_retranscription)
-    if RETRANSCRIPTION_IN_PROGRESS.load(Ordering::SeqCst) {
-        return Err("Retranscription already in progress".to_string());
+    if let Some(refusal) = retranscription_refusal(
+        crate::audio::recording_commands::is_recording_sync(),
+        RETRANSCRIPTION_IN_PROGRESS.load(Ordering::SeqCst),
+    ) {
+        return Err(refusal.to_string());
     }
 
     // Clone values for the spawned task
@@ -1240,6 +1260,18 @@ mod tests {
 #[cfg(test)]
 mod shade_tests {
     use super::*;
+
+    #[test]
+    fn retranscription_is_refused_while_recording() {
+        // Запись важнее: во время неё не начинаем, даже если перераспознавание свободно
+        assert_eq!(retranscription_refusal(true, false), Some(REFUSAL_RECORDING));
+        assert_eq!(retranscription_refusal(true, true), Some(REFUSAL_RECORDING));
+        assert_eq!(retranscription_refusal(false, true), Some(REFUSAL_BUSY));
+        assert_eq!(retranscription_refusal(false, false), None);
+        // Слова, по которым интерфейс узнаёт отказ (lib/rerecognize.ts, classifyFailure)
+        assert!(REFUSAL_RECORDING.to_lowercase().contains("recording in progress"));
+        assert!(REFUSAL_BUSY.to_lowercase().contains("already in progress"));
+    }
     use crate::api::TranscriptSegment;
     use crate::database::manager::DatabaseManager;
     use tempfile::TempDir;

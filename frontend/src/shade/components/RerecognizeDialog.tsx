@@ -264,20 +264,28 @@ export function RerecognizeDialog({ open, onOpenChange, meetingId, folderPath, h
           </>
         )}
 
-        {(phase === 'stopped' || phase === 'busy' || phase === 'no-text' || phase === 'failed') && (
+        {(phase === 'stopped' || phase === 'recording' || phase === 'busy' || phase === 'no-text' || phase === 'failed') && (
           <>
             <DialogTitle className="flex items-center gap-2">
               <Warning aria-hidden className="size-5 shrink-0" />
               {phase === 'stopped'
                 ? t('rerecStopped')
-                : phase === 'busy'
-                  ? t('rerecBusy')
-                  : phase === 'no-text'
-                    ? t('rerecNoText')
-                    : t('rerecFailed')}
+                : phase === 'recording'
+                  ? t('rerecRecording')
+                  : phase === 'busy'
+                    ? t('rerecBusy')
+                    : phase === 'no-text'
+                      ? t('rerecNoText')
+                      : t('rerecFailed')}
             </DialogTitle>
             <DialogDescription>
-              {phase === 'stopped' ? t('rerecFailedHint') : phase === 'busy' ? t('rerecBusyHint') : phase === 'no-text' ? t('rerecNoTextHint') : t('rerecFailedHint')}
+              {phase === 'recording'
+                ? t('rerecRecordingHint')
+                : phase === 'busy'
+                  ? t('rerecBusyHint')
+                  : phase === 'no-text'
+                    ? t('rerecNoTextHint')
+                    : t('rerecFailedHint')}
             </DialogDescription>
             <DialogFooter>
               <DialogClose asChild>

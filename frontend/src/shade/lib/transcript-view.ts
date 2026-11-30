@@ -12,16 +12,24 @@ import { isShownText } from './speech';
 export const MERGE_PAUSE_SECONDS = 1.5;
 
 /**
- * Склейка для показа и копирования: подряд идущие реплики одного говорящего (или без подписи)
- * с паузой меньше `MERGE_PAUSE_SECONDS` становятся одной, с временем и id первой. В базе реплики
- * остаются как были. Нет времени у одной из двух: не склеиваются (при сомнении как раньше).
+ * Предел длины склеенной реплики: монолог без пауз иначе становится одной репликой на минуты, её
+ * трудно читать и искать по времени. Следующий кусок, который вывел бы реплику за предел, начинает новую.
  */
-export function mergeSegments(segments: Segment[], maxPause = MERGE_PAUSE_SECONDS): Segment[] {
+export const MAX_MERGED_SECONDS = 35;
+
+/**
+ * Склейка для показа и копирования: подряд идущие реплики одного говорящего (или без подписи)
+ * с паузой меньше `MERGE_PAUSE_SECONDS` становятся одной, с временем и id первой, но не длиннее
+ * `MAX_MERGED_SECONDS`. В базе реплики остаются как были. Нет времени у одной из двух: не склеиваются
+ * (при сомнении как раньше).
+ */
+export function mergeSegments(segments: Segment[], maxPause = MERGE_PAUSE_SECONDS, maxLength = MAX_MERGED_SECONDS): Segment[] {
   const out: Segment[] = [];
   for (const s of segments) {
     const prev = out[out.length - 1];
     const gap = prev && prev.end != null && s.start != null ? s.start - prev.end : null;
-    if (prev && gap != null && gap < maxPause && prev.speaker === s.speaker) {
+    const length = prev && prev.start != null ? (s.end ?? s.start ?? prev.start) - prev.start : 0;
+    if (prev && gap != null && gap < maxPause && prev.speaker === s.speaker && length <= maxLength) {
       out[out.length - 1] = { ...prev, text: `${prev.text} ${s.text}`.trim(), end: s.end ?? prev.end };
     } else {
       out.push(s);

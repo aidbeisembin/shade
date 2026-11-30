@@ -394,6 +394,12 @@ pub fn start_transcription_task<R: Runtime>(
             }
         }
 
+        // Shade: счёт определителя английского после каждой записи на GigaAM одной строкой, в том числе
+        // когда английский не услышан: по нему подбирают пороги на настоящих уроках (lang_guard.rs)
+        if matches!(transcription_engine, TranscriptionEngine::Gigaam(_)) {
+            info!("{}", crate::whisper_engine::lang_guard::tally_line(&crate::whisper_engine::lang_guard::tally()));
+        }
+
         info!("✅ Parallel transcription task completed - all workers finished, ready for model unload");
     })
 }

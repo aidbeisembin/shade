@@ -184,6 +184,14 @@ pub fn observe(audio: &[f32]) {
     }
 }
 
+/** Счёт записи одной строкой журнала (после каждой записи на GigaAM, worker.rs). Без текста речи. */
+pub fn tally_line(t: &EnglishTally) -> String {
+    format!(
+        "[shade] lang guard: en {:.1} s, ru {:.1} s, unsure {:.1} s, chunks en {} of {}, guard_ready {}, heard {}",
+        t.en_seconds, t.ru_seconds, t.unsure_seconds, t.en_chunks, t.judged_chunks, t.guard_ready, t.heard
+    )
+}
+
 /** Услышан ли английский в последней записи на GigaAM (интерфейс спрашивает после «Остановить»). */
 #[tauri::command]
 pub async fn lang_guard_english_heard() -> EnglishTally {
@@ -200,6 +208,21 @@ mod tests {
             t.add(v, s);
         }
         t
+    }
+
+    #[test]
+    fn tally_is_one_log_line_even_when_english_is_not_heard() {
+        let mut t = tally_of(&[(GuardVerdict::Ru, 6.0), (GuardVerdict::En, 4.5), (GuardVerdict::Unsure, 2.0)]);
+        t.guard_ready = true;
+        assert!(!t.heard);
+        let line = tally_line(&t);
+        assert_eq!(
+            line,
+            "[shade] lang guard: en 4.5 s, ru 6.0 s, unsure 2.0 s, chunks en 1 of 3, guard_ready true, heard false"
+        );
+        assert!(!line.contains('\n'));
+        // Определителя не было (нет модели tiny): строка всё равно есть, по ней видно почему молчал
+        assert!(tally_line(&EnglishTally::default()).contains("guard_ready false"));
     }
 
     #[test]

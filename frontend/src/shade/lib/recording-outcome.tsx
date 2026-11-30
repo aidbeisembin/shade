@@ -385,7 +385,7 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
     if (review) await review.catch(() => undefined);
     const meta = await invoke<{ folder_path?: string | null } | null>('api_get_meeting_metadata', { meetingId: id }).catch(() => null);
     if (!meta?.folder_path || folderMismatch(folder, meta.folder_path)) return;
-    if (await stillBusy(() => recordingNow.current, TITLE_WAIT_TRIES, TITLE_WAIT_MS, sleep)) return;
+    // Новая запись не мешает докачке модели; перераспознавание само ждёт её конца (english-heard.ts, waitIdle)
     await runAfterMeeting(id, meta.folder_path, tally, englishDeps);
   }, []);
 

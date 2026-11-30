@@ -11,7 +11,7 @@ import { defaultVariant, langsOfLanguage, targetOf, variantOf, variantOfLangs, t
 /** Начало ошибки ядра, когда нужная модель (Whisper или GigaAM) не скачана: `model-missing:<имя>`. */
 export const MODEL_MISSING_PREFIX = 'model-missing:';
 
-export type RerecFailure = 'model-missing' | 'stopped' | 'busy' | 'no-text' | 'failed';
+export type RerecFailure = 'model-missing' | 'stopped' | 'recording' | 'busy' | 'no-text' | 'failed';
 
 /** Что случилось по тексту ошибки события `retranscription-error` или отказа команды. */
 export function classifyFailure(message: unknown): RerecFailure {
@@ -19,6 +19,8 @@ export function classifyFailure(message: unknown): RerecFailure {
   const low = text.toLowerCase();
   if (low.includes(MODEL_MISSING_PREFIX)) return 'model-missing';
   if (low.includes('cancelled') || low.includes('canceled')) return 'stopped';
+  // Ядро не начинает во время записи (retranscription.rs, retranscription_refusal)
+  if (low.includes('recording in progress')) return 'recording';
   if (low.includes('already in progress')) return 'busy';
   if (low.includes('no text recognized') || low.includes('no speech detected')) return 'no-text';
   return 'failed';
