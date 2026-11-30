@@ -261,11 +261,6 @@ export function useSpeechModel(spec: SpeechModelSpec) {
 
 const EMPTY: Entry = blank();
 
-/** Whisper Turbo: модель по умолчанию (первый запуск, плитка про Parakeet). */
-export function useDefaultSpeechModel() {
-  return useSpeechModel(WHISPER_TURBO_SPEC);
-}
-
 /**
  * Записать движок и модель распознавания. Вызывать после complete_onboarding: он сам пишет
  * Parakeet. Ошибку не скрываем, вызывающий решает, что показать.
@@ -273,10 +268,6 @@ export function useDefaultSpeechModel() {
 export async function saveSpeechModel(spec: { provider: string; model: string }): Promise<void> {
   await invoke('api_save_transcript_config', { provider: spec.provider, model: spec.model, apiKey: null });
   log(`выбрана ${spec.model} (${spec.provider})`);
-}
-
-export async function saveDefaultSpeechModel(): Promise<void> {
-  await saveSpeechModel(WHISPER_TURBO_SPEC);
 }
 
 /** Только для тестов: забыть состояние загрузок. */

@@ -73,13 +73,13 @@ export function VariantHint() {
   useLang();
   const { isRecording } = useRecordingControls();
   const v = useVariant();
-  const spec = modelOf(v.shown ?? 'ru-terms');
+  const spec = modelOf(v.shown ?? 'ru-terms', v.model);
   const { state, retry, checked, active } = useSpeechModel(spec);
 
   // Скачана ли модель показанного варианта (без загрузки)
   useEffect(() => {
-    if (v.shown) void checkSpeechModel(modelOf(v.shown));
-  }, [v.shown]);
+    if (v.shown) void checkSpeechModel(modelOf(v.shown, v.model));
+  }, [v.shown, v.model]);
 
   let status: React.ReactNode = null;
   if (v.shown && !state.ready) {

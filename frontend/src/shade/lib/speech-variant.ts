@@ -23,6 +23,11 @@ export const DEFAULT_RU_VARIANT: SpeechVariant = 'ru-terms';
 
 export const WHISPER_PROVIDER = 'localWhisper';
 export const WHISPER_TURBO = 'large-v3-turbo-q5_0';
+/**
+ * Полная Turbo (1,5 ГБ) того же движка. Её выбирали вручную до варианта языка встреч: она тоже
+ * считается Whisper Turbo, вариант её сохраняет и не просит качать q5_0.
+ */
+export const WHISPER_TURBO_FULL = 'large-v3-turbo';
 export const GIGAAM_PROVIDER = 'gigaam';
 export const GIGAAM_MODEL = 'gigaam-v3-e2e-rnnt';
 
@@ -35,10 +40,21 @@ export interface SpeechModelSpec {
 }
 
 export const WHISPER_TURBO_SPEC: SpeechModelSpec = { engine: 'whisper', provider: WHISPER_PROVIDER, model: WHISPER_TURBO, mb: 547 };
+export const WHISPER_TURBO_FULL_SPEC: SpeechModelSpec = { engine: 'whisper', provider: WHISPER_PROVIDER, model: WHISPER_TURBO_FULL, mb: 1549 };
 export const GIGAAM_SPEC: SpeechModelSpec = { engine: 'gigaam', provider: GIGAAM_PROVIDER, model: GIGAAM_MODEL, mb: 225 };
 
-export function modelOf(variant: SpeechVariant): SpeechModelSpec {
-  return variant === 'ru' ? GIGAAM_SPEC : WHISPER_TURBO_SPEC;
+/** Модель Whisper Turbo: сжатая (по умолчанию) или полная. */
+export function isWhisperTurbo(model: string | null | undefined): boolean {
+  return model === WHISPER_TURBO || model === WHISPER_TURBO_FULL;
+}
+
+/**
+ * Модель варианта. `currentModel`: модель, что выбрана сейчас; у кого полная Turbo, Whisper-варианты
+ * остаются на ней (без загрузки q5_0).
+ */
+export function modelOf(variant: SpeechVariant, currentModel?: string | null): SpeechModelSpec {
+  if (variant === 'ru') return GIGAAM_SPEC;
+  return currentModel === WHISPER_TURBO_FULL ? WHISPER_TURBO_FULL_SPEC : WHISPER_TURBO_SPEC;
 }
 
 /** Язык «Английского и других», когда человек переходит в него с русского. */
@@ -50,7 +66,7 @@ export const OTHER_DEFAULT_LANG = 'en';
  */
 export function variantOf(provider: string | null | undefined, model: string | null | undefined, language: string | null | undefined): SpeechVariant | null {
   if (provider === GIGAAM_PROVIDER) return 'ru';
-  if (provider !== WHISPER_PROVIDER || model !== WHISPER_TURBO) return null;
+  if (provider !== WHISPER_PROVIDER || !isWhisperTurbo(model)) return null;
   return language === 'ru' ? 'ru-terms' : 'other';
 }
 
@@ -60,9 +76,12 @@ export interface SpeechTarget {
   language: string;
 }
 
-/** Что записать в настройки для варианта. `currentLang`: язык встреч сейчас (для «Английского и других»). */
-export function targetOf(variant: SpeechVariant, currentLang: string | null | undefined): SpeechTarget {
-  const spec = modelOf(variant);
+/**
+ * Что записать в настройки для варианта. `currentLang`: язык встреч сейчас (для «Английского и
+ * других»); `currentModel`: модель сейчас (полная Turbo сохраняется).
+ */
+export function targetOf(variant: SpeechVariant, currentLang: string | null | undefined, currentModel?: string | null): SpeechTarget {
+  const spec = modelOf(variant, currentModel);
   if (variant === 'other') {
     const keep = currentLang && currentLang !== 'ru' ? currentLang : OTHER_DEFAULT_LANG;
     return { provider: spec.provider, model: spec.model, language: keep };

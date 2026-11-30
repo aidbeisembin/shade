@@ -97,7 +97,7 @@ export type ChoicePlan =
   | { kind: 'wait'; pending: Pending };
 
 export function planChoice(variant: SpeechVariant, current: CurrentSpeech): ChoicePlan {
-  const target = targetOf(variant, current.language);
+  const target = targetOf(variant, current.language, current.model);
   const sameEngine = current.provider === target.provider && current.model === target.model;
   if (sameEngine) {
     if (variantOf(current.provider, current.model, current.language) === variant) return { kind: 'nothing' };
@@ -114,12 +114,12 @@ export function planChoice(variant: SpeechVariant, current: CurrentSpeech): Choi
 export function chooseVariant(variant: SpeechVariant, current: CurrentSpeech): ChoicePlan {
   const plan = planChoice(variant, current);
   const before = read();
-  if (before && before.variant !== variant && modelOf(before.variant).model !== modelOf(variant).model) {
-    cancelSpeechModel(modelOf(before.variant));
+  if (before && before.variant !== variant && modelOf(before.variant, current.model).model !== modelOf(variant, current.model).model) {
+    cancelSpeechModel(modelOf(before.variant, current.model));
   }
   if (plan.kind === 'wait') {
     write(plan.pending);
-    void ensureSpeechModel(modelOf(variant));
+    void ensureSpeechModel(modelOf(variant, current.model));
   } else {
     clearPending();
   }
@@ -130,13 +130,23 @@ export function chooseVariant(variant: SpeechVariant, current: CurrentSpeech): C
 export function isStale(p: Pending, current: CurrentSpeech): boolean {
   const now = engineKey(current.provider, current.model);
   if (now === p.from) return false;
-  const target = targetOf(p.variant, current.language);
+  const target = targetOf(p.variant, current.language, current.model);
   return now !== engineKey(target.provider, target.model);
 }
 
 /** Что записать, когда модель ожидающего варианта скачана. */
 export function targetForPending(p: Pending, current: CurrentSpeech): SpeechTarget {
-  return targetOf(p.variant, current.language);
+  return targetOf(p.variant, current.language, modelFrom(p));
+}
+
+/** Модель, что стояла в момент выбора (`provider/model`): полная Turbo сохраняется. */
+function modelFrom(p: Pending): string {
+  return p.from.slice(p.from.indexOf('/') + 1);
+}
+
+/** Модель, которую ждёт вариант (с учётом полной Turbo в момент выбора). */
+export function pendingModel(p: Pending) {
+  return modelOf(p.variant, modelFrom(p));
 }
 
 /** Только для тестов. */

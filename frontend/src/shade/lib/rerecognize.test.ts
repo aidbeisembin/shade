@@ -61,4 +61,8 @@ describe('«Распознать заново»: вариант языка', () 
     expect(rerecTarget('ru', 'en')).toEqual({ provider: 'gigaam', model: 'gigaam-v3-e2e-rnnt', language: 'ru' });
     expect(rerecTarget('ru-terms', 'en')).toEqual({ provider: 'localWhisper', model: 'large-v3-turbo-q5_0', language: 'ru' });
   });
+  it('полная Turbo в настройках: распознаёт ею же, q5_0 не нужна', () => {
+    expect(initialVariant('localWhisper', 'large-v3-turbo', 'auto')).toBe('other');
+    expect(rerecTarget('ru-terms', 'auto', 'large-v3-turbo')).toEqual({ provider: 'localWhisper', model: 'large-v3-turbo', language: 'ru' });
+  });
 });

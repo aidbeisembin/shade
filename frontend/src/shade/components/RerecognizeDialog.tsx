@@ -54,7 +54,7 @@ export function RerecognizeDialog({ open, onOpenChange, meetingId, folderPath, h
   const [variant, setVariant] = useState<SpeechVariant>(() =>
     initialVariant(transcriptModelConfig?.provider, transcriptModelConfig?.model, selectedLanguage),
   );
-  const spec = modelOf(variant);
+  const spec = modelOf(variant, transcriptModelConfig?.model);
   const model = useSpeechModel(spec);
   const [progress, setProgress] = useState(0);
   const [segments, setSegments] = useState(0);
@@ -115,7 +115,7 @@ export function RerecognizeDialog({ open, onOpenChange, meetingId, folderPath, h
   const begin = async () => {
     if (!folderPath) return;
     dispatch({ kind: 'start' });
-    const target = rerecTarget(variant, selectedLanguage);
+    const target = rerecTarget(variant, selectedLanguage, transcriptModelConfig?.model);
     try {
       if (!(await checkSpeechModel(spec))) {
         dispatch({ kind: 'error', message: `model-missing:${spec.model}` });

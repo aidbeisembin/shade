@@ -80,7 +80,10 @@ export function initialVariant(provider: string | null | undefined, model: strin
   return variantOf(provider, model, language) ?? defaultVariant(language);
 }
 
-/** Что отдать ядру: движок, модель и язык варианта (для «Английского и других» язык из настроек). */
-export function rerecTarget(variant: SpeechVariant, language: string | null | undefined): SpeechTarget {
-  return targetOf(variant, language);
+/**
+ * Что отдать ядру: движок, модель и язык варианта (для «Английского и других» язык из настроек;
+ * полная Turbo, если выбрана она, сохраняется).
+ */
+export function rerecTarget(variant: SpeechVariant, language: string | null | undefined, model?: string | null): SpeechTarget {
+  return targetOf(variant, language, model);
 }

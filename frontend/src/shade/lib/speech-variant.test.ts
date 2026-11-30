@@ -155,6 +155,29 @@ describe('смена варианта ждёт модель', () => {
   });
 });
 
+describe('обновление у того, кто выбрал полную Turbo (1,5 ГБ)', () => {
+  // Настройки как у владельца до beta.5: localWhisper / large-v3-turbo, язык «Определять сам»
+  const onFull = { provider: 'localWhisper', model: 'large-v3-turbo', language: 'auto' };
+
+  it('вариант виден, ничего не меняется и не качается', async () => {
+    const core = fakeCore({ 'large-v3-turbo': 'Available', [WHISPER_TURBO_SPEC.model]: 'Missing' });
+    expect(variantOf(onFull.provider, onFull.model, onFull.language)).toBe('other');
+    expect(sw.planChoice('other', onFull)).toEqual({ kind: 'nothing' });
+    // Язык встреч не русский: предложения GigaAM нет
+    expect(shouldOfferGigaam({ answer: null, provider: onFull.provider, language: onFull.language, onboarded: true, recording: false })).toBe(false);
+    await tick();
+    expect(core.calls.some((c) => c.includes('_download_model'))).toBe(false);
+  });
+  it('смена на «Русский с английскими терминами»: только язык, модель остаётся полной', async () => {
+    const core = fakeCore({ 'large-v3-turbo': 'Available', [WHISPER_TURBO_SPEC.model]: 'Missing' });
+    expect(sw.chooseVariant('ru-terms', onFull)).toEqual({ kind: 'language', language: 'ru' });
+    await tick();
+    expect(core.calls.some((c) => c.includes('_download_model'))).toBe(false);
+    expect(targetOf('ru-terms', 'auto', onFull.model).model).toBe('large-v3-turbo');
+    expect(modelOf('other', onFull.model).mb).toBe(1549);
+  });
+});
+
 describe('загрузка модели варианта', () => {
   it('первый запуск: качается только модель варианта, ход приходит событиями', async () => {
     const core = fakeCore({ [WHISPER_TURBO_SPEC.model]: 'Missing' });

@@ -19,11 +19,10 @@ import { corner } from '@/shade/lib/corner';
 import { useLang } from '@/shade/lib/lang';
 import { useRecordingControls } from '@/shade/lib/recording-controls';
 import { saveSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
-import { chooseVariant, clearPending, isStale, targetForPending, usePendingVariant } from '@/shade/lib/speech-switch';
+import { chooseVariant, clearPending, isStale, pendingModel, targetForPending, usePendingVariant } from '@/shade/lib/speech-switch';
 import {
   fallbackKind,
   GIGAAM_SPEC,
-  modelOf,
   readOfferAnswer,
   saveOfferAnswer,
   shouldOfferGigaam,
@@ -54,7 +53,7 @@ export function SpeechKeeper() {
   const { transcriptModelConfig, setTranscriptModelConfig, selectedLanguage, setSelectedLanguage } = useConfig();
   const { isRecording } = useRecordingControls();
   const pending = usePendingVariant();
-  const model = useSpeechModel(pending ? modelOf(pending.variant) : WHISPER_TURBO_SPEC);
+  const model = useSpeechModel(pending ? pendingModel(pending) : WHISPER_TURBO_SPEC);
 
   const current = { provider: transcriptModelConfig?.provider, model: transcriptModelConfig?.model, language: selectedLanguage };
   const currentRef = useRef(current);
