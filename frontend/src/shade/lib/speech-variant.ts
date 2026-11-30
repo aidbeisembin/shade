@@ -1,9 +1,11 @@
 // Вариант языка встреч: какой движок распознаёт и какой язык он получает.
 //
-// Три варианта вместо выбора движка (решение штаба 29.11.2026, замер в docs/case/decisions.md):
+// Четыре варианта вместо выбора движка (решение штаба 29.11.2026, «Русский и английский» 30.11.2026; замер в docs/case/decisions.md):
 //  - «Русский» (ru): GigaAM v3, сам ставит пунктуацию, втрое быстрее Whisper, английские термины
 //    пишет хуже (3 из 16 против 10 из 16 у Whisper);
 //  - «Русский с английскими терминами» (ru-terms): Whisper Turbo с языком `ru`;
+//  - «Русский и английский» (ru-en): Whisper Turbo с языком `ru-en`: ядро выбирает ru или en для
+//    каждой фразы (src-tauri whisper_engine/ru_en.rs), для уроков языка и встреч на двух языках;
 //  - «Английский и другие» (other): Whisper Turbo с языком из настройки (English, «Определять сам»
 //    или выбранный раньше код).
 //
@@ -12,8 +14,14 @@
 // движок разошлись бы после ручного выбора в «Дополнительно». Parakeet и любая модель, выбранная
 // вручную, вариантом не считаются: показывается «Выбрано вручную».
 
-export type SpeechVariant = 'ru' | 'ru-terms' | 'other';
-export const SPEECH_VARIANTS: readonly SpeechVariant[] = ['ru', 'ru-terms', 'other'];
+export type SpeechVariant = 'ru' | 'ru-terms' | 'ru-en' | 'other';
+export const SPEECH_VARIANTS: readonly SpeechVariant[] = ['ru', 'ru-terms', 'ru-en', 'other'];
+
+/**
+ * Язык встреч «Русского и английского» (значение `primaryLanguage`, новое; прежние не менялись).
+ * Ядро понимает его в `MeetingLang::from_pref` и движке Whisper, до whisper.cpp оно не доходит.
+ */
+export const RU_EN_LANG = 'ru-en';
 
 /**
  * Вариант по умолчанию для русского языка системы или интерфейса. Новые установки на Whisper
@@ -67,7 +75,9 @@ export const OTHER_DEFAULT_LANG = 'en';
 export function variantOf(provider: string | null | undefined, model: string | null | undefined, language: string | null | undefined): SpeechVariant | null {
   if (provider === GIGAAM_PROVIDER) return 'ru';
   if (provider !== WHISPER_PROVIDER || !isWhisperTurbo(model)) return null;
-  return language === 'ru' ? 'ru-terms' : 'other';
+  if (language === 'ru') return 'ru-terms';
+  if (language === RU_EN_LANG) return 'ru-en';
+  return 'other';
 }
 
 export interface SpeechTarget {
@@ -83,10 +93,10 @@ export interface SpeechTarget {
 export function targetOf(variant: SpeechVariant, currentLang: string | null | undefined, currentModel?: string | null): SpeechTarget {
   const spec = modelOf(variant, currentModel);
   if (variant === 'other') {
-    const keep = currentLang && currentLang !== 'ru' ? currentLang : OTHER_DEFAULT_LANG;
+    const keep = currentLang && currentLang !== 'ru' && currentLang !== RU_EN_LANG ? currentLang : OTHER_DEFAULT_LANG;
     return { provider: spec.provider, model: spec.model, language: keep };
   }
-  return { provider: spec.provider, model: spec.model, language: 'ru' };
+  return { provider: spec.provider, model: spec.model, language: variant === 'ru-en' ? RU_EN_LANG : 'ru' };
 }
 
 /** Вариант по умолчанию для языка системы или интерфейса (`ru`, `en`, код ISO). */

@@ -24,6 +24,7 @@ import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { useImportAudio, type ImportResult } from '@/hooks/useImportAudio';
 import { useTranscriptionModels, type ModelOption } from '@/hooks/useTranscriptionModels';
 import { LANGUAGES } from '@/constants/languages';
+import { RU_EN_LANG } from '@/shade/lib/speech-variant';
 import { useLang } from '@/shade/lib/lang';
 import { ArrowClockwise } from '@/shade/components/icons';
 
@@ -238,6 +239,8 @@ export function ImportDialog({ open, onOpenChange, preselectedFile }: Props) {
                   hint={parakeet ? t('importParakeetLanguage') : gigaam ? t('importGigaamLanguage') : undefined}
                 >
                   <select className={SELECT} value={lang} onChange={(e) => setLang(e.target.value)} disabled={parakeet || gigaam}>
+                    {/* «Русский и английский»: ru или en для каждой фразы (ядро, только Whisper) */}
+                    <option value={RU_EN_LANG}>{t('variantRuEn')}</option>
                     {LANGUAGES.map((l) => (
                       <option key={l.code} value={l.code}>
                         {l.code === 'auto' ? t('languageAuto') : l.code === 'auto-translate' ? t('languageAutoTranslate') : l.name}
