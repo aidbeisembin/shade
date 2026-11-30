@@ -146,9 +146,37 @@ pub fn tally() -> EnglishTally {
     TALLY.lock().ok().and_then(|t| t.clone()).unwrap_or_default()
 }
 
+/**
+ * Файл модели скачан целиком: не меньше 90 % размера из каталога, то же правило, что у загрузчика
+ * ядра (whisper_engine.rs). Загрузчик пишет прямо в итоговый файл: оборванная или зависшая загрузка
+ * оставляет его недокачанным (живая проверка PR #77: 18 МБ из 75), и такой файл нельзя считать моделью.
+ */
+pub fn guard_file_complete(len: u64) -> bool {
+    let min = crate::config::WHISPER_MODEL_CATALOG
+        .iter()
+        .find(|m| m.0 == GUARD_MODEL)
+        .map(|m| ((m.2 as f64 * 0.9) as u64) * 1024 * 1024)
+        .unwrap_or(1);
+    len >= min
+}
+
+/** Недокачанную модель пишем в журнал один раз за запуск. */
+static INCOMPLETE_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/**
+ * Путь к модели определителя, если она скачана целиком. Недокачанная: `None`, как будто модели нет,
+ * и определитель не отключается до перезапуска: докачается - заработает со следующего куска.
+ */
 fn guard_path() -> Option<std::path::PathBuf> {
     let path = super::commands::models_directory()?.join(format!("ggml-{GUARD_MODEL}.bin"));
-    path.exists().then_some(path)
+    let len = std::fs::metadata(&path).ok()?.len();
+    if !guard_file_complete(len) {
+        if !INCOMPLETE_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            log::warn!("[shade] lang guard: {GUARD_MODEL} model is incomplete ({len} bytes), English is not checked until it is downloaded");
+        }
+        return None;
+    }
+    Some(path)
 }
 
 /**
@@ -208,6 +236,17 @@ mod tests {
             t.add(v, s);
         }
         t
+    }
+
+    #[test]
+    fn incomplete_model_file_is_not_a_model() {
+        // Живая проверка PR #77: загрузка tiny зависла на 18 МБ, файл лежал под итоговым именем
+        assert!(!guard_file_complete(18 * 1024 * 1024));
+        assert!(!guard_file_complete(0));
+        // Целиком (75 МБ) и на границе 90 % от 74 МБ каталога
+        assert!(guard_file_complete(77_691_713));
+        assert!(guard_file_complete(66 * 1024 * 1024));
+        assert!(!guard_file_complete(66 * 1024 * 1024 - 1));
     }
 
     #[test]
