@@ -707,6 +707,8 @@ pub fn run() {
             // GigaAM (русский, ONNX): загрузка и обзор модели
             gigaam_engine::commands::gigaam_init,
             gigaam_engine::commands::gigaam_get_available_models,
+            whisper_engine::lang_guard::lang_guard_english_heard,
+            audio::retranscription::restore_previous_transcript_command,
             gigaam_engine::commands::gigaam_has_available_models,
             gigaam_engine::commands::gigaam_download_model,
             gigaam_engine::commands::gigaam_cancel_download,

@@ -84,3 +84,176 @@ pub fn verdict_of(ru: f32, en: f32) -> GuardVerdict {
         GuardVerdict::Unsure
     }
 }
+
+// ─── Счёт английского за запись на GigaAM ───
+
+/** Порог встречи: столько секунд уверенного английского... */
+pub const EN_MIN_SECONDS: f32 = 20.0;
+/** ...в стольких кусках... */
+pub const EN_MIN_CHUNKS: u32 = 3;
+/** ...и такая доля английского в речи, где язык определился. Почему такие: описание PR. */
+pub const EN_MIN_SHARE: f32 = 0.03;
+
+/** Что определитель услышал за запись. Отдаётся интерфейсу командой `lang_guard_english_heard`. */
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct EnglishTally {
+    pub en_seconds: f32,
+    pub ru_seconds: f32,
+    pub unsure_seconds: f32,
+    pub en_chunks: u32,
+    pub judged_chunks: u32,
+    /// Определитель работал: модель была и загрузилась. Нет: английский не проверялся.
+    pub guard_ready: bool,
+    /// Порог пройден: английский услышан.
+    pub heard: bool,
+}
+
+impl EnglishTally {
+    pub fn add(&mut self, verdict: GuardVerdict, seconds: f32) {
+        self.judged_chunks += 1;
+        match verdict {
+            GuardVerdict::En => {
+                self.en_seconds += seconds;
+                self.en_chunks += 1;
+            }
+            GuardVerdict::Ru => self.ru_seconds += seconds,
+            GuardVerdict::Unsure => self.unsure_seconds += seconds,
+        }
+        self.heard = english_heard(self);
+    }
+}
+
+/** Порог по всей встрече. Чистая функция: проверяется без модели. */
+pub fn english_heard(t: &EnglishTally) -> bool {
+    let decided = t.en_seconds + t.ru_seconds;
+    t.en_seconds >= EN_MIN_SECONDS && t.en_chunks >= EN_MIN_CHUNKS && decided > 0.0 && t.en_seconds / decided >= EN_MIN_SHARE
+}
+
+static TALLY: std::sync::Mutex<Option<EnglishTally>> = std::sync::Mutex::new(None);
+static GUARD: std::sync::Mutex<Option<LangGuard>> = std::sync::Mutex::new(None);
+/** Модель не загрузилась: до перезапуска приложения не пробуем снова (журнал не засоряется). */
+static GUARD_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/** Новая запись: счёт с нуля. */
+pub fn reset_tally() {
+    if let Ok(mut t) = TALLY.lock() {
+        *t = Some(EnglishTally::default());
+    }
+}
+
+/** Счёт последней записи. Записи на GigaAM не было: пустой, `guard_ready` false. */
+pub fn tally() -> EnglishTally {
+    TALLY.lock().ok().and_then(|t| t.clone()).unwrap_or_default()
+}
+
+fn guard_path() -> Option<std::path::PathBuf> {
+    let path = super::commands::models_directory()?.join(format!("ggml-{GUARD_MODEL}.bin"));
+    path.exists().then_some(path)
+}
+
+/**
+ * Определить язык куска GigaAM и добавить в счёт записи. Нет модели или не загрузилась: кусок не
+ * считается, запись и текст идут как раньше. Синхронно: зовётся из `spawn_blocking`.
+ */
+pub fn observe(audio: &[f32]) {
+    if GUARD_FAILED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let Ok(mut guard) = GUARD.lock() else { return };
+    if guard.is_none() {
+        let Some(path) = guard_path() else { return };
+        match LangGuard::load(&path, true).or_else(|e| {
+            log::warn!("[shade] lang guard: GPU load failed ({e}), trying CPU");
+            LangGuard::load(&path, false)
+        }) {
+            Ok(g) => *guard = Some(g),
+            Err(e) => {
+                log::warn!("[shade] lang guard: model not loaded ({e}), English is not checked");
+                GUARD_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
+                return;
+            }
+        }
+    }
+    let Some(g) = guard.as_mut() else { return };
+    let verdict = g.verdict(audio);
+    let seconds = audio.len() as f32 / SAMPLE_RATE as f32;
+    if let Ok(mut t) = TALLY.lock() {
+        let t = t.get_or_insert_with(EnglishTally::default);
+        t.guard_ready = true;
+        t.add(verdict, seconds);
+    }
+}
+
+/** Услышан ли английский в последней записи на GigaAM (интерфейс спрашивает после «Остановить»). */
+#[tauri::command]
+pub async fn lang_guard_english_heard() -> EnglishTally {
+    tally()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tally_of(chunks: &[(GuardVerdict, f32)]) -> EnglishTally {
+        let mut t = EnglishTally::default();
+        for &(v, s) in chunks {
+            t.add(v, s);
+        }
+        t
+    }
+
+    #[test]
+    fn verdict_needs_confidence_and_rejects_garbage() {
+        assert_eq!(verdict_of(0.05, 0.9), GuardVerdict::En);
+        assert_eq!(verdict_of(0.9, 0.05), GuardVerdict::Ru);
+        assert_eq!(verdict_of(0.5, 0.5), GuardVerdict::Unsure);
+        assert_eq!(verdict_of(0.3, 0.6), GuardVerdict::Unsure); // 0,67 < 0,8
+        assert_eq!(verdict_of(0.0, 0.0), GuardVerdict::Unsure);
+        assert_eq!(verdict_of(f32::NAN, 0.5), GuardVerdict::Unsure);
+    }
+
+    #[test]
+    fn lesson_with_english_is_heard() {
+        // Урок: половина реплик английские по 4 с
+        let chunks: Vec<_> = (0..40).map(|i| (if i % 2 == 0 { GuardVerdict::En } else { GuardVerdict::Ru }, 4.0)).collect();
+        assert!(tally_of(&chunks).heard);
+    }
+
+    #[test]
+    fn russian_meeting_with_rare_mistakes_is_not_heard() {
+        // Час русской речи, 600 кусков по 6 с; определитель ошибся на двух (0,3 % по замеру): 12 с, 0,3 %
+        let mut chunks = vec![(GuardVerdict::Ru, 6.0); 598];
+        chunks.push((GuardVerdict::En, 6.0));
+        chunks.push((GuardVerdict::En, 6.0));
+        let t = tally_of(&chunks);
+        assert!(!t.heard, "{t:?}");
+    }
+
+    #[test]
+    fn a_couple_of_english_words_are_not_heard() {
+        // Пара терминов в русской фразе определитель считает русским (замер); даже если одна фраза
+        // целиком английская, этого мало
+        let mut chunks = vec![(GuardVerdict::Ru, 5.0); 30];
+        chunks.push((GuardVerdict::En, 3.0));
+        assert!(!tally_of(&chunks).heard);
+    }
+
+    #[test]
+    fn short_meeting_needs_twenty_seconds_and_three_pieces() {
+        // Две английские реплики по 8 с в короткой встрече: 16 с, мало
+        let chunks = [(GuardVerdict::En, 8.0), (GuardVerdict::En, 8.0), (GuardVerdict::Ru, 5.0)];
+        assert!(!tally_of(&chunks).heard);
+        // Три по 8 с: 24 с, слышно
+        let chunks = [(GuardVerdict::En, 8.0), (GuardVerdict::En, 8.0), (GuardVerdict::En, 8.0), (GuardVerdict::Ru, 5.0)];
+        assert!(tally_of(&chunks).heard);
+    }
+
+    #[test]
+    fn unsure_pieces_do_not_count_either_way() {
+        let mut chunks = vec![(GuardVerdict::Unsure, 6.0); 100];
+        chunks.extend([(GuardVerdict::En, 7.0); 3]);
+        // Определилась только английская речь: 21 с, 100 %
+        assert!(tally_of(&chunks).heard);
+        assert!(!tally_of(&[(GuardVerdict::Unsure, 6.0); 100]).heard);
+    }
+}

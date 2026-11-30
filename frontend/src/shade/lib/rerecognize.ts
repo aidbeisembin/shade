@@ -6,7 +6,7 @@
 //
 // Сообщения ядра английские и не меняются (контракт событий оригинала), коды ищем в тексте.
 
-import { defaultVariant, targetOf, variantOf, type SpeechTarget, type SpeechVariant } from '@/shade/lib/speech-variant';
+import { defaultVariant, langsOfLanguage, targetOf, variantOf, variantOfLangs, type SpeechTarget, type SpeechVariant } from '@/shade/lib/speech-variant';
 
 /** Начало ошибки ядра, когда нужная модель (Whisper или GigaAM) не скачана: `model-missing:<имя>`. */
 export const MODEL_MISSING_PREFIX = 'model-missing:';
@@ -74,10 +74,18 @@ export function isBusy(phase: RerecPhase): boolean {
 
 /**
  * Вариант, с которым окно открывается: тот, что выбран в настройках; если движок выбран
- * вручную, вариант по языку встреч (русский язык: вариант по умолчанию для русского).
+ * вручную, по отметкам языка встреч (ru, en, ru-en), иначе умолчание по языку интерфейса.
  */
-export function initialVariant(provider: string | null | undefined, model: string | null | undefined, language: string | null | undefined): SpeechVariant {
-  return variantOf(provider, model, language) ?? defaultVariant(language);
+export function initialVariant(
+  provider: string | null | undefined,
+  model: string | null | undefined,
+  language: string | null | undefined,
+  uiLang: string | null | undefined = 'ru',
+): SpeechVariant {
+  const chosen = variantOf(provider, model, language);
+  if (chosen) return chosen;
+  const langs = langsOfLanguage(language);
+  return langs ? variantOfLangs(langs) : defaultVariant(uiLang);
 }
 
 /**

@@ -33,6 +33,8 @@ import { corner } from './corner';
 import { notifyRestored } from './corner-messages';
 import { runCrashRecovery } from './crash-recovery';
 import { setTitlePending, stillBusy, titleMany, titler } from './title-service';
+import { runAfterMeeting, type EnglishTally } from './english-heard';
+import { englishDeps } from './english-heard-app';
 import { displayTitleBrief } from './format';
 import { t } from '@/shade/strings';
 import { useLang } from '@/shade/lib/lang';
@@ -370,6 +372,23 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  /**
+   * «Услышан английский» (english-heard.ts): встреча на GigaAM сохранена, а определитель ядра
+   * услышал английский. Счёт берётся сразу после сохранения (новая запись его обнуляет), переход
+   * ждёт конца новой записи: Whisper Turbo не делит процессор с живым распознаванием.
+   */
+  const englishSaved = useCallback(async (savedId: Promise<string | null>, folder: string | null, review: Promise<void> | null) => {
+    const id = await savedId;
+    if (!id) return;
+    const tally = await invoke<EnglishTally>('lang_guard_english_heard').catch(() => null);
+    if (!tally?.heard) return;
+    if (review) await review.catch(() => undefined);
+    const meta = await invoke<{ folder_path?: string | null } | null>('api_get_meeting_metadata', { meetingId: id }).catch(() => null);
+    if (!meta?.folder_path || folderMismatch(folder, meta.folder_path)) return;
+    if (await stillBusy(() => recordingNow.current, TITLE_WAIT_TRIES, TITLE_WAIT_MS, sleep)) return;
+    await runAfterMeeting(id, meta.folder_path, tally, englishDeps);
+  }, []);
+
   // При запуске: удалить из базы пустые записи, которые не успели удалить в прошлый
   // раз, и очистить корзину от встреч старше TRASH_TTL_DAYS (30 дней, discard-policy.ts)
   useEffect(() => {
@@ -501,6 +520,7 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
           await handle(true);
           const review = check ? reviewSaved(check, before, folder) : null;
           void titleSaved(savedId, folder, review);
+          void englishSaved(savedId, folder, review);
           return verdict;
         }
 
@@ -531,7 +551,7 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
         setFinishing(null);
       }
     },
-    [transcriptsRef, showNotice, reviewSaved, titleSaved],
+    [transcriptsRef, showNotice, reviewSaved, titleSaved, englishSaved],
   );
 
   const abandon = useCallback(async (handle: StopHandler) => {

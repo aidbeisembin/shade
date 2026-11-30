@@ -590,6 +590,85 @@ pub(crate) async fn replace_transcripts(
     Ok(())
 }
 
+/// Shade: реплики из файла текста встречи. Файлы двух видов: запись (`recording_saver.rs`, время
+/// `display_time`) и «Распознать заново» (`common.rs`, `timestamp`); нужны текст и время.
+pub(crate) fn parse_transcript_file(bytes: &[u8]) -> Result<Vec<crate::api::TranscriptSegment>> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| anyhow!("Previous transcript is damaged: {}", e))?;
+    let list = value
+        .get("segments")
+        .and_then(|s| s.as_array())
+        .ok_or_else(|| anyhow!("Previous transcript has no segments"))?;
+    let now = chrono::Utc::now().to_rfc3339();
+    let segments: Vec<_> = list
+        .iter()
+        .filter_map(|s| {
+            let text = s.get("text")?.as_str()?.to_string();
+            let id = s
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("transcript-{}", uuid::Uuid::new_v4()));
+            let timestamp = s
+                .get("timestamp")
+                .or_else(|| s.get("display_time"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| now.clone());
+            let num = |k: &str| s.get(k).and_then(|v| v.as_f64());
+            Some(crate::api::TranscriptSegment {
+                id,
+                text,
+                timestamp,
+                audio_start_time: num("audio_start_time"),
+                audio_end_time: num("audio_end_time"),
+                duration: num("duration"),
+            })
+        })
+        .collect();
+    if segments.is_empty() {
+        return Err(anyhow!("Previous transcript is empty"));
+    }
+    Ok(segments)
+}
+
+/// Shade: «Вернуть» после «Распознать заново» без человека (английский на GigaAM услышан).
+/// Прежний текст из `transcripts.previous.json` заменяет текущий одной транзакцией; текущий файл
+/// встаёт на место прежнего, ничего не теряется. Нет файла, он пуст или испорчен, ошибка базы:
+/// текст встречи не меняется.
+pub(crate) async fn restore_previous_transcript(pool: &sqlx::SqlitePool, meeting_id: &str, folder: &Path) -> Result<usize> {
+    let previous_path = folder.join(PREVIOUS_TRANSCRIPT_FILE);
+    let previous = std::fs::read(&previous_path).map_err(|e| anyhow!("No previous transcript: {}", e))?;
+    let segments = parse_transcript_file(&previous)?;
+    let current = std::fs::read(folder.join("transcripts.json")).ok();
+    replace_transcripts(pool, meeting_id, &segments).await?;
+    if let Err(e) = write_transcripts_json(folder, &segments) {
+        warn!("Restore: failed to write transcripts.json: {}", e);
+    }
+    if let Some(current) = current {
+        if let Err(e) = std::fs::write(&previous_path, current) {
+            warn!("Restore: failed to keep the replaced transcript: {}", e);
+        }
+    }
+    info!("Restored previous transcript for meeting {} ({} segments)", meeting_id, segments.len());
+    Ok(segments.len())
+}
+
+/// Shade: вернуть прежний текст встречи (карточка «Услышан английский», «Вернуть»).
+#[tauri::command]
+pub async fn restore_previous_transcript_command<R: Runtime>(
+    app: AppHandle<R>,
+    meeting_id: String,
+    meeting_folder_path: String,
+) -> Result<usize, String> {
+    if RETRANSCRIPTION_IN_PROGRESS.load(Ordering::SeqCst) {
+        return Err("Retranscription already in progress".to_string());
+    }
+    let state = app.try_state::<AppState>().ok_or_else(|| "App state not available".to_string())?;
+    restore_previous_transcript(state.db_manager.pool(), &meeting_id, Path::new(&meeting_folder_path))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Emit progress event
 fn emit_progress<R: Runtime>(
     app: &AppHandle<R>,
@@ -1194,6 +1273,48 @@ mod shade_tests {
             .fetch_all(pool)
             .await
             .unwrap()
+    }
+
+    #[test]
+    fn transcript_file_of_both_kinds_is_read() {
+        let recorded = r#"{"version":"1.0","segments":[{"id":"t1","text":"Привет","audio_start_time":0.0,"audio_end_time":1.5,"duration":1.5,"display_time":"[00:00]","confidence":0.9,"sequence_id":0}]}"#;
+        let segs = parse_transcript_file(recorded.as_bytes()).unwrap();
+        assert_eq!((segs[0].id.as_str(), segs[0].text.as_str(), segs[0].timestamp.as_str(), segs[0].audio_end_time), ("t1", "Привет", "[00:00]", Some(1.5)));
+        let rerecognized = br#"{"version":"1.0","segments":[{"id":"t2","text":"Hello","timestamp":"2026-11-30T10:00:00Z","audio_start_time":2.0,"audio_end_time":3.0,"duration":1.0,"sequence_id":0}]}"#;
+        assert_eq!(parse_transcript_file(rerecognized).unwrap()[0].timestamp, "2026-11-30T10:00:00Z");
+        assert!(parse_transcript_file(br#"{"segments":[]}"#).is_err());
+        assert!(parse_transcript_file(b"not json").is_err());
+    }
+
+    #[tokio::test]
+    async fn restore_brings_previous_text_back_and_keeps_the_replaced_one() {
+        let dir = TempDir::new().unwrap();
+        let pool = pool_with_meeting(&dir).await;
+        let folder = dir.path().join("meeting");
+        std::fs::create_dir_all(&folder).unwrap();
+        // Было: текст GigaAM; «Распознать заново» отложило его и записало Whisper
+        replace_transcripts(&pool, "m1", &[seg("a", "Текст GigaAM")]).await.unwrap();
+        write_transcripts_json(&folder, &[seg("a", "Текст GigaAM")]).unwrap();
+        keep_previous_transcript(&folder).unwrap();
+        replace_transcripts(&pool, "m1", &[seg("b", "Whisper text")]).await.unwrap();
+        write_transcripts_json(&folder, &[seg("b", "Whisper text")]).unwrap();
+
+        assert_eq!(restore_previous_transcript(&pool, "m1", &folder).await.unwrap(), 1);
+        assert_eq!(texts(&pool).await, vec!["Текст GigaAM"]);
+        let current = std::fs::read_to_string(folder.join("transcripts.json")).unwrap();
+        let previous = std::fs::read_to_string(folder.join(PREVIOUS_TRANSCRIPT_FILE)).unwrap();
+        assert!(current.contains("Текст GigaAM") && previous.contains("Whisper text"));
+    }
+
+    #[tokio::test]
+    async fn restore_without_previous_file_changes_nothing() {
+        let dir = TempDir::new().unwrap();
+        let pool = pool_with_meeting(&dir).await;
+        replace_transcripts(&pool, "m1", &[seg("b", "Whisper text")]).await.unwrap();
+        assert!(restore_previous_transcript(&pool, "m1", dir.path()).await.is_err());
+        std::fs::write(dir.path().join(PREVIOUS_TRANSCRIPT_FILE), "{broken").unwrap();
+        assert!(restore_previous_transcript(&pool, "m1", dir.path()).await.is_err());
+        assert_eq!(texts(&pool).await, vec!["Whisper text"]);
     }
 
     #[tokio::test]

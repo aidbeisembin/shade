@@ -67,7 +67,7 @@ pub(crate) fn whisper_lang_params<'a>(lang: &'a WhisperLang, chunk_lang: Option<
 
 /// Shade: whisper.cpp молча пропускает вход короче секунды («input is too short», пустой текст), и
 /// реплика в одно слово («Да», «Hello») пропадала при любом языке. Такой кусок дополняется
-/// тишиной до `MIN_PIECE_SAMPLES`.
+/// тишиной до `MIN_PIECE_SAMPLES`, если в нём слышна речь (`PAD_POLICY`).
 pub(crate) const MIN_PIECE_SAMPLES: usize = 16_000 * 12 / 10;
 
 /// Когда дополнять короткий кусок тишиной: всегда, никогда (как до «Русского и английского») или
@@ -79,7 +79,9 @@ pub(crate) enum PadPolicy {
     IfSpeech,
 }
 
-pub(crate) const PAD_POLICY: PadPolicy = PadPolicy::Always;
+/// Замер (русский, 195 кусков шума): «всегда» дал 6 выдуманных фраз, «никогда» и «если речь» по 2;
+/// одно слово «если речь» сохраняет в 25 случаях из 40, «никогда» ни в одном.
+pub(crate) const PAD_POLICY: PadPolicy = PadPolicy::IfSpeech;
 
 /// Речь в коротком куске, по которой VAD считается уверенным: столько же, сколько VAD требует от
 /// отрезка речи (`min_speech_time` в audio/vad.rs).
@@ -1810,7 +1812,7 @@ mod tests {
 
         assert!(error.to_string().contains("too small"));
         assert!(request.to_ascii_lowercase().contains(&format!(
-            "user-agent: Shade/{}",
+            "user-agent: shade/{}",
             env!("CARGO_PKG_VERSION")
         )));
         assert!(!engine.active_downloads.lock().await.contains_key("tiny"));

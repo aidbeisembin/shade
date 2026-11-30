@@ -8,6 +8,9 @@
 //  3. Предложение GigaAM (один раз) тем, у кого язык встреч русский и кто пользовался Shade до
 //     этой версии. Крестик: отказ запоминается. «Попробовать»: выбор варианта «Русский», модель
 //     качается, настройки распознавания открываются, чтобы был виден ход загрузки.
+//  4. «Услышан английский» (lib/english-heard.ts): даёт потоку доступ к настройкам распознавания и,
+//     пока выбран «Русский» (GigaAM), молча качает модель определителя языка (Whisper tiny, 75 МБ).
+//     Не скачалась: английский не проверяется, запись и текст GigaAM идут как раньше.
 
 import { useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -18,7 +21,8 @@ import type { TranscriptModelProps } from '@/components/TranscriptSettings';
 import { corner } from '@/shade/lib/corner';
 import { useLang } from '@/shade/lib/lang';
 import { useRecordingControls } from '@/shade/lib/recording-controls';
-import { saveSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
+import { ensureSpeechModel, saveSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
+import { GUARD_SPEC, setEnglishEnv } from '@/shade/lib/english-heard';
 import { chooseVariant, clearPending, isStale, pendingModel, targetForPending, usePendingVariant } from '@/shade/lib/speech-switch';
 import {
   fallbackKind,
@@ -26,6 +30,7 @@ import {
   readOfferAnswer,
   saveOfferAnswer,
   shouldOfferGigaam,
+  variantOf,
   WHISPER_TURBO_SPEC,
   type FallbackKind,
 } from '@/shade/lib/speech-variant';
@@ -166,6 +171,27 @@ export function SpeechKeeper() {
     }, OFFER_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [isRecording, transcriptModelConfig, router]);
+
+  // 4. «Услышан английский»: движок и язык пишутся сразу (модель уже скачана потоком), без тоста
+  // «Вариант включён»: о переходе говорит одна карточка потока
+  useEffect(() => {
+    setEnglishEnv({
+      current: () => currentRef.current,
+      applyEngine: async (target) => {
+        await saveSpeechModel(target);
+        setTranscriptModelConfig({ provider: target.provider as TranscriptModelProps['provider'], model: target.model, apiKey: null });
+        if (currentRef.current.language !== target.language) setSelectedLanguage(target.language);
+        clearPending();
+        log(`движок по услышанному английскому: ${target.provider}/${target.model}, язык ${target.language}`);
+      },
+    });
+    return () => setEnglishEnv(null);
+  }, [setTranscriptModelConfig, setSelectedLanguage]);
+
+  const onGigaam = variantOf(transcriptModelConfig?.provider, transcriptModelConfig?.model, selectedLanguage) === 'ru';
+  useEffect(() => {
+    if (onGigaam && !isRecording) void ensureSpeechModel(GUARD_SPEC);
+  }, [onGigaam, isRecording]);
 
   // Запись началась, а предложение висит: убрать, вернётся при следующем запуске
   useEffect(() => {

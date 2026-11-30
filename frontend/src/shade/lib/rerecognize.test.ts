@@ -49,11 +49,17 @@ describe('«Распознать заново»: вариант языка', () 
   it('окно открывается с вариантом из настроек', () => {
     expect(initialVariant('gigaam', 'gigaam-v3-e2e-rnnt', 'ru')).toBe('ru');
     expect(initialVariant('localWhisper', 'large-v3-turbo-q5_0', 'ru')).toBe('ru-terms');
-    expect(initialVariant('localWhisper', 'large-v3-turbo-q5_0', 'en')).toBe('other');
+    expect(initialVariant('localWhisper', 'large-v3-turbo-q5_0', 'en')).toBe('en');
+    expect(initialVariant('localWhisper', 'large-v3-turbo-q5_0', 'de')).toBe('other');
   });
   it('движок выбран вручную: вариант по языку встреч', () => {
-    expect(initialVariant('parakeet', 'parakeet-tdt-0.6b-v3-int8', 'en')).toBe('other');
-    expect(['ru', 'ru-terms']).toContain(initialVariant('parakeet', 'parakeet-tdt-0.6b-v3-int8', 'ru'));
+    // Движок выбран вручную: по отметкам языка встреч, правило как в настройках
+    expect(initialVariant('parakeet', 'parakeet-tdt-0.6b-v3-int8', 'en')).toBe('en');
+    expect(initialVariant('parakeet', 'parakeet-tdt-0.6b-v3-int8', 'ru')).toBe('ru');
+    expect(initialVariant('parakeet', 'parakeet-tdt-0.6b-v3-int8', 'ru-en')).toBe('ru-en');
+    // Язык не из отметок: умолчание по языку интерфейса
+    expect(initialVariant('parakeet', 'parakeet-tdt-0.6b-v3-int8', 'auto', 'ru')).toBe('ru');
+    expect(initialVariant('parakeet', 'parakeet-tdt-0.6b-v3-int8', 'auto', 'en')).toBe('en');
   });
   it('«Русский» на английской встрече: Whisper с языком из настроек, если выбрать «Английский и другие»', () => {
     expect(rerecTarget('other', 'ru')).toEqual({ provider: 'localWhisper', model: 'large-v3-turbo-q5_0', language: 'en' });

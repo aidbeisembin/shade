@@ -22,11 +22,14 @@ for lang in ['ru_ru', 'en_us']:
         levels = [rms(x[i:i + fr]) for i in range(0, len(x) - fr, fr)]
         peak = max(levels) if levels else 0
         if peak <= 0: continue
-        loud = [i for i, l in enumerate(levels) if l > 0.1 * peak]
+        # Речь: кадры громче 5 % пика; пауза с отступом 0,3 с от речи и без кадров громче 3 % пика
+        loud = [i for i, l in enumerate(levels) if l > 0.05 * peak]
         if not loud: continue
-        for a, b in [(0, loud[0] - 5), (loud[-1] + 6, len(levels))]:
+        for a, b in [(0, loud[0] - 15), (loud[-1] + 16, len(levels))]:
             if b - a < 15: continue  # короче 0,3 с
-            seg = x[a * fr: min(b, a + 55) * fr]  # не длиннее 1,1 с
+            b = min(b, a + 55)  # не длиннее 1,1 с
+            if max(levels[a:b]) > 0.03 * peak: continue
+            seg = x[a * fr: b * fr]
             save(seg, f'edge_{n:04d}.wav', 'noise', 'fleurs_pause'); n += 1
 # 2) Синтезированный шум разного рода и громкости
 def white(k, lvl): return [rnd.gauss(0, lvl) for _ in range(k)]

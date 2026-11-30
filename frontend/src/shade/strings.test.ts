@@ -264,6 +264,7 @@ describe('подпись карточек в одну строку, окон н�
       keys: [
         'deletedHint', 'lowContentHint', 'recordsDeleteFailed', 'recordsCount', 'recoveredManyHint', 'restoredManyHint', 'updateHint', 'updateFailedHint',
         'fallbackMissing', 'fallbackDownloading', 'fallbackDamaged', 'fallbackLoadFailed', 'offerHint',
+        'enHeardDownloading', 'enHeardRerecognizing', 'enHeardDoneHint', 'enHeardOffline', 'enHeardError', 'enHeardRevertedHint',
       ],
     },
     dock: {

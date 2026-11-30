@@ -8,7 +8,7 @@
 //! «Выдуманная фраза»: текст после чистки ядра на куске без речи. Вывод: описание PR.
 
 use super::lang_guard_tests::read_wav_file;
-use super::whisper_engine::PAD_OVERRIDE;
+use super::whisper_engine::{vad_hears_speech, PAD_OVERRIDE};
 use super::WhisperEngine;
 use crate::audio::transcript_quality::{finalize_text, MeetingLang};
 use std::collections::BTreeMap;
@@ -30,6 +30,13 @@ struct Count {
     shown: usize,
 }
 
+/// Распознать кусок с правилом дополнения `code` (как `PAD_OVERRIDE`) и почистить, как ядро.
+async fn run(e: &WhisperEngine, meeting: &MeetingLang, lang: &str, code: u8, audio: Vec<f32>) -> String {
+    PAD_OVERRIDE.store(code, Ordering::SeqCst);
+    let (raw, _, _) = e.transcribe_audio_with_vocabulary(audio, Some(lang.into()), vec![]).await.unwrap_or_default();
+    finalize_text(&raw, meeting, &[], None).text
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn pad_policy_on_short_noisy_pieces() {
     let (Ok(m), Ok(dir)) = (std::env::var("SHADE_PAD_BENCH"), std::env::var("SHADE_WHISPER_MODELS_DIR")) else {
@@ -38,7 +45,7 @@ async fn pad_policy_on_short_noisy_pieces() {
         return;
     };
     // Пауз FLEURS 509, берётся каждая N-я: замер иначе идёт час
-    let step: usize = std::env::var("SHADE_PAD_PAUSE_STEP").ok().and_then(|s| s.parse().ok()).unwrap_or(3);
+    let step: usize = std::env::var("SHADE_PAD_PAUSE_STEP").ok().and_then(|s| s.parse().ok()).unwrap_or(2);
     let mut pause_i = 0;
     let items: Vec<(PathBuf, String, String)> = std::fs::read_to_string(&m)
         .expect("manifest")
@@ -62,23 +69,36 @@ async fn pad_policy_on_short_noisy_pieces() {
     e.discover_models().await.expect("discover");
     e.load_model(&name).await.expect("load model");
 
+    // VAD по каждому куску один раз: правило «если речь» берёт ответ «всегда» или «никогда»
+    let speech: Vec<bool> = items.iter().map(|(p, _, _)| vad_hears_speech(&read_wav_file(p))).collect();
     for lang in ["ru", "en", "ru-en"] {
         let meeting = MeetingLang::from_pref(Some(lang));
         // (правило, набор) -> счёт
         let mut table: BTreeMap<(String, String), Count> = BTreeMap::new();
-        for (code, policy) in [(1u8, "всегда"), (2, "никогда"), (3, "если речь")] {
-            PAD_OVERRIDE.store(code, Ordering::SeqCst);
-            for (path, kind, set) in &items {
-                let audio = read_wav_file(path);
-                let (raw, _, _) = e.transcribe_audio_with_vocabulary(audio, Some(lang.into()), vec![]).await.unwrap_or_default();
-                let text = finalize_text(&raw, &meeting, &[], None).text;
+        let mut checked_short = 0;
+        for (i, (path, kind, set)) in items.iter().enumerate() {
+            let audio = read_wav_file(path);
+            let short = audio.len() < 16_000; // whisper.cpp: короче секунды без дополнения текста нет
+            let always = run(&e, &meeting, lang, 1, audio.clone()).await;
+            let never = if short && checked_short >= 5 {
+                String::new()
+            } else {
+                let text = run(&e, &meeting, lang, 2, audio.clone()).await;
+                if short {
+                    assert!(text.trim().is_empty(), "{}: shorter than 1 s without padding gave text «{text}»", path.display());
+                    checked_short += 1;
+                }
+                text
+            };
+            let if_speech = if speech[i] { always.clone() } else { never.clone() };
+            if kind == "noise" && !always.trim().is_empty() {
+                eprintln!("[{lang}] {set}: «{}» (VAD: {})", always.trim(), if speech[i] { "речь" } else { "нет речи" });
+            }
+            for (policy, text) in [("всегда", &always), ("никогда", &never), ("если речь", &if_speech)] {
                 let c = table.entry((policy.to_string(), format!("{kind}:{set}"))).or_default();
                 c.n += 1;
                 c.stored += (!text.trim().is_empty()) as usize;
-                c.shown += shown(&text) as usize;
-                if code == 1 && kind == "noise" && !text.trim().is_empty() {
-                    eprintln!("[{lang}] {set}: «{}»", text.trim());
-                }
+                c.shown += shown(text) as usize;
             }
         }
         PAD_OVERRIDE.store(0, Ordering::SeqCst);

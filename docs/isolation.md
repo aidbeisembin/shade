@@ -232,3 +232,20 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 | `.github/workflows/shade-check.yml` | Шаг `cargo test -p shade --lib -- audio::transcript_quality whisper_engine::ru_en` | Чистые случаи в CI |
 
 Тесты на модели (`ru_en_tests`) идут локально: `docs/dev.md`.
+
+## 15. Правки ядра: языки встреч, определитель английского на GigaAM
+
+Разрешение владельца 2026-11-30 (в прежних пределах): определитель «ru или en» для записи на GigaAM, возврат прежнего текста, правило дополнения коротких кусков. Прежние команды, события, форматы данных, миграции и ключи не менялись; добавлены две команды.
+
+| Файл | Что | Зачем |
+|---|---|---|
+| `src-tauri/src/whisper_engine/lang_guard.rs` (новый) | Whisper tiny (`GUARD_MODEL`) только определяет язык куска (`lang_detect`, окно кодировщика по длине); ответ `Ru`/`En`/`Unsure` при уверенности 0,8, куски короче 1,5 с не судятся; счёт за запись и порог встречи (`EN_MIN_SECONDS` 20 с, `EN_MIN_CHUNKS` 3, `EN_MIN_SHARE` 3 %); новая команда `lang_guard_english_heard`. Нет модели или не загрузилась: английский не проверяется, запись идёт как раньше | «Услышан английский» после записи на GigaAM |
+| `src-tauri/src/whisper_engine/lang_guard_tests.rs`, `pad_tests.rs` (новые, только тесты) | Замеры на открытых записях FLEURS: точность и цена tiny и base, выдуманные фразы на шуме при трёх правилах дополнения; без данных пропускаются | Выбор модели и правила, цифры в PR |
+| `src-tauri/src/audio/transcription/worker.rs` | Счёт обнуляется в начале записи; кусок с текстом GigaAM уходит определителю (`spawn_blocking`, после текста, текст не ждёт) | Только живая запись на GigaAM |
+| `src-tauri/src/audio/retranscription.rs` | Чтение файла текста обоих видов (`parse_transcript_file`), `restore_previous_transcript` и новая команда `restore_previous_transcript_command`: текст из `transcripts.previous.json` в базу и файл, заменённый текст уходит в previous (удаления нет); во время перераспознавания отказ | «Вернуть» после автоматического перераспознавания |
+| `src-tauri/src/whisper_engine/whisper_engine.rs` | `PadPolicy`, `PAD_POLICY = IfSpeech`: кусок короче 1,2 с дополняется тишиной, только если VAD слышит в нём речь от 250 мс (`vad_hears_speech`; ошибка VAD: дополняется). Тест User-Agent сравнивал строку в нижнем регистре с «Shade/»: исправлен | Замер: дополнение пауз давало выдуманные фразы |
+| `src-tauri/src/whisper_engine/ru_en.rs`, `commands.rs`, `mod.rs`, `lib.rs` | `shrink_encoder` и `models_directory` открыты внутри пакета; модули; две команды в списке | Подключение |
+| `.github/workflows/shade-check.yml` | В шаг «Русский и английский» добавлен `whisper_engine::lang_guard` | Чистые случаи порога в CI |
+
+Замеры на модели идут локально: `docs/dev.md`.
+

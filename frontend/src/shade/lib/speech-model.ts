@@ -194,6 +194,38 @@ export async function ensureSpeechModel(spec: SpeechModelSpec): Promise<void> {
   }
 }
 
+/**
+ * Скачать модель и дождаться её без интерфейса (переход на Whisper Turbo после записи, где
+ * английский услышан). `true`: скачана; `false`: ошибка загрузки (нет сети) или нет событий
+ * `STALL_MS` на 0 %. Модель уже скачана: сразу `true`.
+ */
+export async function obtainSpeechModel(spec: SpeechModelSpec, clock: { now(): number } = Date): Promise<boolean> {
+  if (entry(spec.model).error) update(spec.model, { error: false, active: false });
+  await ensureSpeechModel(spec);
+  return new Promise<boolean>((resolve) => {
+    let done = false;
+    const finish = (value: boolean) => {
+      if (done) return;
+      done = true;
+      subscribers.delete(check);
+      if (timer !== undefined) clearInterval(timer);
+      resolve(value);
+    };
+    const check = () => {
+      const e = entry(spec.model);
+      if (e.ready) finish(true);
+      else if (e.error) finish(false);
+      else if (clock.now() - e.lastEventAt > STALL_MS && e.percent === 0) {
+        log(`${spec.model}: нет событий ${STALL_MS} мс`);
+        update(spec.model, { error: true });
+      }
+    };
+    subscribers.add(check);
+    const timer: ReturnType<typeof setInterval> | undefined = typeof setInterval === 'function' ? setInterval(check, 1000) : undefined;
+    check();
+  });
+}
+
 export function retrySpeechModel(spec: SpeechModelSpec) {
   update(spec.model, { retrying: true, error: false, lastEventAt: Date.now() });
   if (!entry(spec.model).checked) {

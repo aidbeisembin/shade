@@ -33,6 +33,11 @@ pub fn set_models_directory<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Get the configured models directory
+/// Папка моделей Whisper (Shade: определитель языка на GigaAM берёт оттуда маленькую модель).
+pub(crate) fn models_directory() -> Option<PathBuf> {
+    get_models_directory()
+}
+
 fn get_models_directory() -> Option<PathBuf> {
     MODELS_DIR.lock().unwrap().clone()
 }

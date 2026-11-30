@@ -1,14 +1,16 @@
 'use client';
 
-// «Язык встреч» (Настройки → Распознавание): четыре варианта вместо выбора движка
-// (lib/speech-variant.ts): «Русский» (GigaAM), «Русский с английскими терминами» (Whisper Turbo,
-// язык ru), «Русский и английский» (Whisper Turbo, язык ru-en: ru или en для каждой фразы),
-// «Английский и другие» (Whisper Turbo, язык из строки «Язык речи»).
-// Вариант с нескачанной моделью ждёт её (lib/speech-switch.ts): под полем ход загрузки и
-// «Повторить», распознаёт прежний движок. Модель, выбранная вручную в «Дополнительно»,
-// показывается пунктом «Выбрано вручную: …».
+// «Языки встреч» (Настройки → Распознавание, первый запуск, «Распознать заново»): отметки
+// «Русский» и «English» вместо выбора варианта и движка. Вариант выводится из отметок по правилу
+// (lib/speech-variant.ts): только русский: GigaAM; русский и английский: Whisper Turbo ru-en;
+// только английский: Whisper Turbo en. Вариант с нескачанной моделью ждёт её (lib/speech-switch.ts):
+// под строкой ход загрузки и «Повторить», распознаёт прежний движок.
+// Движок не по правилу (выбран вручную в «Дополнительно», «Русский с английскими терминами» и
+// другой язык, выбранные раньше) остаётся, пока человек не изменит отметки или не нажмёт
+// «Выбирать по языкам». Другой язык речи выбирается в «Дополнительно» (OtherLangSelect).
 
 import { useEffect } from 'react';
+import { CheckIcon } from '@/shade/components/icons';
 import { Button } from '@/shade/components/ui/button';
 import { Spinner } from '@/shade/components/ui/spinner';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -18,21 +20,42 @@ import { useRecordingControls } from '@/shade/lib/recording-controls';
 import { checkSpeechModel, ensureSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
 import { engineName } from '@/shade/lib/speech-names';
 import { chooseVariant, usePendingVariant } from '@/shade/lib/speech-switch';
-import { modelOf, SPEECH_VARIANTS, variantOf, type SpeechVariant } from '@/shade/lib/speech-variant';
+import {
+  langsOfLanguage,
+  langsOfVariant,
+  modelOf,
+  RU_EN_LANG,
+  toggleLang,
+  variantOf,
+  variantOfLangs,
+  type MeetingLangs,
+  type SpeechVariant,
+} from '@/shade/lib/speech-variant';
+import { cn } from '@/shade/lib/utils';
 import { t, tf, type StringKey } from '@/shade/strings';
 
 export const SELECT =
   'h-12 w-full appearance-none rounded-full bg-muted px-5 text-[15px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
 
-export const VARIANT_LABEL = { ru: 'variantRu', 'ru-terms': 'variantRuTerms', 'ru-en': 'variantRuEn', other: 'variantOther' } as const satisfies Record<SpeechVariant, StringKey>;
+export const VARIANT_LABEL = {
+  ru: 'variantRu',
+  'ru-terms': 'variantRuTerms',
+  'ru-en': 'variantRuEn',
+  en: 'variantEn',
+  other: 'variantOther',
+} as const satisfies Record<SpeechVariant, StringKey>;
 export const VARIANT_ABOUT = {
   ru: 'variantRuAbout',
-  'ru-terms': 'variantRuTermsAbout',
+  'ru-terms': 'variantRuTermsKept',
   'ru-en': 'variantRuEnAbout',
-  other: 'variantOtherAbout',
+  en: 'variantEnAbout',
+  other: 'variantOtherKept',
 } as const satisfies Record<SpeechVariant, StringKey>;
 
-const MANUAL = 'manual';
+/** Вариант по правилу отметок: только он считается выбором Shade, остальные сохранены от прежнего выбора. */
+export function isRuleVariant(variant: SpeechVariant | null): boolean {
+  return variant === 'ru' || variant === 'ru-en' || variant === 'en';
+}
 
 /** Текущий и показанный вариант: ожидающий выбор главнее сохранённого. */
 function useVariant() {
@@ -42,6 +65,7 @@ function useVariant() {
   return {
     current,
     pending: pending?.variant ?? null,
+    pendingLanguage: pending?.language ?? null,
     shown: pending?.variant ?? current,
     provider: transcriptModelConfig?.provider,
     model: transcriptModelConfig?.model,
@@ -49,28 +73,80 @@ function useVariant() {
   };
 }
 
-export function VariantSelect() {
+/** Отметки «Русский» и «English». `value` null: ни одна не отмечена (другой язык речи). */
+export function LangMarks({ value, onChange, disabled, label }: { value: MeetingLangs | null; onChange: (next: MeetingLangs) => void; disabled?: boolean; label: string }) {
+  useLang();
+  const langs = value ?? { ru: false, en: false };
+  const mark = (lang: keyof MeetingLangs, text: string) => {
+    const on = langs[lang];
+    // Последнюю отметку снять нельзя: без языка движок не выбрать
+    const last = on && !(lang === 'ru' ? langs.en : langs.ru);
+    return (
+      <button
+        key={lang}
+        type="button"
+        role="checkbox"
+        aria-checked={on}
+        aria-disabled={disabled || last || undefined}
+        disabled={disabled}
+        onClick={() => {
+          if (last) return;
+          onChange(toggleLang(langs, lang));
+        }}
+        className={cn(
+          // Рамка 2 px у всех (у неотмеченных прозрачная): при выборе размер не прыгает
+          'flex h-12 flex-1 items-center justify-center gap-2 rounded-full border-2 px-4 text-[15px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
+          on ? 'shade-chip-on border-primary text-foreground' : 'border-transparent bg-muted text-foreground hover:bg-input',
+          last && 'cursor-default',
+        )}
+      >
+        {on && <CheckIcon className="size-4 shrink-0" aria-hidden />}
+        {text}
+      </button>
+    );
+  };
+  return (
+    <div role="group" aria-label={label} className="flex w-full gap-2">
+      {mark('ru', t('langMarkRu'))}
+      {mark('en', t('langMarkEn'))}
+    </div>
+  );
+}
+
+/** Отметки показанного варианта; движок выбран вручную: по языку встреч. */
+function shownLangs(v: ReturnType<typeof useVariant>): MeetingLangs | null {
+  return v.shown ? langsOfVariant(v.shown) : langsOfLanguage(v.language);
+}
+
+export function LangsSelect() {
   useLang();
   const { setSelectedLanguage } = useConfig();
   const v = useVariant();
-  const choose = (value: string) => {
-    if (!SPEECH_VARIANTS.includes(value as SpeechVariant)) return;
-    const plan = chooseVariant(value as SpeechVariant, { provider: v.provider, model: v.model, language: v.language });
+  const choose = (langs: MeetingLangs) => {
+    const plan = chooseVariant(variantOfLangs(langs), { provider: v.provider, model: v.model, language: v.language });
     if (plan.kind === 'language') setSelectedLanguage(plan.language);
   };
+  return <LangMarks value={shownLangs(v)} onChange={choose} label={t('meetingLangsTitle')} />;
+}
+
+/** «Выбирать по языкам»: у движка не по правилу применить правило к показанным отметкам. */
+function ByRuleButton() {
+  const { setSelectedLanguage } = useConfig();
+  const v = useVariant();
+  const langs = shownLangs(v);
+  if (isRuleVariant(v.shown) || !langs) return null;
   return (
-    <select className={SELECT} aria-label={t('speechLangTitle')} value={v.shown ?? MANUAL} onChange={(e) => choose(e.target.value)}>
-      {SPEECH_VARIANTS.map((variant) => (
-        <option key={variant} value={variant}>
-          {t(VARIANT_LABEL[variant])}
-        </option>
-      ))}
-      {!v.shown && (
-        <option value={MANUAL} disabled>
-          {tf('variantManual', { name: engineName(v.provider, v.model) })}
-        </option>
-      )}
-    </select>
+    <Button
+      variant="outline"
+      size="sm"
+      className="mt-2"
+      onClick={() => {
+        const plan = chooseVariant(variantOfLangs(langs), { provider: v.provider, model: v.model, language: v.language });
+        if (plan.kind === 'language') setSelectedLanguage(plan.language);
+      }}
+    >
+      {t('langsByRule')}
+    </Button>
   );
 }
 
@@ -114,37 +190,56 @@ export function VariantHint() {
     }
   }
 
+  const about = v.shown
+    ? tf(VARIANT_ABOUT[v.shown], { mb: spec.mb, name: otherName(v.pendingLanguage ?? v.language ?? 'auto') })
+    : tf('variantManual', { name: engineName(v.provider, v.model) }) + '. ' + t('variantManualLangs');
   return (
     <>
-      {v.shown ? tf(VARIANT_ABOUT[v.shown], { mb: spec.mb }) : t('variantManualAbout')}
+      {about}
       {status}
+      <ByRuleButton />
       {isRecording && <span className="mt-1 block font-medium text-foreground">{t('speechNextMeeting')}</span>}
     </>
   );
 }
 
-/** Показывать ли строку «Язык речи»: только у применённого варианта «Английский и другие». */
-export function useOtherLangVisible(): boolean {
-  const v = useVariant();
-  return v.current === 'other' && !v.pending;
-}
-
 function otherName(code: string): string {
+  if (code === 'auto') return t('speechLangAuto');
   if (code === 'auto-translate') return t('languageAutoTranslate');
   return LANGUAGES.find((l) => l.code === code)?.name ?? code;
 }
 
-/** «Язык речи» для «Английского и других»: English, «Определять сам» или выбранный раньше код. */
+const NONE = 'none';
+
+/**
+ * «Другой язык речи» в «Дополнительно»: Whisper Turbo с языком не из отметок («Определять сам»,
+ * немецкий и т. д.). «Нет, по отметкам»: вариант по отметкам (по умолчанию для языка интерфейса,
+ * если отметок не видно).
+ */
 export function OtherLangSelect() {
   useLang();
-  const { selectedLanguage, setSelectedLanguage } = useConfig();
-  const current = selectedLanguage || 'auto';
-  const known = current === 'en' || current === 'auto';
+  const { setSelectedLanguage } = useConfig();
+  const v = useVariant();
+  const value = v.shown === 'other' ? (v.pendingLanguage ?? v.language ?? 'auto') : NONE;
+  const choose = (code: string) => {
+    const current = { provider: v.provider, model: v.model, language: v.language };
+    if (code === NONE) {
+      const langs = langsOfLanguage(v.language) ?? { ru: true, en: false };
+      const plan = chooseVariant(variantOfLangs(langs), current);
+      if (plan.kind === 'language') setSelectedLanguage(plan.language);
+      return;
+    }
+    const plan = chooseVariant('other', current, code);
+    if (plan.kind === 'language') setSelectedLanguage(plan.language);
+  };
   return (
-    <select className={SELECT} aria-label={t('variantOtherLangTitle')} value={current} onChange={(e) => setSelectedLanguage(e.target.value)}>
-      <option value="en">{t('speechLangEn')}</option>
-      <option value="auto">{t('speechLangAuto')}</option>
-      {!known && <option value={current}>{otherName(current)}</option>}
+    <select className={SELECT} aria-label={t('otherLangTitle')} value={value} onChange={(e) => choose(e.target.value)}>
+      <option value={NONE}>{t('otherLangNone')}</option>
+      {LANGUAGES.filter((l) => l.code !== 'ru' && l.code !== 'en' && l.code !== RU_EN_LANG).map((l) => (
+        <option key={l.code} value={l.code}>
+          {otherName(l.code)}
+        </option>
+      ))}
     </select>
   );
 }

@@ -137,12 +137,12 @@ jobs:
         run: |
           SHADE_GIGAAM_MODEL_DIR=~/gigaam-models/gigaam/gigaam-v3-e2e-rnnt cargo test -p shade --lib -- gigaam_engine audio::transcription::engine audio::retranscription shade_gigaam_tests
 
-      - name: Russian and English, text cleaning (cargo test -p shade --lib -- audio::transcript_quality whisper_engine::ru_en)
+      - name: Russian and English, text cleaning, English detector threshold (cargo test -p shade --lib -- audio::transcript_quality whisper_engine::ru_en whisper_engine::lang_guard)
         env:
           CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
         # Тесты на модели Whisper (ru_en_tests) без SHADE_WHISPER_MODELS_DIR пропускаются: Turbo
         # 1,5 ГБ в CI не качается, их прогон на Mac и вывод в PR (docs/dev.md)
-        run: cargo test -p shade --lib -- audio::transcript_quality whisper_engine::ru_en
+        run: cargo test -p shade --lib -- audio::transcript_quality whisper_engine::ru_en whisper_engine::lang_guard
 
       - name: Pinned ffmpeg is the one in the build
         working-directory: frontend/src-tauri
