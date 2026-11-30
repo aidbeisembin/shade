@@ -28,7 +28,7 @@ import { cn } from '@/shade/lib/utils';
 import { t, type StringKey } from '@/shade/strings';
 import { useConfig, type NotificationSettings } from '@/contexts/ConfigContext';
 import { RecordingSettings } from '@/components/RecordingSettings';
-import { TranscriptSettings } from '@/components/TranscriptSettings';
+import { TranscriptSettings, type TranscriptModelProps } from '@/components/TranscriptSettings';
 import { SummaryModelSettings } from '@/components/SummaryModelSettings';
 import { BetaSettings } from '@/components/BetaSettings';
 import { LANGS, setLang, useLang, type Lang } from '@/shade/lib/lang';
@@ -269,6 +269,10 @@ function AdvancedSpeech() {
   const { transcriptModelConfig, setTranscriptModelConfig } = useConfig();
   const [open, setOpen] = useState(false);
   const gigaam = (transcriptModelConfig?.provider as string | undefined) === GIGAAM_PROVIDER;
+  // Оригинальный TranscriptSettings знает только Whisper и Parakeet: на провайдере gigaam он падал
+  // (modelOptions[provider] нет). Пока распознаёт GigaAM, показываем ему список Whisper без выбранной
+  // модели; выбор модели в нём записывает её как обычно (ручной выбор)
+  const legacyConfig: TranscriptModelProps = gigaam ? { provider: 'localWhisper', model: '', apiKey: null } : transcriptModelConfig;
   return (
     <Section title={t('speechAdvancedTitle')}>
       <Row title={t('speechAdvancedRow')} hint={gigaam ? t('speechAdvancedGigaam') : t('speechAdvancedHint')}>
@@ -279,7 +283,7 @@ function AdvancedSpeech() {
       {open && (
         <div className="shade-nest">
           <Legacy>
-            <TranscriptSettings transcriptModelConfig={transcriptModelConfig} setTranscriptModelConfig={setTranscriptModelConfig} />
+            <TranscriptSettings transcriptModelConfig={legacyConfig} setTranscriptModelConfig={setTranscriptModelConfig} />
           </Legacy>
         </div>
       )}

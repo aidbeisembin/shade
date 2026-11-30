@@ -24,6 +24,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useOnboarding } from '@/contexts/OnboardingContext';
 import { useConfig } from '@/contexts/ConfigContext';
+import type { TranscriptModelProps } from '@/components/TranscriptSettings';
 import { ShadeIcons } from '@/shade/components/ShadeIcons';
 import { WindowBar } from '@/shade/components/WindowBar';
 import { Button } from '@/shade/components/ui/button';
@@ -56,7 +57,7 @@ const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.
 export function ShadeOnboarding({ onComplete }: { onComplete: () => void }) {
   const ob = useOnboarding();
   const { selectedSummaryModel, summaryModelDownloaded, startBackgroundDownloads } = ob;
-  const { selectedLanguage, setSelectedLanguage } = useConfig();
+  const { selectedLanguage, setSelectedLanguage, setTranscriptModelConfig } = useConfig();
 
   const [isMac, setIsMac] = useState<boolean | null>(null);
   useEffect(() => {
@@ -137,12 +138,15 @@ export function ShadeOnboarding({ onComplete }: { onComplete: () => void }) {
       chooseSpeechVariant(variantRef.current, { provider: 'parakeet', model: null, language: selectedLanguage });
       throw error;
     }
+    // ConfigContext прочитал настройки ядра при запуске (Parakeet из complete_onboarding): без этого
+    // настройки показали бы «Выбрано вручную: Parakeet», а проверка перед записью искала бы его модель
+    setTranscriptModelConfig({ provider: target.provider as TranscriptModelProps['provider'], model: target.model, apiKey: null });
     if (selectedLanguage !== target.language) setSelectedLanguage(target.language);
     clearPending();
     // Вариант выбран здесь: предложение GigaAM этой установке не нужно
     saveOfferAnswer('onboarding');
     obLog(`распознавание: ${target.provider}/${target.model}, язык ${target.language}`);
-  }, [selectedLanguage, setSelectedLanguage]);
+  }, [selectedLanguage, setSelectedLanguage, setTranscriptModelConfig]);
 
   // ─── Завершение без перезагрузки ───
   const [finish, setFinish] = useState<FinishState>('idle');

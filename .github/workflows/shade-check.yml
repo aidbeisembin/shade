@@ -130,12 +130,12 @@ jobs:
           mkdir -p ~/gigaam-models
           SHADE_GIGAAM_MODELS_ROOT=~/gigaam-models cargo test -p shade --lib gigaam_engine::tests::fetch_pinned_model_for_ci -- --ignored
 
-      - name: GigaAM and engine choice (cargo test -p shade --lib -- gigaam_engine audio::transcription::engine audio::retranscription)
+      - name: GigaAM and engine choice (cargo test -p shade --lib -- gigaam_engine audio::transcription::engine audio::retranscription shade_gigaam_tests)
         env:
           CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
           SHADE_REQUIRE_GIGAAM: '1'
         run: |
-          SHADE_GIGAAM_MODEL_DIR=~/gigaam-models/gigaam/gigaam-v3-e2e-rnnt cargo test -p shade --lib -- gigaam_engine audio::transcription::engine audio::retranscription
+          SHADE_GIGAAM_MODEL_DIR=~/gigaam-models/gigaam/gigaam-v3-e2e-rnnt cargo test -p shade --lib -- gigaam_engine audio::transcription::engine audio::retranscription shade_gigaam_tests
 
       - name: Pinned ffmpeg is the one in the build
         working-directory: frontend/src-tauri
