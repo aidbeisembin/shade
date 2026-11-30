@@ -6,6 +6,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { useRouter } from 'next/navigation';
 import { FileAudio, Warning } from '@phosphor-icons/react';
 import { ShadeIcons } from '@/shade/components/ShadeIcons';
@@ -28,9 +29,24 @@ import { ArrowClockwise } from '@/shade/components/icons';
 
 const FORMATS = 'MP4, WAV, MP3, FLAC, OGG, MKV, WebM, WMA';
 
-function modelLabel(m: ModelOption): string {
-  const engine = m.provider === 'parakeet' ? 'Parakeet' : 'Whisper';
+/** Модель в списке импорта: модели оригинального хука и GigaAM (её хук оригинала не знает). */
+type ImportModel = Omit<ModelOption, 'provider'> & { provider: ModelOption['provider'] | 'gigaam' };
+
+function modelLabel(m: ImportModel): string {
+  const engine = m.provider === 'gigaam' ? 'GigaAM' : m.provider === 'parakeet' ? 'Parakeet' : 'Whisper';
   return `${engine} · ${m.name} · ${tf('sizeMb', { n: Math.round(m.size_mb) })}`;
+}
+
+/** Скачанная GigaAM (команда ядра gigaam_get_available_models); нет или ошибка: пустой список. */
+async function fetchGigaam(): Promise<ImportModel[]> {
+  try {
+    const list = await invoke<{ name: string; size_mb: number; status: unknown }[]>('gigaam_get_available_models');
+    return list
+      .filter((m) => m.status === 'Available')
+      .map((m) => ({ provider: 'gigaam' as const, name: m.name, displayName: `GigaAM: ${m.name}`, size_mb: m.size_mb }));
+  } catch {
+    return [];
+  }
 }
 
 /** Поле-список в стиле Shade: колодец со скруглением плитки, как поле поиска. */
@@ -63,8 +79,17 @@ export function ImportDialog({ open, onOpenChange, preselectedFile }: Props) {
   const [lang, setLang] = useState(selectedLanguage || 'auto');
   const prevOpen = useRef(false);
 
-  const { availableModels, selectedModelKey, setSelectedModelKey, loadingModels, fetchModels, resetSelection } =
-    useTranscriptionModels(transcriptModelConfig);
+  const {
+    availableModels: legacyModels,
+    selectedModelKey,
+    setSelectedModelKey,
+    loadingModels,
+    fetchModels,
+    resetSelection,
+  } = useTranscriptionModels(transcriptModelConfig);
+  // GigaAM первой в списке и по умолчанию, если распознаёт она (вариант «Русский»)
+  const [gigaamModels, setGigaamModels] = useState<ImportModel[]>([]);
+  const availableModels = useMemo((): ImportModel[] => [...gigaamModels, ...legacyModels], [gigaamModels, legacyModels]);
 
   const onComplete = useCallback(
     (result: ImportResult) => {
@@ -96,21 +121,32 @@ export function ImportDialog({ open, onOpenChange, preselectedFile }: Props) {
     setLang(selectedLanguage || 'auto');
     if (preselectedFile) void validateFile(preselectedFile).then((info) => info && setTitle(info.filename));
     void fetchModels();
+    void fetchGigaam().then((list) => {
+      setGigaamModels(list);
+      const configured = transcriptModelConfig?.provider as string | undefined;
+      const match = list.find((m) => m.name === transcriptModelConfig?.model);
+      if (configured === 'gigaam' && match) setSelectedModelKey(`gigaam:${match.name}`);
+    });
+    // transcriptModelConfig читается в момент открытия, как в оригинале
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, preselectedFile, selectedLanguage, reset, resetSelection, validateFile, fetchModels]);
 
   useEffect(() => {
     if (fileInfo && !title && !titleTouched) setTitle(fileInfo.filename);
   }, [fileInfo, title, titleTouched]);
 
-  const model = useMemo((): ModelOption | undefined => {
+  const model = useMemo((): ImportModel | undefined => {
     const i = selectedModelKey?.indexOf(':') ?? -1;
     if (!selectedModelKey || i < 0) return undefined;
     return availableModels.find((m) => m.provider === selectedModelKey.slice(0, i) && m.name === selectedModelKey.slice(i + 1));
   }, [selectedModelKey, availableModels]);
   const parakeet = model?.provider === 'parakeet';
+  const gigaam = model?.provider === 'gigaam';
   useEffect(() => {
     if (parakeet && lang !== 'auto') setLang('auto');
-  }, [parakeet, lang]);
+    // GigaAM распознаёт только русский: язык фиксирован
+    if (gigaam && lang !== 'ru') setLang('ru');
+  }, [parakeet, gigaam, lang]);
 
   const choose = async () => {
     const info = await selectFile();
@@ -197,8 +233,11 @@ export function ImportDialog({ open, onOpenChange, preselectedFile }: Props) {
               </Field>
 
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label={t('recognitionLanguage')} hint={parakeet ? t('importParakeetLanguage') : undefined}>
-                  <select className={SELECT} value={lang} onChange={(e) => setLang(e.target.value)} disabled={parakeet}>
+                <Field
+                  label={t('recognitionLanguage')}
+                  hint={parakeet ? t('importParakeetLanguage') : gigaam ? t('importGigaamLanguage') : undefined}
+                >
+                  <select className={SELECT} value={lang} onChange={(e) => setLang(e.target.value)} disabled={parakeet || gigaam}>
                     {LANGUAGES.map((l) => (
                       <option key={l.code} value={l.code}>
                         {l.code === 'auto' ? t('languageAuto') : l.code === 'auto-translate' ? t('languageAutoTranslate') : l.name}

@@ -493,6 +493,11 @@ function MeetingDetailsContent() {
   useEffect(() => onTitleSet((id, title) => id === meetingId && setTitle(title)), [meetingId, setTitle]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [retranscribe, setRetranscribe] = useState(false);
+  // Новый текст готов, а окно «Распознать заново» ещё открыто: перечитать встречу после закрытия.
+  // Перечитывание сразу показало бы экран загрузки, окно пересоздалось бы и потеряло «Готово»
+  const retranscribeOpen = useRef(false);
+  retranscribeOpen.current = retranscribe;
+  const reloadAfterRerec = useRef(false);
   const [trashed, setTrashed] = useState(() => (meetingId ? isTrashed(meetingId) : false));
   useEffect(() => {
     const sync = () => setTrashed(meetingId ? isTrashed(meetingId) : false);
@@ -733,11 +738,20 @@ function MeetingDetailsContent() {
       {meta.folder_path && (
         <RerecognizeDialog
           open={retranscribe}
-          onOpenChange={setRetranscribe}
+          onOpenChange={(next) => {
+            setRetranscribe(next);
+            if (!next && reloadAfterRerec.current) {
+              reloadAfterRerec.current = false;
+              void m.retry();
+            }
+          }}
           meetingId={meta.id}
           folderPath={meta.folder_path ?? null}
           hasSummary={m.summary.kind === 'ready'}
-          onDone={() => void m.retry()}
+          onDone={() => {
+            if (retranscribeOpen.current) reloadAfterRerec.current = true;
+            else void m.retry();
+          }}
           onUpdateSummary={generate}
         />
       )}
