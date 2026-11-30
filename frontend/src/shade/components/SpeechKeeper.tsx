@@ -23,6 +23,7 @@ import { useLang } from '@/shade/lib/lang';
 import { useRecordingControls } from '@/shade/lib/recording-controls';
 import { ensureSpeechModel, saveSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
 import { GUARD_SPEC, setEnglishEnv } from '@/shade/lib/english-heard';
+import { previewEnglishCard } from '@/shade/lib/english-heard-app';
 import { chooseVariant, clearPending, isStale, pendingModel, targetForPending, usePendingVariant } from '@/shade/lib/speech-switch';
 import {
   fallbackKind,
@@ -187,6 +188,10 @@ export function SpeechKeeper() {
     });
     return () => setEnglishEnv(null);
   }, [setTranscriptModelConfig, setSelectedLanguage]);
+  useEffect(() => {
+    const timer = window.setTimeout(previewEnglishCard, OFFER_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const onGigaam = variantOf(transcriptModelConfig?.provider, transcriptModelConfig?.model, selectedLanguage) === 'ru';
   useEffect(() => {

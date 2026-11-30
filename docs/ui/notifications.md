@@ -98,7 +98,7 @@
 
 ## Заглушки
 
-- `?mock=full&finish=transcribing|saving|saved`, `?notice=empty|no-speech|unrecognized|low-content` итог в доке; `?recovery=done|partial|two|many` восстановление после сбоя ([recording-outcome.md](recording-outcome.md#заглушки-для-разработки)).
+- `?mock=full&finish=transcribing|saving|saved`, `?notice=empty|no-speech|unrecognized|low-content` итог в доке; `?recovery=done|partial|two|many` восстановление после сбоя ([recording-outcome.md](recording-outcome.md#заглушки-для-разработки)); `?english=download|rerec|done|offline|error|reverted|revert-failed` карточка «Услышан английский» (`previewEnglishCard`, только в разработке).
 - `?mock=mic-denied`, `?mock=mic-missing` карточка микрофона сразу после запуска.
 - `?corner=three|four|trash2` угол без настоящих событий (`lib/corner-preview.ts`, только в разработке): три карточки; четыре со стопкой «+1»; две встречи в корзину подряд. Сроки стоят.
 - `?update=ready|installing|failed`, `?feedback-card=ask|low|high|sent|queued` карточки угла ([feedback.md](feedback.md#заглушки)).

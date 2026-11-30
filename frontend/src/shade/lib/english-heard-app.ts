@@ -86,3 +86,28 @@ export const englishDeps: EnglishDeps = {
   replaced: (meetingId) => window.dispatchEvent(new CustomEvent(TRANSCRIPT_REPLACED_EVENT, { detail: { meetingId } })),
   log,
 };
+
+/**
+ * Только в разработке: карточка без настоящей записи для снимков.
+ * ?english=download|rerec|done|offline|error|reverted|revert-failed (язык: ?lang=…).
+ */
+export function previewEnglishCard(): boolean {
+  if (process.env.NODE_ENV !== 'development' || typeof window === 'undefined') return false;
+  const kind = new URLSearchParams(window.location.search).get('english');
+  const noop = () => undefined;
+  const card: EnglishCard | null =
+    kind === 'download' || kind === 'rerec'
+      ? { kind: 'working', step: kind }
+      : kind === 'done'
+        ? { kind: 'done', revert: () => show({ kind: 'reverted' }) }
+        : kind === 'offline' || kind === 'error'
+          ? { kind: 'failed', reason: kind, retry: noop }
+          : kind === 'reverted'
+            ? { kind: 'reverted' }
+            : kind === 'revert-failed'
+              ? { kind: 'revert-failed', error: 'no previous transcript' }
+              : null;
+  if (!card) return false;
+  show(card);
+  return true;
+}
