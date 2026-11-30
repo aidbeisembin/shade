@@ -4,7 +4,7 @@ use crate::audio::decoder::decode_audio_file;
 use crate::audio::vad::get_speech_chunks_with_progress;
 use super::common::{create_transcript_segments, split_segment_at_silence, write_transcripts_json};
 use super::constants::AUDIO_EXTENSIONS;
-use crate::audio::transcript_quality::{build_initial_prompt, finalize_text, MeetingLang};
+use crate::audio::transcript_quality::{finalize_text, MeetingLang};
 use crate::config::{DEFAULT_WHISPER_MODEL, DEFAULT_PARAKEET_MODEL};
 use crate::parakeet_engine::ParakeetEngine;
 use crate::state::AppState;
@@ -319,10 +319,10 @@ async fn run_retranscription<R: Runtime>(
     // Язык встречи и словарь (Shade): язык из вызова, иначе из настройки на сейчас
     let language_pref: Option<String> = language.clone().or_else(crate::get_language_setting_now);
     let meeting_lang = MeetingLang::from_pref(language_pref.as_deref());
-    // Whisper получает значение настройки как есть (`ru`, `en`, `auto`, `auto-translate`, код языка)
+    // Whisper получает значение настройки как есть (`ru`, `en`, `auto`, `auto-translate`, код языка);
+    // `ru-en` движок разбирает сам и строит подсказку «Частых слов» под язык куска
     let whisper_language = language_pref.clone();
     let vocabulary = crate::get_vocabulary_setting_now();
-    let initial_prompt = build_initial_prompt(&vocabulary, &meeting_lang);
     info!(
         "Retranscription: language {:?}, vocabulary terms {}, provider {}",
         whisper_language,
@@ -424,7 +424,7 @@ async fn run_retranscription<R: Runtime>(
         } else {
             let engine = whisper_engine.as_ref().unwrap();
             let (text, conf, _) = engine
-                .transcribe_audio_with_prompt(segment.samples.clone(), whisper_language.clone(), initial_prompt.clone())
+                .transcribe_audio_with_vocabulary(segment.samples.clone(), whisper_language.clone(), vocabulary.clone())
                 .await
                 .map_err(|e| anyhow!("Whisper transcription failed on segment {}: {}", i, e))?;
             (text, conf)
