@@ -7,6 +7,8 @@ use std::time::Duration;
 use tokio::sync::{watch, Mutex, RwLock};
 use tokio_util::sync::CancellationToken;
 use whisper_rs::{WhisperContext, WhisperContextParameters, FullParams, SamplingStrategy};
+use crate::audio::transcript_quality::WhisperLang;
+use super::ru_en::{self, detect_ru_en};
 use serde::{Serialize, Deserialize};
 use anyhow::{Result, anyhow};
 use reqwest::Client;
@@ -51,6 +53,29 @@ struct DownloadStateTestHook {
 #[derive(Debug, thiserror::Error)]
 #[error("Download cancelled by user")]
 pub(crate) struct DownloadCancelled;
+
+/// Shade: язык и перевод для whisper.cpp. `ru-en` превращается в язык куска (`chunk_lang`), сам
+/// код до whisper.cpp не доходит (`transcript_quality::WhisperLang`).
+pub(crate) fn whisper_lang_params<'a>(lang: &'a WhisperLang, chunk_lang: Option<&'static str>) -> (Option<&'a str>, bool) {
+    match lang {
+        WhisperLang::Auto => (None, false),
+        WhisperLang::AutoTranslate => (None, true),
+        WhisperLang::RuEn => (Some(chunk_lang.unwrap_or("ru")), false),
+        WhisperLang::Fixed(code) => (Some(code.as_str()), false),
+    }
+}
+
+/// Shade: whisper.cpp молча пропускает вход короче секунды («input is too short», пустой текст), и
+/// реплика в одно слово («Да», «Hello») пропадала при любом языке. Такой кусок дополняется
+/// тишиной до `MIN_PIECE_SAMPLES`.
+pub(crate) const MIN_PIECE_SAMPLES: usize = 16_000 * 12 / 10;
+
+pub(crate) fn pad_short_piece(mut audio: Vec<f32>) -> Vec<f32> {
+    if !audio.is_empty() && audio.len() < MIN_PIECE_SAMPLES {
+        audio.resize(MIN_PIECE_SAMPLES, 0.0);
+    }
+    audio
+}
 
 pub(crate) fn is_download_cancelled(error: &anyhow::Error) -> bool {
     error.downcast_ref::<DownloadCancelled>().is_some()
@@ -556,6 +581,59 @@ impl WhisperEngine {
     /// имена, термины и названия продуктов, которые Whisper должен писать так же.
     /// `None` или пустая подсказка: поведение прежнее.
     pub async fn transcribe_audio_with_prompt(&self, audio_data: Vec<f32>, language: Option<String>, initial_prompt: Option<String>) -> Result<(String, f32, bool)> {
+        self.transcribe_with_prompt_for(audio_data, language, move |_| initial_prompt.clone()).await
+    }
+
+    /// Shade: подсказка из «Частых слов» строится здесь, когда язык куска уже известен. У
+    /// «Русского и английского» (`ru-en`) она своя для русского и английского куска
+    /// (`transcript_quality::chunk_prompt`), у остальных языков та же, что раньше.
+    pub async fn transcribe_audio_with_vocabulary(&self, audio_data: Vec<f32>, language: Option<String>, vocabulary: Vec<String>) -> Result<(String, f32, bool)> {
+        use crate::audio::transcript_quality::{build_initial_prompt, chunk_prompt, MeetingLang};
+        let meeting = MeetingLang::from_pref(language.as_deref());
+        self.transcribe_with_prompt_for(audio_data, language, move |chunk_lang| match chunk_lang {
+            Some(code) => chunk_prompt(&vocabulary, code),
+            None => build_initial_prompt(&vocabulary, &meeting),
+        })
+        .await
+    }
+
+    /// Общая часть: `prompt_for` получает язык части, если его выбрал движок (`ru-en`), иначе `None`.
+    async fn transcribe_with_prompt_for<F>(&self, audio_data: Vec<f32>, language: Option<String>, prompt_for: F) -> Result<(String, f32, bool)>
+    where
+        F: Fn(Option<&'static str>) -> Option<String>,
+    {
+        if WhisperLang::from_pref(language.as_deref()) != WhisperLang::RuEn {
+            return self.transcribe_once(audio_data, language, prompt_for(None)).await;
+        }
+        // «Русский и английский»: части куска по паузам, язык каждой из ru и en (whisper_engine/ru_en.rs)
+        let plan = {
+            let ctx_lock = self.current_context.read().await;
+            let ctx = ctx_lock.as_ref().ok_or_else(|| anyhow!("No model loaded. Please load a model first."))?;
+            let mut state = ctx.create_state()?;
+            ru_en::plan(&mut state, &audio_data)
+        };
+        if let [(_, lang)] = plan.as_slice() {
+            return self.transcribe_once(audio_data, Some((*lang).to_string()), prompt_for(Some(lang))).await;
+        }
+        log::info!("[shade] ru-en: piece has {} language runs, recognized separately", plan.len());
+        let is_partial = (audio_data.len() as f64 / 16000.0) < 15.0;
+        let mut texts: Vec<String> = Vec::new();
+        let mut confidence = 0.0;
+        for (range, lang) in &plan {
+            let (text, c, _) = self
+                .transcribe_once(audio_data[range.clone()].to_vec(), Some((*lang).to_string()), prompt_for(Some(lang)))
+                .await?;
+            confidence += c;
+            if !text.trim().is_empty() {
+                texts.push(text.trim().to_string());
+            }
+        }
+        Ok((texts.join(" "), confidence / plan.len() as f32, is_partial))
+    }
+
+    /// Один проход Whisper с готовым языком и подсказкой (код оригинала).
+    async fn transcribe_once(&self, audio_data: Vec<f32>, language: Option<String>, initial_prompt: Option<String>) -> Result<(String, f32, bool)> {
+        let audio_data = pad_short_piece(audio_data);
         let ctx_lock = self.current_context.read().await;
         let ctx = ctx_lock.as_ref()
             .ok_or_else(|| anyhow!("No model loaded. Please load a model first."))?;
@@ -574,11 +652,15 @@ impl WhisperEngine {
         // If language is "auto" or None, use automatic language detection (pass None)
         // If language is "auto-translate", enable translation to English
         // Otherwise, use the specified language code
-        let (language_code, should_translate) = match language.as_deref() {
-            Some("auto") | None => (None, false),
-            Some("auto-translate") => (None, true),
-            Some(lang) => (Some(lang), false),
+        // Shade: "ru-en" never reaches whisper.cpp (it would fail on an unknown code); callers above
+        // pass the part's language, a direct "ru-en" here is resolved on the same state
+        let mut state = ctx.create_state()?;
+        let whisper_lang = WhisperLang::from_pref(language.as_deref());
+        let chunk_lang = match whisper_lang {
+            WhisperLang::RuEn => Some(detect_ru_en(&mut state, &audio_data)),
+            _ => None,
         };
+        let (language_code, should_translate) = whisper_lang_params(&whisper_lang, chunk_lang);
         params.set_language(language_code);
         params.set_translate(should_translate);
         if let Some(prompt) = initial_prompt.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
@@ -626,7 +708,6 @@ impl WhisperEngine {
         let (num_segments, state) = {
             // let _suppressor = crate::whisper_engine::StderrSuppressor::new();
 
-            let mut state = ctx.create_state()?;
             state.full(params, &audio_data)?;
             let num_segments = state.full_n_segments();
 
@@ -675,7 +756,16 @@ impl WhisperEngine {
         Ok((cleaned_result, avg_confidence, is_partial))
     }
 
+    /// Shade: план куска для «Русского и английского» без распознавания (части и их язык; тесты, замеры).
+    pub async fn ru_en_plan(&self, audio_data: &[f32]) -> Result<Vec<(std::ops::Range<usize>, &'static str)>> {
+        let ctx_lock = self.current_context.read().await;
+        let ctx = ctx_lock.as_ref().ok_or_else(|| anyhow!("No model loaded. Please load a model first."))?;
+        let mut state = ctx.create_state()?;
+        Ok(ru_en::plan(&mut state, audio_data))
+    }
+
     pub async fn transcribe_audio(&self, audio_data: Vec<f32>, language: Option<String>) -> Result<String> {
+        let audio_data = pad_short_piece(audio_data);
         let ctx_lock = self.current_context.read().await;
         let ctx = ctx_lock.as_ref()
             .ok_or_else(|| anyhow!("No model loaded. Please load a model first."))?;
@@ -694,11 +784,14 @@ impl WhisperEngine {
         // If language is "auto" or None, use automatic language detection (pass None)
         // If language is "auto-translate", enable translation to English
         // Otherwise, use the specified language code
-        let (language_code, should_translate) = match language.as_deref() {
-            Some("auto") | None => (None, false),
-            Some("auto-translate") => (None, true),
-            Some(lang) => (Some(lang), false),
+        // Shade: "ru-en" picks ru or en for this piece on the same state (one extra encoder pass)
+        let mut state = ctx.create_state()?;
+        let whisper_lang = WhisperLang::from_pref(language.as_deref());
+        let chunk_lang = match whisper_lang {
+            WhisperLang::RuEn => Some(detect_ru_en(&mut state, &audio_data)),
+            _ => None,
         };
+        let (language_code, should_translate) = whisper_lang_params(&whisper_lang, chunk_lang);
         params.set_language(language_code);
         params.set_translate(should_translate);
 
@@ -781,7 +874,6 @@ impl WhisperEngine {
             log::info!("Starting transcription #{} of {} samples ({:.1}s duration)",
                       transcription_count, audio_data.len(), duration_seconds);
         }
-        let mut state = ctx.create_state()?;
         state.full(params, &audio_data)?;
 
         // Extract text with improved segment handling

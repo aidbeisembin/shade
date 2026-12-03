@@ -46,11 +46,12 @@ import {
   type SummaryState,
 } from '@/shade/lib/meeting';
 import { checkReadyToRecord, type StartBlocker } from '@/shade/lib/recording';
+import { shownSegments } from '@/shade/lib/transcript-view';
 import { shadeToast } from '@/shade/lib/toasts';
 import { editableTitle, formatDateTime, formatDuration, formatNumber, shownTitle as titleForDisplay } from '@/shade/lib/format';
 import { InlineRename } from '@/shade/components/InlineRename';
 import { useTitleReveal } from '@/shade/components/TitleReveal';
-import { countWords, isShownText, MIN_SUMMARY_WORDS } from '@/shade/lib/speech';
+import { countWords, MIN_SUMMARY_WORDS } from '@/shade/lib/speech';
 import { useRecordingControls } from '@/shade/lib/recording-controls';
 import { cn } from '@/shade/lib/utils';
 import { t, tf, type StringKey } from '@/shade/strings';
@@ -514,8 +515,9 @@ function MeetingDetailsContent() {
   // не дали своё: из текста встречи название не берём (format.ts, shownTitle)
   const shownTitle = meta ? titleForDisplay(meta.title) : '';
   // Реплики-галлюцинации на тишине («Thank you.», «Продолжение следует...») не показываем,
-  // в базе они остаются (speech.ts, isShownText)
-  const visible = useMemo(() => m.segments.filter((x) => isShownText(x.text)), [m.segments]);
+  // в базе они остаются (speech.ts, isShownText). Соседние куски с паузой меньше 1,5 с одной
+  // репликой (transcript-view.ts, mergeSegments), в базе как были
+  const visible = useMemo(() => shownSegments(m.segments), [m.segments]);
 
   // Оригинальная страница встречи по ?source=recording запускает итоги сама.
   // В Shade итоги делаются только по кнопке, поэтому метку убираем из адреса.
@@ -649,7 +651,8 @@ function MeetingDetailsContent() {
       <CopyButton
         disabled={empty}
         getText={async () => {
-          const transcript = transcriptAsText(await m.loadAll());
+          // Копируется то же, что видно: без галлюцинаций, склеенное по паузам
+          const transcript = transcriptAsText(shownSegments(await m.loadAll()));
           const summaryText = showSummary && summaryReady ? markdownToPlain(summaryForPage(summaryReady, shownTitle)) : null;
           return summaryText ? `${shownTitle}\n\n${t('summary')}\n${summaryText}\n\n${t('transcript')}\n${transcript}` : transcript;
         }}

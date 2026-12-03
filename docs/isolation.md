@@ -217,3 +217,18 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 
 Тесты (`SHADE_GIGAAM_MODEL_DIR=<папка модели> cargo test -p shade --lib -- gigaam_engine audio::transcription::engine`): сверка текста с onnx-asr на 4 записях (`matches_onnx_asr_reference_on_open_recordings`), признаки звука против эталона (`features_match_reference_preprocessor`, ловит пропуск округления bfloat16), 26 с подряд без отказа (`piece_longer_than_25_seconds_is_split_not_failed`), разрез в тишине и без пауз (`long_audio_is_split_without_gaps_and_at_silence`, `very_long_audio_without_pauses_still_splits`), жадный RNN-T (`greedy_*`), нет модели, файл короче на байт, ядро не загрузило модель (`missing_model_*`, `damaged_file_*`, `core_failure_on_load_*`), можно ли записывать (`recording_is_possible_on_gigaam_or_any_fallback_engine`), выбор замены (`engine::tests::*`). Без `SHADE_GIGAAM_MODEL_DIR` два теста с настоящей моделью пропускаются с сообщением, в CI падают.
 
+## 14. Правки ядра: «Русский и английский»
+
+Разрешение владельца 2026-11-30 (в пределах раздела 13): выбор языка куска для нового варианта языка встреч. Команды, события, форматы данных, миграции и ключи не менялись; новое только значение `ru-en` у прежнего `primaryLanguage`.
+
+| Файл | Что | Зачем |
+|---|---|---|
+| `src-tauri/src/whisper_engine/ru_en.rs` (новый) | Деление куска по паузам, язык части из `ru` и `en` (`lang_detect`), окно кодировщика по длине части | Язык каждой фразы, без потери меньшей части |
+| `src-tauri/src/whisper_engine/ru_en_tests.rs` (новый, только тесты) | Случаи на настоящей модели, замер цены; без модели пропускаются | Таблица случаев PR |
+| `src-tauri/src/whisper_engine/whisper_engine.rs` | `transcribe_audio_with_vocabulary`; общая часть разделена на `transcribe_with_prompt_for` и `transcribe_once` (код оригинала); `ru-en` разбирается до `set_language`; `pad_short_piece` для кусков короче секунды | `ru-en` не доходит до whisper.cpp; слово в один слог не пропадает |
+| `src-tauri/src/whisper_engine/mod.rs` | `pub mod ru_en;`, модуль тестов | Подключение |
+| `src-tauri/src/audio/transcript_quality.rs` | `RU_EN`, `MeetingLang::RuEn`, `WhisperLang`, `pick_ru_en`, `chunk_prompt`, правило чистки для `RuEn` | Явный случай вместо «незнакомый код как есть» |
+| `src-tauri/src/audio/transcription/worker.rs`, `whisper_provider.rs`, `audio/retranscription.rs` | Подсказку «Частых слов» строит движок (`transcribe_audio_with_vocabulary`) | Подсказка под язык части |
+| `.github/workflows/shade-check.yml` | Шаг `cargo test -p shade --lib -- audio::transcript_quality whisper_engine::ru_en` | Чистые случаи в CI |
+
+Тесты на модели (`ru_en_tests`) идут локально: `docs/dev.md`.

@@ -1,8 +1,9 @@
 'use client';
 
-// «Язык встреч» (Настройки → Распознавание): три варианта вместо выбора движка
+// «Язык встреч» (Настройки → Распознавание): четыре варианта вместо выбора движка
 // (lib/speech-variant.ts): «Русский» (GigaAM), «Русский с английскими терминами» (Whisper Turbo,
-// язык ru), «Английский и другие» (Whisper Turbo, язык из строки «Язык речи»).
+// язык ru), «Русский и английский» (Whisper Turbo, язык ru-en: ru или en для каждой фразы),
+// «Английский и другие» (Whisper Turbo, язык из строки «Язык речи»).
 // Вариант с нескачанной моделью ждёт её (lib/speech-switch.ts): под полем ход загрузки и
 // «Повторить», распознаёт прежний движок. Модель, выбранная вручную в «Дополнительно»,
 // показывается пунктом «Выбрано вручную: …».
@@ -23,8 +24,13 @@ import { t, tf, type StringKey } from '@/shade/strings';
 export const SELECT =
   'h-12 w-full appearance-none rounded-full bg-muted px-5 text-[15px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
 
-export const VARIANT_LABEL = { ru: 'variantRu', 'ru-terms': 'variantRuTerms', other: 'variantOther' } as const satisfies Record<SpeechVariant, StringKey>;
-export const VARIANT_ABOUT = { ru: 'variantRuAbout', 'ru-terms': 'variantRuTermsAbout', other: 'variantOtherAbout' } as const satisfies Record<SpeechVariant, StringKey>;
+export const VARIANT_LABEL = { ru: 'variantRu', 'ru-terms': 'variantRuTerms', 'ru-en': 'variantRuEn', other: 'variantOther' } as const satisfies Record<SpeechVariant, StringKey>;
+export const VARIANT_ABOUT = {
+  ru: 'variantRuAbout',
+  'ru-terms': 'variantRuTermsAbout',
+  'ru-en': 'variantRuEnAbout',
+  other: 'variantOtherAbout',
+} as const satisfies Record<SpeechVariant, StringKey>;
 
 const MANUAL = 'manual';
 

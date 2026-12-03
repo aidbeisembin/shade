@@ -460,14 +460,10 @@ async fn transcribe_chunk_raw<R: Runtime>(
         TranscriptionEngine::Whisper(whisper_engine) => {
             // Get language preference from global state
             let language = crate::get_language_preference_internal();
-            // Подсказка-словарь «Частые слова»: имена и термины Whisper пишет так же
-            let prompt = crate::audio::transcript_quality::build_initial_prompt(
-                &crate::get_vocabulary_internal(),
-                &crate::audio::transcript_quality::MeetingLang::from_pref(language.as_deref()),
-            );
-
+            // Подсказка-словарь «Частые слова»: имена и термины Whisper пишет так же. Строит её
+            // движок: у «Русского и английского» она под язык куска
             match whisper_engine
-                .transcribe_audio_with_prompt(speech_samples, language, prompt)
+                .transcribe_audio_with_vocabulary(speech_samples, language, crate::get_vocabulary_internal())
                 .await
             {
                 Ok((text, confidence, is_partial)) => {

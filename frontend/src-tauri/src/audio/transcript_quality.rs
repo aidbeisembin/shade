@@ -29,13 +29,21 @@ pub enum Lang {
     Other,
 }
 
-/// Язык встречи из настроек: «Русский (с английскими словами)», «English», «Определять сам».
+/// Значение языка встреч для варианта «Русский и английский»: Whisper выбирает язык каждого куска
+/// только из `ru` и `en` (`WhisperLang::RuEn`). Новое значение `primaryLanguage`, прежние не менялись.
+pub const RU_EN: &str = "ru-en";
+
+/// Язык встречи из настроек: «Русский (с английскими словами)», «English», «Определять сам»,
+/// «Русский и английский».
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MeetingLang {
     /// Код `ru`: русский, английские слова внутри фраз остаются.
     RuMixed,
     /// Код `en`.
     En,
+    /// Код `ru-en`: русская и английская речь вперемешку (урок языка). Оба языка встречи,
+    /// английская фраза остаётся любой длины; польский, португальский и другие письменности нет.
+    RuEn,
     /// Код `auto` и `auto-translate`: язык не ограничен, ничего не отбрасывается по языку.
     Auto,
     /// Любой другой код ISO 639-1 из списка оригинала (`de`, `kk`): Whisper получает его,
@@ -49,16 +57,19 @@ impl MeetingLang {
         match code.map(|c| c.trim().to_lowercase()).as_deref() {
             Some("ru") => MeetingLang::RuMixed,
             Some("en") => MeetingLang::En,
+            Some(RU_EN) => MeetingLang::RuEn,
             None | Some("") | Some("auto") | Some("auto-translate") => MeetingLang::Auto,
             Some(other) => MeetingLang::Other(other.to_string()),
         }
     }
 
-    /// Какой язык отдать Whisper: явный код или `None` (определять самому).
+    /// Какой язык отдать движку Whisper: явный код или `None` (определять самому). `ru-en` движок
+    /// разбирает сам (`WhisperLang`): до whisper.cpp доходит `ru` или `en` куска.
     pub fn whisper_code(&self) -> Option<String> {
         match self {
             MeetingLang::RuMixed => Some("ru".into()),
             MeetingLang::En => Some("en".into()),
+            MeetingLang::RuEn => Some(RU_EN.into()),
             MeetingLang::Auto => None,
             MeetingLang::Other(c) => Some(c.clone()),
         }
@@ -66,7 +77,42 @@ impl MeetingLang {
 
     /// Фильтр по языку включён.
     pub fn filters(&self) -> bool {
-        matches!(self, MeetingLang::RuMixed | MeetingLang::En)
+        matches!(self, MeetingLang::RuMixed | MeetingLang::En | MeetingLang::RuEn)
+    }
+}
+
+/// Что движок Whisper делает с языком из настройки или задачи. Значение `ru-en` до whisper.cpp не
+/// доходит: на незнакомый код он отвечает ошибкой, и кусок пропал бы. Прежние значения как раньше.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WhisperLang {
+    /// `auto` или ничего: Whisper определяет язык сам из всех.
+    Auto,
+    /// `auto-translate`: определяет сам и переводит на английский (оригинал).
+    AutoTranslate,
+    /// `ru-en`: язык куска из двух, по вероятностям Whisper (`pick_ru_en`).
+    RuEn,
+    /// Любой другой код отдаётся как есть (`ru`, `en`, `de`).
+    Fixed(String),
+}
+
+impl WhisperLang {
+    pub fn from_pref(code: Option<&str>) -> Self {
+        match code {
+            None | Some("auto") => WhisperLang::Auto,
+            Some("auto-translate") => WhisperLang::AutoTranslate,
+            Some(RU_EN) => WhisperLang::RuEn,
+            Some(other) => WhisperLang::Fixed(other.to_string()),
+        }
+    }
+}
+
+/// Язык куска для «Русского и английского»: больший из двух. Равенство и нечисла дают `ru`:
+/// при сомнении русский, как у основной речи встречи.
+pub fn pick_ru_en(p_ru: f32, p_en: f32) -> &'static str {
+    if p_en > p_ru {
+        "en"
+    } else {
+        "ru"
     }
 }
 
@@ -230,6 +276,11 @@ fn is_short_ack(words: &[String]) -> bool {
         })
 }
 
+/// Все буквы латиницы без диакритики (a-z): так пишется английский, а не португальский или испанский.
+fn plain_latin(text: &str) -> bool {
+    text.chars().filter(|c| c.is_alphabetic()).all(|c| c.is_ascii_alphabetic())
+}
+
 /// Слово похоже на аббревиатуру или имя собственное: `PR`, `API`, `GitHub`, `iOS`.
 fn looks_like_term(w: &str) -> bool {
     let letters: Vec<char> = w.chars().filter(|c| c.is_alphabetic()).collect();
@@ -318,6 +369,15 @@ pub fn check(raw: &str, meeting: &MeetingLang, dictionary: &HashSet<String>, con
 
     if keep && meeting.filters() {
         let allowed = match (meeting, lang) {
+            // «Русский и английский»: оба языка встречи, английская фраза любой длины
+            (MeetingLang::RuEn, Lang::Ru | Lang::En) => true,
+            // Латиница без узнанного языка: английская, если без диакритики (ã, ç, é дают
+            // португальский и испанский), иначе как в русской встрече: словарь, аббревиатуры, ответы
+            (MeetingLang::RuEn, Lang::LatinOther) => {
+                plain_latin(&text)
+                    || is_short_ack(&ws)
+                    || ws.iter().all(|w| dictionary.contains(&w.to_lowercase()) || looks_like_term(w))
+            }
             (MeetingLang::RuMixed, Lang::Ru) => true,
             (MeetingLang::En, Lang::En) => true,
             // Английская реплика в русской встрече: остаётся, если это фраза целиком
@@ -532,6 +592,18 @@ pub fn build_initial_prompt(dictionary: &[String], meeting: &MeetingLang) -> Opt
     })
 }
 
+/// Подсказка для куска «Русского и английского», когда язык куска уже выбран. Английский кусок:
+/// английская фраза и только термины без кириллицы (кириллица в подсказке тянет Whisper писать
+/// английскую речь русскими буквами). Русский: русская фраза и весь словарь, как у `ru`.
+pub fn chunk_prompt(dictionary: &[String], chunk_lang: &str) -> Option<String> {
+    if chunk_lang == "en" {
+        let latin: Vec<String> = dictionary.iter().filter(|t| !t.chars().any(is_cyrillic)).cloned().collect();
+        build_initial_prompt(&latin, &MeetingLang::En)
+    } else {
+        build_initial_prompt(dictionary, &MeetingLang::RuMixed)
+    }
+}
+
 /// Разбор поля «Частые слова»: через запятую, точку с запятой и перевод строки.
 pub fn parse_dictionary(raw: &str) -> Vec<String> {
     let mut seen = HashSet::new();
@@ -675,6 +747,72 @@ mod tests {
         assert_eq!(MeetingLang::from_pref(None), MeetingLang::Auto);
         assert_eq!(MeetingLang::RuMixed.whisper_code().as_deref(), Some("ru"));
         assert_eq!(MeetingLang::Auto.whisper_code(), None);
+    }
+
+    // «Русский и английский»: новое значение, прежние не меняются
+    #[test]
+    fn ru_en_code_maps_to_its_own_policy_and_never_reaches_whisper_as_is() {
+        assert_eq!(MeetingLang::from_pref(Some(RU_EN)), MeetingLang::RuEn);
+        assert_eq!(MeetingLang::from_pref(Some(" RU-EN ")), MeetingLang::RuEn);
+        assert!(MeetingLang::RuEn.filters());
+        assert_eq!(WhisperLang::from_pref(Some(RU_EN)), WhisperLang::RuEn);
+        assert_eq!(WhisperLang::from_pref(Some("ru")), WhisperLang::Fixed("ru".into()));
+        assert_eq!(WhisperLang::from_pref(Some("de")), WhisperLang::Fixed("de".into()));
+        assert_eq!(WhisperLang::from_pref(Some("auto")), WhisperLang::Auto);
+        assert_eq!(WhisperLang::from_pref(None), WhisperLang::Auto);
+        assert_eq!(WhisperLang::from_pref(Some("auto-translate")), WhisperLang::AutoTranslate);
+        use crate::whisper_engine::whisper_engine::whisper_lang_params;
+        assert_eq!(whisper_lang_params(&WhisperLang::RuEn, Some("en")), (Some("en"), false));
+        // Язык части не выбран (не должно случаться): русский, а не «ru-en»
+        assert_eq!(whisper_lang_params(&WhisperLang::RuEn, None), (Some("ru"), false));
+        assert_eq!(whisper_lang_params(&WhisperLang::AutoTranslate, None), (None, true));
+    }
+
+    #[test]
+    fn ru_en_picks_the_larger_of_two_and_russian_on_doubt() {
+        assert_eq!(pick_ru_en(0.9, 0.05), "ru");
+        assert_eq!(pick_ru_en(0.01, 0.98), "en");
+        assert_eq!(pick_ru_en(0.3, 0.3), "ru");
+        assert_eq!(pick_ru_en(f32::NAN, 0.5), "ru");
+        assert_eq!(pick_ru_en(0.5, f32::NAN), "ru");
+        assert_eq!(pick_ru_en(f32::NAN, f32::NAN), "ru");
+    }
+
+    // Чистка в «Русском и английском» включена для обоих языков
+    #[test]
+    fn ru_en_cleaning_keeps_both_languages_and_drops_the_rest() {
+        let m = MeetingLang::RuEn;
+        // Русская и английская реплики любой длины остаются (в «ru» короткая английская ушла бы)
+        assert!(check("Повторяйте за мной", &m, &dict(&[]), None).keep);
+        assert!(check("What is it?", &m, &dict(&[]), None).keep);
+        assert!(check("Good morning", &m, &dict(&[]), None).keep);
+        // Польский, португальский, другие письменности не попадают
+        assert!(!check("Dwijm się dań", &m, &dict(&[]), None).keep);
+        assert!(!check("Obrigado pela atenção", &m, &dict(&[]), None).keep);
+        assert!(!check("Muchas gracias, señor", &m, &dict(&[]), None).keep);
+        assert!(!check("谢谢大家", &m, &dict(&[]), None).keep);
+        // Латиница с диакритикой из словаря остаётся
+        assert!(check("Café", &m, &dict(&["Café"]), None).keep);
+        // Метки и галлюцинации как у других языков
+        assert_eq!(finalize_text("Вс<unk>ё готово", &m, &[], None).text, "Всё готово");
+        assert!(finalize_text("Продолжение следует...", &m, &[], None).dropped);
+        assert!(finalize_text("Субтитры сделал DimaTorzok", &m, &[], None).dropped);
+        // В «Определять сам» чистки по языку нет: польский оставался (повод задачи)
+        assert!(check("Dwijm się dań", &MeetingLang::Auto, &dict(&[]), None).keep);
+    }
+
+    // Подсказка «Частых слов» под язык куска, словарь с латиницей и кириллицей
+    #[test]
+    fn ru_en_prompt_follows_the_language_of_the_piece() {
+        let d: Vec<String> = ["Present Perfect", "Ольга Сергеевна", "Zoom"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(chunk_prompt(&d, "en").as_deref(), Some("Meeting notes. Terms: Present Perfect, Zoom."));
+        assert_eq!(chunk_prompt(&d, "ru").as_deref(), Some("Рабочая встреча. Термины: Present Perfect, Ольга Сергеевна, Zoom."));
+        // Только кириллица в словаре: английскому куску подсказки нет
+        let only_ru: Vec<String> = vec!["Ольга Сергеевна".into()];
+        assert_eq!(chunk_prompt(&only_ru, "en"), None);
+        assert_eq!(chunk_prompt(&[], "ru"), None);
+        // Написание слов словаря после распознавания: «present perfect» → «Present Perfect»
+        assert_eq!(finalize_text("Let's practice the present perfect", &MeetingLang::RuEn, &d, None).text, "Let's practice the Present Perfect");
     }
 
     // Смена языка и слов во время записи: идущая запись как была, со следующей встречи новое

@@ -41,6 +41,7 @@ import { cn } from '@/shade/lib/utils';
 import { t } from '@/shade/strings';
 import { useConfig } from '@/contexts/ConfigContext';
 import { LANGUAGES } from '@/constants/languages';
+import { RU_EN_LANG } from '@/shade/lib/speech-variant';
 import { useLang } from '@/shade/lib/lang';
 import { FeedbackCard } from '@/shade/components/feedback/FeedbackCard';
 import { DockLeave, LEAVE_MS } from '@/shade/components/DockLeave';
@@ -135,7 +136,13 @@ function SpeechHint({ heard }: { heard: boolean }) {
     const model = [transcriptModelConfig?.provider, transcriptModelConfig?.model].filter(Boolean).join(' · ') || t('unknownModel');
     const code = selectedLanguage || 'auto';
     const language =
-      code === 'auto' ? t('languageAuto') : code === 'auto-translate' ? t('languageAutoTranslate') : (LANGUAGES.find((l) => l.code === code)?.name ?? code);
+      code === 'auto'
+        ? t('languageAuto')
+        : code === 'auto-translate'
+          ? t('languageAutoTranslate')
+          : code === RU_EN_LANG
+            ? t('variantRuEn')
+            : (LANGUAGES.find((l) => l.code === code)?.name ?? code);
     return (
       <Notice
         role="status"

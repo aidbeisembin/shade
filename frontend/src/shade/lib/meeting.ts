@@ -25,6 +25,8 @@ export interface Segment {
   text: string;
   /** секунды от начала записи */
   start: number | null;
+  /** конец реплики, секунды от начала записи (для склейки, `mergeSegments`) */
+  end?: number | null;
   /** «стеночное» время HH:MM:SS, если нет start */
   clock: string | null;
 }
@@ -47,6 +49,7 @@ export function toSegment(t: Transcript): Segment {
     speaker: looksLikeName ? match![1].trim() : null,
     text: looksLikeName ? match![2].trim() : raw,
     start: typeof t.audio_start_time === 'number' ? t.audio_start_time : null,
+    end: typeof t.audio_end_time === 'number' ? t.audio_end_time : null,
     clock: t.timestamp || null,
   };
 }
