@@ -261,7 +261,10 @@ describe('подпись карточек в одну строку, окон н�
   const BUDGET = {
     corner: {
       max: 33,
-      keys: ['deletedHint', 'lowContentHint', 'recordsDeleteFailed', 'recordsCount', 'recoveredManyHint', 'restoredManyHint', 'updateHint', 'updateFailedHint'],
+      keys: [
+        'deletedHint', 'lowContentHint', 'recordsDeleteFailed', 'recordsCount', 'recoveredManyHint', 'restoredManyHint', 'updateHint', 'updateFailedHint',
+        'fallbackMissing', 'fallbackDownloading', 'fallbackDamaged', 'fallbackLoadFailed', 'offerHint',
+      ],
     },
     dock: {
       max: 36,

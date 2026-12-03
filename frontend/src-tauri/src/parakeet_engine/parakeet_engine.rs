@@ -85,20 +85,20 @@ pub struct ModelInfo {
 /// (дёшево), сумма проверяется после скачивания файла (дорого, ~0,5 с на 650 МБ). Файл с
 /// неверной суммой не принимается: он удаляется и скачивается заново один раз.
 #[derive(Clone, Copy)]
-struct ArtifactSpec {
-    filename: &'static str,
-    exact_bytes: u64,
-    sha256: &'static str,
+pub struct ArtifactSpec {
+    pub(crate) filename: &'static str,
+    pub(crate) exact_bytes: u64,
+    pub(crate) sha256: &'static str,
 }
 
-struct ModelSpec {
-    name: &'static str,
-    size_mb: u32,
-    quantization: QuantizationType,
-    speed: &'static str,
-    description: &'static str,
-    source_base_url: &'static str,
-    artifacts: &'static [ArtifactSpec],
+pub struct ModelSpec {
+    pub(crate) name: &'static str,
+    pub(crate) size_mb: u32,
+    pub(crate) quantization: QuantizationType,
+    pub(crate) speed: &'static str,
+    pub(crate) description: &'static str,
+    pub(crate) source_base_url: &'static str,
+    pub(crate) artifacts: &'static [ArtifactSpec],
 }
 
 impl ModelSpec {
@@ -196,8 +196,8 @@ fn sha256_hex(path: &Path) -> std::io::Result<String> {
         .collect())
 }
 
-fn find_model_spec(model_name: &str) -> Option<&'static ModelSpec> {
-    PARAKEET_MODEL_SPECS
+fn find_model_spec(specs: &'static [ModelSpec], model_name: &str) -> Option<&'static ModelSpec> {
+    specs
         .iter()
         .find(|spec| spec.name == model_name)
 }
@@ -318,9 +318,47 @@ impl From<std::io::Error> for ParakeetEngineError {
     }
 }
 
-pub struct ParakeetEngine {
+/// Модель распознавания на ONNX, которую ведёт общий движок: каталог файлов, папка, загрузка
+/// в память и распознавание. Загрузчик с докачкой и проверкой сумм, обзор файлов, жизненный
+/// цикл модели (одна в памяти, загрузка и выгрузка по очереди) общие для Parakeet и GigaAM.
+pub trait OnnxAsrModel: Send + Sync + Sized + 'static {
+    /// Имя движка для журнала.
+    const LABEL: &'static str;
+    /// Подпапка в папке моделей (`models/<SUBDIR>/<имя модели>`).
+    const SUBDIR: &'static str;
+    /// Каталог моделей: источник, файлы, точные размеры и SHA-256.
+    fn catalog() -> &'static [ModelSpec];
+    /// Загрузка из папки модели (тяжёлая, зовётся в spawn_blocking).
+    fn load(model_dir: &Path, quantized: bool) -> std::result::Result<Self, String>;
+    /// Распознавание 16 кГц моно.
+    fn transcribe(&mut self, samples: Vec<f32>) -> std::result::Result<String, String>;
+}
+
+impl OnnxAsrModel for ParakeetModel {
+    const LABEL: &'static str = "Parakeet";
+    const SUBDIR: &'static str = "parakeet";
+
+    fn catalog() -> &'static [ModelSpec] {
+        PARAKEET_MODEL_SPECS
+    }
+
+    fn load(model_dir: &Path, quantized: bool) -> std::result::Result<Self, String> {
+        ParakeetModel::new(model_dir, quantized).map_err(|error| error.to_string())
+    }
+
+    fn transcribe(&mut self, samples: Vec<f32>) -> std::result::Result<String, String> {
+        self.transcribe_samples(samples)
+            .map(|result| result.text)
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// Движок Parakeet: общий движок ONNX с моделью Parakeet (имя прежнее, вызовы не меняются).
+pub type ParakeetEngine = OnnxEngine<ParakeetModel>;
+
+pub struct OnnxEngine<M: OnnxAsrModel> {
     models_dir: PathBuf,
-    current_model: Arc<RwLock<Option<ParakeetModel>>>,
+    current_model: Arc<RwLock<Option<M>>>,
     current_model_name: Arc<RwLock<Option<String>>>,
     model_lifecycle_lock: Mutex<()>,
     pub(crate) available_models: Arc<RwLock<HashMap<String, ModelInfo>>>,
@@ -331,11 +369,11 @@ pub struct ParakeetEngine {
     model_lifecycle_test_hook: Mutex<Option<Arc<ModelLifecycleTestHook>>>,
 }
 
-impl ParakeetEngine {
-    /// Create a new Parakeet engine with optional custom models directory
+impl<M: OnnxAsrModel> OnnxEngine<M> {
+    /// Create a new engine with optional custom models directory
     pub fn new_with_models_dir(models_dir: Option<PathBuf>) -> Result<Self> {
         let models_dir = if let Some(dir) = models_dir {
-            dir.join("parakeet") // Parakeet models in subdirectory
+            dir.join(M::SUBDIR) // models of this engine in its subdirectory
         } else {
             // Fallback to default location
             let current_dir = std::env::current_dir()
@@ -343,7 +381,7 @@ impl ParakeetEngine {
 
             if cfg!(debug_assertions) {
                 // Development mode
-                current_dir.join("models").join("parakeet")
+                current_dir.join("models").join(M::SUBDIR)
             } else {
                 // Production mode
                 dirs::data_dir()
@@ -351,11 +389,11 @@ impl ParakeetEngine {
                     .ok_or_else(|| anyhow!("Could not find system data directory"))?
                     .join("Meetily")
                     .join("models")
-                    .join("parakeet")
+                    .join(M::SUBDIR)
             }
         };
 
-        log::info!("ParakeetEngine using models directory: {}", models_dir.display());
+        log::info!("{} engine using models directory: {}", M::LABEL, models_dir.display());
 
         // Create directory if it doesn't exist
         if !models_dir.exists() {
@@ -386,9 +424,9 @@ impl ParakeetEngine {
         self.model_lifecycle_test_hook.lock().await.clone()
     }
 
-    /// Discover available Parakeet models.
+    /// Discover available models of this engine.
     pub async fn discover_models(&self) -> Result<Vec<ModelInfo>> {
-        self.discover_models_from_specs(PARAKEET_MODEL_SPECS).await
+        self.discover_models_from_specs(M::catalog()).await
     }
 
     async fn discover_models_from_specs(&self, specs: &[ModelSpec]) -> Result<Vec<ModelInfo>> {
@@ -486,7 +524,7 @@ impl ParakeetEngine {
         Ok(())
     }
 
-    /// Load a Parakeet model
+    /// Load an ONNX model
     pub async fn load_model(&self, model_name: &str) -> Result<()> {
         let model_info = {
             let models = self.available_models.read().await;
@@ -501,20 +539,20 @@ impl ParakeetEngine {
                 let _lifecycle_guard = self.model_lifecycle_lock.lock().await;
                 let current_model = self.current_model_name.read().await.clone();
                 if current_model.as_deref() == Some(model_name) {
-                    log::info!("Parakeet model {} is already loaded, skipping reload", model_name);
+                    log::info!("ONNX model {} is already loaded, skipping reload", model_name);
                     return Ok(());
                 }
 
                 if let Some(current_model) = current_model {
                     log::info!(
-                        "Unloading current Parakeet model '{}' before loading '{}'",
+                        "Unloading current ONNX model '{}' before loading '{}'",
                         current_model,
                         model_name
                     );
                 }
                 self.unload_model_locked().await;
 
-                log::info!("Loading Parakeet model: {}", model_name);
+                log::info!("Loading ONNX model: {}", model_name);
 
                 let quantized = model_info.quantization == QuantizationType::Int8;
                 let model_path = model_info.path.clone();
@@ -528,42 +566,41 @@ impl ParakeetEngine {
                         hook.load_started.notify_one();
                         runtime_handle.block_on(hook.continue_load.notified());
                     }
-                    ParakeetModel::new(&model_path, quantized)
-                        .map_err(|error| error.to_string())
+                    M::load(&model_path, quantized)
                 })
                 .await
                 .map_err(|error| {
                     anyhow!(
-                        "Parakeet model load task failed for {}: {}",
+                        "ONNX model load task failed for {}: {}",
                         model_name,
                         error
                     )
                 })?
                 .map_err(|error| {
-                    anyhow!("Failed to load Parakeet model {}: {}", model_name, error)
+                    anyhow!("Failed to load ONNX model {}: {}", model_name, error)
                 })?;
 
                 *self.current_model.write().await = Some(model);
                 *self.current_model_name.write().await = Some(model_name.to_string());
 
                 log::info!(
-                    "Successfully loaded Parakeet model: {} ({})",
+                    "Successfully loaded ONNX model: {} ({})",
                     model_name,
                     if quantized { "Int8 quantized" } else { "FP32" }
                 );
                 Ok(())
             }
             ModelStatus::Missing => {
-                Err(anyhow!("Parakeet model {} is not downloaded", model_name))
+                Err(anyhow!("ONNX model {} is not downloaded", model_name))
             }
             ModelStatus::Downloading { .. } => {
-                Err(anyhow!("Parakeet model {} is currently downloading", model_name))
+                Err(anyhow!("ONNX model {} is currently downloading", model_name))
             }
             ModelStatus::Error(err) => {
-                Err(anyhow!("Parakeet model {} has error: {}", model_name, err))
+                Err(anyhow!("ONNX model {} has error: {}", model_name, err))
             }
             ModelStatus::Corrupted { .. } => {
-                Err(anyhow!("Parakeet model {} is corrupted and cannot be loaded", model_name))
+                Err(anyhow!("ONNX model {} is corrupted and cannot be loaded", model_name))
             }
         }
     }
@@ -581,7 +618,7 @@ impl ParakeetEngine {
     async fn unload_model_locked(&self) -> bool {
         let unloaded = self.current_model.write().await.take().is_some();
         if unloaded {
-            log::info!("Parakeet model unloaded");
+            log::info!("ONNX model unloaded");
         }
         self.current_model_name.write().await.take();
         unloaded
@@ -597,28 +634,27 @@ impl ParakeetEngine {
         self.current_model.read().await.is_some()
     }
 
-    /// Transcribe audio samples using the loaded Parakeet model
+    /// Transcribe audio samples using the loaded ONNX model
     pub async fn transcribe_audio(&self, audio_data: Vec<f32>) -> Result<String> {
         let mut model_guard = self.current_model.write().await;
         let model = model_guard
             .as_mut()
-            .ok_or_else(|| anyhow!("No Parakeet model loaded. Please load a model first."))?;
+            .ok_or_else(|| anyhow!("No ONNX model loaded. Please load a model first."))?;
 
         let duration_seconds = audio_data.len() as f64 / 16000.0; // Assuming 16kHz
         log::debug!(
-            "Parakeet transcribing {} samples ({:.1}s duration)",
+            "ONNX transcribing {} samples ({:.1}s duration)",
             audio_data.len(),
             duration_seconds
         );
 
-        // Transcribe using Parakeet model
-        let result = model
-            .transcribe_samples(audio_data)
-            .map_err(|e| anyhow!("Parakeet transcription failed: {}", e))?;
+        let text = model
+            .transcribe(audio_data)
+            .map_err(|e| anyhow!("{} transcription failed: {}", M::LABEL, e))?;
 
-        log::debug!("Parakeet transcription result: '{}'", result.text);
+        log::debug!("{} transcription result: {} chars", M::LABEL, text.chars().count());
 
-        Ok(result.text)
+        Ok(text)
     }
 
     /// Get the models directory path
@@ -628,7 +664,7 @@ impl ParakeetEngine {
 
     /// Delete a corrupted model
     pub async fn delete_model(&self, model_name: &str) -> Result<String> {
-        log::info!("Attempting to delete Parakeet model: {}", model_name);
+        log::info!("Attempting to delete ONNX model: {}", model_name);
 
         // Get model info to find the directory path
         let model_info = {
@@ -636,9 +672,9 @@ impl ParakeetEngine {
             models.get(model_name).cloned()
         };
 
-        let model_info = model_info.ok_or_else(|| anyhow!("Parakeet model '{}' not found", model_name))?;
+        let model_info = model_info.ok_or_else(|| anyhow!("ONNX model '{}' not found", model_name))?;
 
-        log::info!("Parakeet model '{}' has status: {:?}", model_name, model_info.status);
+        log::info!("ONNX model '{}' has status: {:?}", model_name, model_info.status);
 
         // Allow deletion of corrupted or available models
         match &model_info.status {
@@ -647,7 +683,7 @@ impl ParakeetEngine {
                 if model_info.path.exists() {
                     fs::remove_dir_all(&model_info.path).await
                         .map_err(|e| anyhow!("Failed to delete directory '{}': {}", model_info.path.display(), e))?;
-                    log::info!("Successfully deleted Parakeet model directory: {}", model_info.path.display());
+                    log::info!("Successfully deleted ONNX model directory: {}", model_info.path.display());
                 } else {
                     log::warn!("Directory '{}' does not exist, nothing to delete", model_info.path.display());
                 }
@@ -660,11 +696,11 @@ impl ParakeetEngine {
                     }
                 }
 
-                Ok(format!("Successfully deleted Parakeet model '{}'", model_name))
+                Ok(format!("Successfully deleted ONNX model '{}'", model_name))
             }
             _ => {
                 Err(anyhow!(
-                    "Can only delete corrupted or available Parakeet models. Model '{}' has status: {:?}",
+                    "Can only delete corrupted or available ONNX models. Model '{}' has status: {:?}",
                     model_name,
                     model_info.status
                 ))
@@ -672,7 +708,7 @@ impl ParakeetEngine {
         }
     }
 
-    /// Download a Parakeet model from HuggingFace (backward-compatible wrapper).
+    /// Download an ONNX model from HuggingFace (backward-compatible wrapper).
     pub async fn download_model(
         &self,
         model_name: &str,
@@ -685,7 +721,7 @@ impl ParakeetEngine {
         self.download_model_detailed(model_name, detailed_callback).await
     }
 
-    /// Download a catalogued Parakeet model with detailed progress.
+    /// Download a catalogued ONNX model with detailed progress.
     pub async fn download_model_detailed(
         &self,
         model_name: &str,
@@ -698,8 +734,8 @@ impl ParakeetEngine {
             .get(model_name)
             .cloned()
             .ok_or_else(|| anyhow!("Model {} not found", model_name))?;
-        let spec = find_model_spec(model_name)
-            .ok_or_else(|| anyhow!("Unsupported Parakeet model: {}", model_name))?;
+        let spec = find_model_spec(M::catalog(), model_name)
+            .ok_or_else(|| anyhow!("Unsupported ONNX model: {}", model_name))?;
 
         self.download_model_detailed_from_source(
             model_name,
@@ -1307,7 +1343,7 @@ impl ParakeetEngine {
         if let Some(callback) = progress_callback {
             callback(final_progress);
         }
-        log::info!("Download completed for Parakeet model: {}", model_name);
+        log::info!("Download completed for ONNX model: {}", model_name);
         Ok(())
     }
 

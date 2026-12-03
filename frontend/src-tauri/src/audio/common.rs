@@ -1,4 +1,5 @@
 use crate::api::TranscriptSegment;
+use crate::audio::transcription::engine::EngineKind;
 use anyhow::Result;
 use log::{debug, info};
 use once_cell::sync::Lazy;
@@ -17,33 +18,68 @@ pub(crate) async fn acquire_engine_lifecycle_lock() -> OwnedMutexGuard<()> {
 /// Unload the transcription engine after a batch job (import or retranscription).
 /// Skips unloading if a live recording is currently in progress, since recording
 /// uses the same global engine instances.
-pub(crate) async fn unload_engine_after_batch(use_parakeet: bool) {
+pub(crate) async fn unload_engine_after_batch(kind: EngineKind) {
     let _engine_lifecycle_guard = acquire_engine_lifecycle_lock().await;
 
     if crate::audio::recording_commands::is_recording().await {
         log::info!("Skipping model unload after batch: recording in progress");
         return;
     }
+    unload_engine(kind).await;
+}
 
-    if use_parakeet {
-        use crate::parakeet_engine::commands::PARAKEET_ENGINE;
-        let engine = {
-            let guard = PARAKEET_ENGINE.lock().unwrap_or_else(|e| e.into_inner());
-            guard.as_ref().cloned()
-        };
-        if let Some(e) = engine {
-            e.unload_model().await;
+/// Выгружает модель движка из памяти (Whisper, Parakeet, GigaAM одинаково): после записи и
+/// после пакетной задачи модель распознавания не держится рядом с моделью итогов.
+pub(crate) async fn unload_engine(kind: EngineKind) {
+    let unloaded = match kind {
+        EngineKind::Parakeet => {
+            let engine = crate::parakeet_engine::commands::PARAKEET_ENGINE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .cloned();
+            match engine {
+                Some(e) => e.unload_model().await,
+                None => false,
+            }
         }
-    } else {
-        use crate::whisper_engine::commands::WHISPER_ENGINE;
-        let engine = {
-            let guard = WHISPER_ENGINE.lock().unwrap_or_else(|e| e.into_inner());
-            guard.as_ref().cloned()
-        };
-        if let Some(e) = engine {
-            e.unload_model().await;
+        EngineKind::Gigaam => match crate::gigaam_engine::commands::engine() {
+            Some(e) => e.unload_model().await,
+            None => false,
+        },
+        EngineKind::Whisper => {
+            let engine = crate::whisper_engine::commands::WHISPER_ENGINE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .cloned();
+            match engine {
+                Some(e) => e.unload_model().await,
+                None => false,
+            }
         }
-    }
+    };
+    log::info!("{:?} model unload: {}", kind, if unloaded { "done" } else { "nothing was loaded" });
+}
+
+/// GigaAM для «Распознать заново» и импорта: скачана, цела, загружена. Иначе ошибка с причиной,
+/// и пакетная задача ничего не меняет (прежний текст остаётся).
+/// Не скачана или повреждена: `model-missing:<имя>` (как у Whisper), окно «Распознать заново»
+/// предлагает скачать. Прежний текст встречи при этом не трогается.
+pub(crate) async fn get_or_init_gigaam_for_batch() -> Result<Arc<crate::gigaam_engine::GigaamEngine>> {
+    use crate::gigaam_engine::commands::GigaamNotReady;
+    crate::gigaam_engine::commands::gigaam_validate_model_ready()
+        .await
+        .map_err(|e| match e {
+            GigaamNotReady::NotDownloaded | GigaamNotReady::Damaged | GigaamNotReady::Downloading => anyhow::anyhow!(
+                "{}{} ({})",
+                crate::audio::retranscription::MODEL_MISSING_PREFIX,
+                crate::gigaam_engine::GIGAAM_MODEL_NAME,
+                e
+            ),
+            other => anyhow::anyhow!("{}", other),
+        })?;
+    crate::gigaam_engine::commands::engine().ok_or_else(|| anyhow::anyhow!("GigaAM engine not initialized"))
 }
 
 /// Create transcript segments from transcription results.

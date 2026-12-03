@@ -1,10 +1,19 @@
 // Первый запуск Shade: до трёх шагов, около минуты, одна плитка по центру.
 // 1. Живой показ работы (запись → текст → итоги) и «Начать». Загрузка моделей стартует уже здесь.
 // 2. «Доступ к звуку» (только macOS): показ запроса macOS и две карточки, микрофон обязателен.
-// 3. «Почти готово»: прогресс модели распознавания; пропускается, если она уже скачана.
+// 3. «Почти готово»: язык встреч и прогресс модели распознавания; пропускается, если модель
+//    варианта по умолчанию уже скачана.
 //
-// Логика и данные из OnboardingContext оригинала (useOnboarding): те же команды и события
-// ядра с теми же аргументами. Отличия от мастера оригинала:
+// Модель распознавания: только модель выбранного варианта языка (lib/speech-variant.ts). По
+// умолчанию вариант по языку встреч (язык системы, lib/system-language.ts): русскому
+// DEFAULT_RU_VARIANT (Whisper Turbo), остальным «Английский и другие» (Whisper Turbo). Parakeet
+// оригинала больше не качается. Сменили вариант на шаге 3: прежняя загрузка отменяется,
+// начинается загрузка модели нового. complete_onboarding ядра записывает Parakeet, поэтому сразу
+// после него записываем движок и язык варианта; не записалось: «Не удалось сохранить настройки»
+// и «Повторить», иначе приложение осталось бы на нескачанном Parakeet.
+//
+// Остальная логика и данные из OnboardingContext оригинала (useOnboarding): те же команды и
+// события ядра с теми же аргументами. Отличия от мастера оригинала:
 // - у каждого вызова ядра предел времени (SLOW_MS), после него «Продолжить всё равно»;
 // - в конце нет window.location.reload(): перезагрузка в окне Tauri на macOS зависала.
 //   Завершение через completeOnboarding() и onComplete, layout заново монтирует провайдеры
@@ -12,28 +21,27 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { useOnboarding } from '@/contexts/OnboardingContext';
-import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
+import { useConfig } from '@/contexts/ConfigContext';
+import type { TranscriptModelProps } from '@/components/TranscriptSettings';
 import { ShadeIcons } from '@/shade/components/ShadeIcons';
 import { WindowBar } from '@/shade/components/WindowBar';
 import { Button } from '@/shade/components/ui/button';
 import { cn } from '@/shade/lib/utils';
-import { SLOW_MS, SlowError, detectMac, obLog, withTimeout } from '@/shade/lib/onboarding';
+import { SlowError, detectMac, obLog, withTimeout } from '@/shade/lib/onboarding';
 import { t } from '@/shade/strings';
 import { HelloStep } from './HelloStep';
 import { AccessStep } from './AccessStep';
-import { ReadyStep, type SpeechModelState } from './ReadyStep';
+import { ReadyStep } from './ReadyStep';
 import { useLang } from '@/shade/lib/lang';
-
-const PARAKEET_MODEL = 'parakeet-tdt-0.6b-v3-int8';
+import { cancelSpeechModel, checkSpeechModel, ensureSpeechModel, saveSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
+import { chooseVariant as chooseSpeechVariant, clearPending } from '@/shade/lib/speech-switch';
+import { defaultVariant, modelOf, saveOfferAnswer, targetOf, type SpeechVariant } from '@/shade/lib/speech-variant';
 /** Уход шага (размытие и сдвиг) перед появлением следующего, мс; как .shade-ob-out в globals.css. */
 const STEP_OUT_MS = 200;
 /** Уход всего экрана в приложение, мс; как .shade-ob-exit. */
 const EXIT_MS = 260;
-/** Загрузка не начинается: ни одного события прогресса за это время. */
-const STALL_MS = SLOW_MS * 2;
 /**
  * Загрузка стартует, когда OnboardingContext прочитал состояние моделей с диска (иначе уже
  * скачанная модель пошла бы качаться заново). Признак: ядро назвало модель для итогов.
@@ -48,7 +56,8 @@ const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.
 
 export function ShadeOnboarding({ onComplete }: { onComplete: () => void }) {
   const ob = useOnboarding();
-  const { parakeetDownloaded, parakeetProgressInfo, selectedSummaryModel, summaryModelDownloaded, startBackgroundDownloads } = ob;
+  const { selectedSummaryModel, summaryModelDownloaded, startBackgroundDownloads } = ob;
+  const { selectedLanguage, setSelectedLanguage, setTranscriptModelConfig } = useConfig();
 
   const [isMac, setIsMac] = useState<boolean | null>(null);
   useEffect(() => {
@@ -58,37 +67,52 @@ export function ShadeOnboarding({ onComplete }: { onComplete: () => void }) {
     });
   }, []);
 
-  // ─── Загрузка моделей: как в DownloadProgressStep оригинала, но с первого экрана ───
+  // ─── Загрузка моделей: с первого экрана ───
+  // Вариант языка встреч: по умолчанию по языку встреч (язык системы), меняется на шаге 3
+  const [variant, setVariant] = useState<SpeechVariant>(() => defaultVariant(selectedLanguage));
+  const variantRef = useRef(variant);
+  variantRef.current = variant;
+  const spec = modelOf(variant);
+  const model = useSpeechModel(spec);
   const downloadsStarted = useRef(false);
   const summaryStarted = useRef(false);
   const [downloadsOn, setDownloadsOn] = useState(false);
-  const [speechError, setSpeechError] = useState(false);
-  const [stalled, setStalled] = useState(false);
-  const [retrying, setRetrying] = useState(false);
-  const lastProgressAt = useRef(0);
+
+  // Скачана ли уже модель варианта (повторный первый запуск): тогда шаг 3 не нужен
+  useEffect(() => {
+    void checkSpeechModel(modelOf(variantRef.current));
+  }, []);
 
   const startDownloads = useCallback(() => {
     if (downloadsStarted.current) return;
     downloadsStarted.current = true;
-    lastProgressAt.current = Date.now();
     setDownloadsOn(true);
-    obLog(parakeetDownloaded ? 'модель распознавания уже скачана' : 'загрузка модели распознавания: старт');
-    startBackgroundDownloads({ includeParakeet: true, includeSummary: false }).catch((error) => {
-      obLog('загрузка модели распознавания не началась', error);
-      setSpeechError(true);
-    });
-  }, [parakeetDownloaded, startBackgroundDownloads]);
+    obLog(`загрузка модели распознавания: ${modelOf(variantRef.current).model}`);
+    void ensureSpeechModel(modelOf(variantRef.current));
+  }, []);
+
+  const chooseVariant = useCallback(
+    (next: SpeechVariant) => {
+      const before = modelOf(variantRef.current);
+      setVariant(next);
+      const after = modelOf(next);
+      if (before.model === after.model) return;
+      // Качается только модель выбранного варианта
+      obLog(`вариант «${next}»: загрузка ${after.model} вместо ${before.model}`);
+      cancelSpeechModel(before);
+      void ensureSpeechModel(after);
+    },
+    [],
+  );
 
   // Старт на первом экране: как только контекст прочитал модели с диска, или по запасному таймеру
   useEffect(() => {
     if (selectedSummaryModel) startDownloads();
   }, [selectedSummaryModel, startDownloads]);
-  const startRef = useRef(startDownloads);
-  startRef.current = startDownloads;
   useEffect(() => {
-    const timer = window.setTimeout(() => startRef.current(), START_FALLBACK_MS);
+    const timer = window.setTimeout(startDownloads, START_FALLBACK_MS);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [startDownloads]);
 
   // Модель для итогов: как только ядро назвало рекомендованную (selectedSummaryModel)
   useEffect(() => {
@@ -100,62 +124,29 @@ export function ShadeOnboarding({ onComplete }: { onComplete: () => void }) {
     );
   }, [downloadsOn, selectedSummaryModel, summaryModelDownloaded, startBackgroundDownloads]);
 
-  // Ошибка и отмена загрузки: OnboardingContext только пишет их в консоль
-  useEffect(() => {
-    const offError = listen<{ modelName: string; error: string }>('parakeet-model-download-error', (event) => {
-      if (event.payload.modelName !== PARAKEET_MODEL) return;
-      obLog('загрузка модели распознавания: ошибка', event.payload.error);
-      setSpeechError(true);
-    });
-    const offProgress = listen<ParakeetDownloadProgressEvent>('parakeet-model-download-progress', (event) => {
-      if (event.payload.modelName !== PARAKEET_MODEL) return;
-      lastProgressAt.current = Date.now();
-      setStalled(false);
-      setSpeechError(event.payload.status === 'cancelled');
-    });
-    return () => {
-      void offError.then((off) => off());
-      void offProgress.then((off) => off());
-    };
-  }, []);
+  const speech = model.state;
+  const speechReady = model.state.ready;
 
-  // Загрузка не начинается: через STALL_MS без событий предложить «Повторить»
-  useEffect(() => {
-    if (!downloadsOn || parakeetDownloaded) return;
-    const timer = window.setInterval(() => {
-      if (Date.now() - lastProgressAt.current > STALL_MS && parakeetProgressInfo.percent === 0) {
-        setStalled((was) => {
-          if (!was) obLog(`загрузка модели распознавания: нет событий ${STALL_MS} мс`);
-          return true;
-        });
-      }
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [downloadsOn, parakeetDownloaded, parakeetProgressInfo.percent]);
-
-  const retry = useCallback(() => {
-    setRetrying(true);
-    lastProgressAt.current = Date.now();
-    withTimeout('parakeet_retry_download', () => ob.retryParakeetDownload())
-      .then(() => setSpeechError(false))
-      .catch((error) => {
-        // Команда может ждать конца загрузки: долгий ответ значит, что загрузка идёт
-        if (error instanceof SlowError) setSpeechError(false);
-      })
-      .finally(() => {
-        setStalled(false);
-        setRetrying(false);
-      });
-  }, [ob]);
-
-  const speech: SpeechModelState = {
-    ready: parakeetDownloaded,
-    percent: parakeetDownloaded ? 100 : parakeetProgressInfo.percent,
-    downloadedMb: parakeetProgressInfo.downloadedMb,
-    totalMb: parakeetProgressInfo.totalMb,
-    failed: !parakeetDownloaded && (speechError || stalled),
-    retrying,
-  };
+  /** Записать движок и язык варианта поверх Parakeet из complete_onboarding. */
+  const saveVariant = useCallback(async () => {
+    const target = targetOf(variantRef.current, selectedLanguage);
+    try {
+      await saveSpeechModel(target);
+    } catch (error) {
+      // Не записалось: вариант ждёт в фоне (SpeechKeeper запишет его, когда откроется приложение),
+      // даже если человек нажмёт «Продолжить всё равно»
+      chooseSpeechVariant(variantRef.current, { provider: 'parakeet', model: null, language: selectedLanguage });
+      throw error;
+    }
+    // ConfigContext прочитал настройки ядра при запуске (Parakeet из complete_onboarding): без этого
+    // настройки показали бы «Выбрано вручную: Parakeet», а проверка перед записью искала бы его модель
+    setTranscriptModelConfig({ provider: target.provider as TranscriptModelProps['provider'], model: target.model, apiKey: null });
+    if (selectedLanguage !== target.language) setSelectedLanguage(target.language);
+    clearPending();
+    // Вариант выбран здесь: предложение GigaAM этой установке не нужно
+    saveOfferAnswer('onboarding');
+    obLog(`распознавание: ${target.provider}/${target.model}, язык ${target.language}`);
+  }, [selectedLanguage, setSelectedLanguage, setTranscriptModelConfig]);
 
   // ─── Завершение без перезагрузки ───
   const [finish, setFinish] = useState<FinishState>('idle');
@@ -189,7 +180,10 @@ export function ShadeOnboarding({ onComplete }: { onComplete: () => void }) {
     setFinish('saving');
     withTimeout(
       'completeOnboarding',
-      () => ob.completeOnboarding(),
+      async () => {
+        await ob.completeOnboarding();
+        await saveVariant();
+      },
       () => {
         // Поздний ответ: настройки сохранились, человек ещё ждёт на экране
         obLog('complete_onboarding ответил поздно, настройки сохранены');
@@ -205,7 +199,7 @@ export function ShadeOnboarding({ onComplete }: { onComplete: () => void }) {
           setFinish('failed');
         }
       });
-  }, [ob, leave]);
+  }, [ob, leave, saveVariant]);
 
   // ─── Шаги и плавная смена ───
   const [step, setStep] = useState<StepId>('hello');
@@ -214,9 +208,9 @@ export function ShadeOnboarding({ onComplete }: { onComplete: () => void }) {
     const list: StepId[] = ['hello'];
     if (isMac) list.push('access');
     // «Почти готово» не нужен, если модель распознавания уже есть (но не убираем экран из-под человека)
-    if (!parakeetDownloaded || step === 'ready') list.push('ready');
+    if (!speechReady || step === 'ready') list.push('ready');
     return list;
-  }, [isMac, parakeetDownloaded, step]);
+  }, [isMac, speechReady, step]);
 
   const next = useCallback(() => {
     const following = steps[steps.indexOf(step) + 1];
@@ -270,7 +264,15 @@ export function ShadeOnboarding({ onComplete }: { onComplete: () => void }) {
                     }}
                   />
                 ) : (
-                  <ReadyStep speech={speech} summaryReady={summaryModelDownloaded} busy={busy} onRetry={retry} onOpen={next} />
+                  <ReadyStep
+                    speech={speech}
+                    variant={variant}
+                    onVariant={chooseVariant}
+                    summaryReady={summaryModelDownloaded}
+                    busy={busy}
+                    onRetry={model.retry}
+                    onOpen={next}
+                  />
                 )}
               </div>
               {(finish === 'slow' || finish === 'failed') && (

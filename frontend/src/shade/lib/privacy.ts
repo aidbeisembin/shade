@@ -27,6 +27,7 @@ const LABELS: Record<string, string> = {
   localWhisper: 'Whisper',
   whisper: 'Whisper',
   parakeet: 'Parakeet',
+  gigaam: 'GigaAM',
   deepgram: 'Deepgram',
   elevenLabs: 'ElevenLabs',
   groq: 'Groq',
@@ -36,7 +37,7 @@ const LABELS: Record<string, string> = {
   openrouter: 'OpenRouter',
 };
 
-const LOCAL_TRANSCRIPT = ['localWhisper', 'whisper', 'parakeet'];
+const LOCAL_TRANSCRIPT = ['localWhisper', 'whisper', 'parakeet', 'gigaam'];
 const CLOUD_TRANSCRIPT = ['deepgram', 'elevenLabs', 'groq', 'openai'];
 const LOCAL_SUMMARY = ['builtin-ai'];
 const CLOUD_SUMMARY = ['claude', 'groq', 'openai', 'openrouter'];

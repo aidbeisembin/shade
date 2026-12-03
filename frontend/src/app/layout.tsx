@@ -31,6 +31,7 @@ import { ShadeSidebar } from '@/shade/components/ShadeSidebar'
 import { TooltipProvider as ShadeTooltipProvider } from '@/shade/components/ui/tooltip'
 import { ShadeToaster } from '@/shade/components/ShadeToaster'
 import { RecordDock } from '@/shade/components/RecordDock'
+import { SpeechKeeper } from '@/shade/components/SpeechKeeper'
 import { WindowBar } from '@/shade/components/WindowBar'
 import { LaunchScreen } from '@/shade/components/LaunchScreen'
 import { ImportDialog as ShadeImportDialog } from '@/shade/components/ImportDialog'
@@ -381,6 +382,8 @@ export default function RootLayout({
                                           <div data-tauri-drag-region className="relative flex min-h-0 min-w-0 flex-1">
                                             {children}
                                             <RecordDock />
+                                            {/* Вариант языка встреч: докачка, замена GigaAM, предложение (без разметки) */}
+                                            <SpeechKeeper />
                                           </div>
                                         </div>
                                       </div>

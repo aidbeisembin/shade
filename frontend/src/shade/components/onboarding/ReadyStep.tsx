@@ -1,5 +1,5 @@
-// Шаг 3 «Почти готово»: прогресс модели распознавания; «Открыть Shade» активна, как только
-// она скачана. Модель для итогов докачивается в фоне (тост DownloadProgressToastProvider
+// Шаг 3 «Почти готово»: язык встреч (вариант определяет модель) и прогресс модели
+// распознавания; «Открыть Shade» активна, как только она скачана. Модель для итогов докачивается в фоне (тост DownloadProgressToastProvider
 // появится уже в приложении). Ошибка загрузки: понятный текст и «Повторить».
 'use client';
 
@@ -7,11 +7,13 @@ import { Sparkle } from '@phosphor-icons/react';
 import { Button } from '@/shade/components/ui/button';
 import { Spinner } from '@/shade/components/ui/spinner';
 import { cn } from '@/shade/lib/utils';
-import { t } from '@/shade/strings';
+import { t, tf } from '@/shade/strings';
 import { formatNumber } from '@/shade/lib/format';
 import { HINT_CLASS, TITLE_CLASS, mainButtonClass } from './ui';
 import { useLang } from '@/shade/lib/lang';
 import { UserSound } from '@/shade/components/icons';
+import { SELECT, VARIANT_ABOUT, VARIANT_LABEL } from '@/shade/components/SpeechVariantSelect';
+import { modelOf, SPEECH_VARIANTS, type SpeechVariant } from '@/shade/lib/speech-variant';
 
 export interface SpeechModelState {
   ready: boolean;
@@ -26,12 +28,16 @@ const mb = (value: number) => formatNumber(Math.round(value));
 
 export function ReadyStep({
   speech,
+  variant,
+  onVariant,
   summaryReady,
   busy,
   onRetry,
   onOpen,
 }: {
   speech: SpeechModelState;
+  variant: SpeechVariant;
+  onVariant: (variant: SpeechVariant) => void;
   summaryReady: boolean;
   busy: boolean;
   onRetry: () => void;
@@ -52,7 +58,21 @@ export function ReadyStep({
       <h1 className={TITLE_CLASS}>{t('obReadyTitle')}</h1>
       <p className={`mt-2 ${HINT_CLASS}`}>{t('obReadyHint')}</p>
 
-      <div className="mt-6 rounded-nested bg-muted py-4 pl-4 pr-3">
+      <label className="mt-6 block">
+        <span className="mb-2 block pl-4 text-[15px] font-semibold leading-6">{t('speechLangTitle')}</span>
+        <select className={SELECT} value={variant} disabled={busy} onChange={(e) => onVariant(e.target.value as SpeechVariant)}>
+          {SPEECH_VARIANTS.map((v) => (
+            <option key={v} value={v}>
+              {t(VARIANT_LABEL[v])}
+            </option>
+          ))}
+        </select>
+        <span className="mt-2 block pl-4 text-pretty text-[13px] leading-5 text-muted-foreground">
+          {tf(VARIANT_ABOUT[variant], { mb: modelOf(variant).mb })}
+        </span>
+      </label>
+
+      <div className="mt-4 rounded-nested bg-muted py-4 pl-4 pr-3">
         <div className="flex items-center gap-3">
           <UserSound className="size-5 shrink-0 text-foreground" aria-hidden />
           <div className="min-w-0 flex-1">

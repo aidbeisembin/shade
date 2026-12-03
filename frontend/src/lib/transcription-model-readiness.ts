@@ -19,6 +19,12 @@ const PROVIDER_COMMANDS: Record<string, ProviderCommands> = {
     hasAvailableModels: 'parakeet_has_available_models',
     getAvailableModels: 'parakeet_get_available_models',
   },
+  // Shade: GigaAM (русский). Готово, если скачана GigaAM или запасной Whisper/Parakeet
+  gigaam: {
+    initialize: 'gigaam_init',
+    hasAvailableModels: 'gigaam_has_available_models',
+    getAvailableModels: 'gigaam_get_available_models',
+  },
 };
 
 export function getProviderCommands(provider: string): ProviderCommands | null {

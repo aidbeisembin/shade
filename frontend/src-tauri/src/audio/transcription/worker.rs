@@ -88,6 +88,7 @@ pub fn start_transcription_task<R: Runtime>(
             let engine_clone = match &transcription_engine {
                 TranscriptionEngine::Whisper(e) => TranscriptionEngine::Whisper(e.clone()),
                 TranscriptionEngine::Parakeet(e) => TranscriptionEngine::Parakeet(e.clone()),
+                TranscriptionEngine::Gigaam(e) => TranscriptionEngine::Gigaam(e.clone()),
                 TranscriptionEngine::Provider(p) => TranscriptionEngine::Provider(p.clone()),
             };
             let app_clone = app.clone();
@@ -503,26 +504,38 @@ async fn transcribe_chunk_raw<R: Runtime>(
                 }
             }
         }
-        TranscriptionEngine::Parakeet(parakeet_engine) => {
-            match parakeet_engine.transcribe_audio(speech_samples).await {
+        // Parakeet и GigaAM: один движок ONNX, язык не принимают; «Частые слова» и чистка по языку
+        // встреч применяются к их тексту после распознавания (transcribe_chunk_with_provider)
+        TranscriptionEngine::Parakeet(_) | TranscriptionEngine::Gigaam(_) => {
+            let (label, result) = match engine {
+                TranscriptionEngine::Gigaam(gigaam_engine) => {
+                    ("GigaAM", gigaam_engine.transcribe_audio(speech_samples).await)
+                }
+                TranscriptionEngine::Parakeet(parakeet_engine) => {
+                    ("Parakeet", parakeet_engine.transcribe_audio(speech_samples).await)
+                }
+                _ => return Err(TranscriptionError::ModelNotLoaded),
+            };
+            match result {
                 Ok(text) => {
                     let cleaned_text = text.trim().to_string();
                     if cleaned_text.is_empty() {
                         return Ok((String::new(), None, false));
                     }
 
+                    // Текст реплики в журнал не пишется (только длина): он принадлежит человеку
                     info!(
-                        "Parakeet transcription complete for chunk {}: '{}'",
-                        chunk.chunk_id, cleaned_text
+                        "{} transcription complete for chunk {}: {} chars",
+                        label, chunk.chunk_id, cleaned_text.chars().count()
                     );
 
-                    // Parakeet doesn't provide confidence or partial results
+                    // Neither engine provides confidence or partial results
                     Ok((cleaned_text, None, false))
                 }
                 Err(e) => {
                     error!(
-                        "Parakeet transcription failed for chunk {}: {}",
-                        chunk.chunk_id, e
+                        "{} transcription failed for chunk {}: {}",
+                        label, chunk.chunk_id, e
                     );
 
                     let transcription_error = TranscriptionError::EngineFailed(e.to_string());

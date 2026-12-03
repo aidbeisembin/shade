@@ -119,11 +119,11 @@ pub async fn start_retranscription<R: Runtime>(
     // Reset cancellation flag
     RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
 
-    let use_parakeet = provider.as_deref() == Some("parakeet");
+    let engine_kind = crate::audio::transcription::engine::EngineKind::from_provider(provider.as_deref().unwrap_or(""));
     let result = run_retranscription(app.clone(), meeting_id.clone(), meeting_folder_path, language, model, provider).await;
 
     // Unload the engine after the batch job (success, failure, or cancellation)
-    super::common::unload_engine_after_batch(use_parakeet).await;
+    super::common::unload_engine_after_batch(engine_kind).await;
 
     // Guard will automatically clear flag on drop
     // No need for manual: RETRANSCRIPTION_IN_PROGRESS.store(false, Ordering::SeqCst);
@@ -199,7 +199,9 @@ async fn run_retranscription<R: Runtime>(
     let audio_path = find_audio_file(&folder_path)?;
 
     // Determine which provider to use (default to whisper)
-    let use_parakeet = provider.as_deref() == Some("parakeet");
+    let engine_kind = crate::audio::transcription::engine::EngineKind::from_provider(provider.as_deref().unwrap_or(""));
+    let use_parakeet = engine_kind == crate::audio::transcription::engine::EngineKind::Parakeet;
+    let use_gigaam = engine_kind == crate::audio::transcription::engine::EngineKind::Gigaam;
 
     info!(
         "Starting retranscription for meeting {} with language {:?}, model {:?}, provider {:?}",
@@ -325,14 +327,19 @@ async fn run_retranscription<R: Runtime>(
         "Retranscription: language {:?}, vocabulary terms {}, provider {}",
         whisper_language,
         vocabulary.len(),
-        if use_parakeet { "parakeet" } else { "whisper" }
+        engine_kind.provider()
     );
 
     emit_progress(&app, &meeting_id, "transcribing", 25, "Loading transcription engine...");
 
     // Initialize the appropriate engine once (not per-segment)
-    let whisper_engine = if !use_parakeet {
+    let whisper_engine = if !use_parakeet && !use_gigaam {
         Some(get_or_init_whisper(&app, model.as_deref()).await?)
+    } else {
+        None
+    };
+    let gigaam_engine = if use_gigaam {
+        Some(super::common::get_or_init_gigaam_for_batch().await?)
     } else {
         None
     };
@@ -401,7 +408,13 @@ async fn run_retranscription<R: Runtime>(
         }
 
         // Transcribe this segment
-        let (text, conf) = if use_parakeet {
+        let (text, conf) = if let Some(engine) = gigaam_engine.as_ref() {
+            let text = engine
+                .transcribe_audio(segment.samples.clone())
+                .await
+                .map_err(|e| anyhow!("GigaAM transcription failed on segment {}: {}", i, e))?;
+            (text, 0.9f32)
+        } else if use_parakeet {
             let engine = parakeet_engine.as_ref().unwrap();
             let text = engine
                 .transcribe_audio(segment.samples.clone())

@@ -1,28 +1,29 @@
-// Модель распознавания по умолчанию для новых установок: Whisper large-v3-turbo-q5_0.
+// Загрузка модели распознавания: Whisper Turbo (по умолчанию) и GigaAM (вариант «Русский»).
 //
-// Почему не Parakeet: он не принимает язык и на каждом куске речи сам решает, какой
-// это язык; на фоне музыки уходит в английский и португальский. Whisper получает язык
+// Почему не Parakeet по умолчанию: он не принимает язык и на каждом куске речи сам решает,
+// какой это язык; на фоне музыки уходит в английский и португальский. Whisper получает язык
 // из настроек (по умолчанию язык системы, lib/system-language.ts). Turbo это кодировщик
 // large-v3 с лёгким декодером: качество близко к large-v3, работает быстрее medium;
-// q5_0 втрое меньше по размеру (547 МБ). Parakeet остаётся выбором в настройках.
+// q5_0 втрое меньше по размеру (547 МБ). Parakeet остаётся ручным выбором в «Дополнительно».
 //
-// Только существующие команды ядра: whisper_init, whisper_get_available_models,
-// whisper_download_model (события model-download-progress / -complete / -error)
-// и api_save_transcript_config. Ядро не меняется: complete_onboarding по-прежнему
-// пишет Parakeet, поэтому saveDefaultSpeechModel() вызывать ПОСЛЕ него.
+// Состояние загрузок живёт вне React (одно на приложение): уход со страницы настроек не
+// обрывает ни ход загрузки, ни «Повторить». Команды и события ядра:
+//  - Whisper: whisper_init, whisper_get_available_models, whisper_download_model; события
+//    model-download-progress / -complete / -error;
+//  - GigaAM: gigaam_init, gigaam_get_available_models, gigaam_download_model; события
+//    gigaam-model-download-progress (status cancelled при отмене) / -complete / -error.
+// Ядро complete_onboarding пишет Parakeet, поэтому saveSpeechModel() вызывать ПОСЛЕ него.
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
-import type { ModelInfo } from '@/lib/whisper';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { invoke as tauriInvoke } from '@tauri-apps/api/core';
+import { listen as tauriListen } from '@tauri-apps/api/event';
+import { WHISPER_TURBO_SPEC, type SpeechModelSpec } from '@/shade/lib/speech-variant';
 
-export const DEFAULT_SPEECH_PROVIDER = 'localWhisper';
-export const DEFAULT_SPEECH_MODEL = 'large-v3-turbo-q5_0';
-/** Размер из каталога ядра (config.rs): Whisper шлёт только проценты. */
-const MODEL_MB = 547;
+export const DEFAULT_SPEECH_PROVIDER = WHISPER_TURBO_SPEC.provider;
+export const DEFAULT_SPEECH_MODEL = WHISPER_TURBO_SPEC.model;
 /** Нет событий загрузки дольше этого и 0 %: предложить «Повторить». */
-const STALL_MS = 20_000;
+export const STALL_MS = 20_000;
 
 /** То же состояние, что ждёт ReadyStep (SpeechModelState). */
 export interface DefaultSpeechModelState {
@@ -37,137 +38,250 @@ export interface DefaultSpeechModelState {
 const log = (message: string, extra?: unknown) =>
   extra === undefined ? console.info('[shade] модель распознавания:', message) : console.info('[shade] модель распознавания:', message, extra);
 
-function statusOf(models: ModelInfo[]) {
-  const status = models.find((m) => m.name === DEFAULT_SPEECH_MODEL)?.status;
+interface ModelStatusInfo {
+  name: string;
+  status: unknown;
+}
+
+/** Статус модели из списка ядра (одинаковый у Whisper и GigaAM). */
+export function statusOf(models: ModelStatusInfo[], name: string): { ready: boolean; percent: number; downloading: boolean } {
+  const status = models.find((m) => m.name === name)?.status;
   if (status === 'Available') return { ready: true, percent: 100, downloading: false };
   if (status && typeof status === 'object' && 'Downloading' in status) {
-    return { ready: false, percent: status.Downloading.progress, downloading: true };
+    const progress = (status as { Downloading: { progress: number } }).Downloading.progress;
+    return { ready: false, percent: progress, downloading: true };
   }
   return { ready: false, percent: 0, downloading: false };
 }
 
-/**
- * Загрузка модели по умолчанию. start() идемпотентен: если модель уже скачана
- * или качается (повторный вход в первый запуск), новую загрузку не начинает.
- */
-export function useDefaultSpeechModel() {
-  const [ready, setReady] = useState(false);
-  const [percent, setPercent] = useState(0);
-  const [error, setError] = useState(false);
-  const [stalled, setStalled] = useState(false);
-  const [retrying, setRetrying] = useState(false);
-  const [active, setActive] = useState(false);
-  const started = useRef(false);
-  const lastEventAt = useRef(0);
+const COMMANDS = {
+  whisper: {
+    init: 'whisper_init',
+    list: 'whisper_get_available_models',
+    download: 'whisper_download_model',
+    cancel: 'whisper_cancel_download',
+    events: 'model-download',
+  },
+  gigaam: {
+    init: 'gigaam_init',
+    list: 'gigaam_get_available_models',
+    download: 'gigaam_download_model',
+    cancel: 'gigaam_cancel_download',
+    events: 'gigaam-model-download',
+  },
+} as const;
 
-  useEffect(() => {
-    const touch = () => {
-      lastEventAt.current = Date.now();
-      setStalled(false);
-    };
-    const offProgress = listen<{ modelName: string; progress: number }>('model-download-progress', (event) => {
-      if (event.payload.modelName !== DEFAULT_SPEECH_MODEL) return;
-      touch();
-      setError(false);
-      setPercent(event.payload.progress);
-    });
-    const offComplete = listen<{ modelName: string }>('model-download-complete', (event) => {
-      if (event.payload.modelName !== DEFAULT_SPEECH_MODEL) return;
-      touch();
-      log('скачана');
-      setPercent(100);
-      setReady(true);
-    });
-    const offError = listen<{ modelName: string; error: string }>('model-download-error', (event) => {
-      if (event.payload.modelName !== DEFAULT_SPEECH_MODEL) return;
-      touch();
-      log('ошибка загрузки', event.payload.error);
-      setError(true);
-    });
-    return () => {
-      void offProgress.then((off) => off());
-      void offComplete.then((off) => off());
-      void offError.then((off) => off());
-    };
-  }, []);
+interface Entry {
+  ready: boolean;
+  percent: number;
+  error: boolean;
+  active: boolean;
+  retrying: boolean;
+  checked: boolean;
+  lastEventAt: number;
+}
 
-  const download = useCallback(() => {
-    lastEventAt.current = Date.now();
-    setActive(true);
-    // Команда ждёт конца загрузки: не ждём её, ход загрузки приходит событиями
-    invoke('whisper_download_model', { modelName: DEFAULT_SPEECH_MODEL }).catch((err) => {
-      // «уже качается» не ошибка; остальное ядро дублирует событием model-download-error
-      if (String(err).toLowerCase().includes('already')) return;
-      log('загрузка не началась', err);
-      setError(true);
-    });
-  }, []);
+const blank = (): Entry => ({ ready: false, percent: 0, error: false, active: false, retrying: false, checked: false, lastEventAt: 0 });
 
-  const start = useCallback(async () => {
-    if (started.current) return;
-    started.current = true;
-    try {
-      await invoke('whisper_init');
-      const current = statusOf(await invoke<ModelInfo[]>('whisper_get_available_models'));
-      setPercent(current.percent);
-      if (current.ready) {
-        log(`${DEFAULT_SPEECH_MODEL} уже скачана`);
-        setReady(true);
+type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+type Listen = <T>(event: string, handler: (event: { payload: T }) => void) => Promise<() => void>;
+/** Ядро; тесты подставляют своё (setSpeechBackendForTest). */
+let backend: { invoke: Invoke; listen: Listen } = { invoke: tauriInvoke as Invoke, listen: tauriListen as unknown as Listen };
+const invoke: Invoke = (cmd, args) => backend.invoke(cmd, args);
+const listen: Listen = (event, handler) => backend.listen(event, handler);
+
+const entries = new Map<string, Entry>();
+const subscribers = new Set<() => void>();
+let listening = false;
+
+function entry(model: string): Entry {
+  let e = entries.get(model);
+  if (!e) {
+    e = blank();
+    entries.set(model, e);
+  }
+  return e;
+}
+
+function update(model: string, patch: Partial<Entry>) {
+  entries.set(model, { ...entry(model), ...patch });
+  subscribers.forEach((fn) => fn());
+}
+
+function touch(): Partial<Entry> {
+  return { lastEventAt: Date.now() };
+}
+
+/** Слушатели событий ядра ставятся один раз на приложение. */
+function ensureListening() {
+  if (listening || typeof window === 'undefined') return;
+  listening = true;
+  for (const engine of ['whisper', 'gigaam'] as const) {
+    const prefix = COMMANDS[engine].events;
+    void listen<{ modelName: string; progress: number; status?: string }>(`${prefix}-progress`, (event) => {
+      const { modelName, progress, status } = event.payload;
+      if (status === 'cancelled') {
+        // Отменили сами (cancelSpeechModel): не ошибка; отменил кто-то другой: предложить «Повторить»
+        update(modelName, { ...touch(), error: entry(modelName).active });
         return;
       }
-      if (current.downloading) {
-        log(`${DEFAULT_SPEECH_MODEL} уже качается`);
-        lastEventAt.current = Date.now();
-        setActive(true);
-        return;
-      }
-      log(`загрузка ${DEFAULT_SPEECH_MODEL}: старт`);
-      download();
-    } catch (err) {
-      log('не удалось проверить модели', err);
-      setError(true);
-    }
-  }, [download]);
+      update(modelName, { ...touch(), error: false, percent: progress, active: true });
+    }).catch((error) => log('нет событий загрузки', error));
+    void listen<{ modelName: string }>(`${prefix}-complete`, (event) => {
+      log(`${event.payload.modelName} скачана`);
+      update(event.payload.modelName, { ...touch(), ready: true, percent: 100, error: false });
+    }).catch(() => undefined);
+    void listen<{ modelName: string; error: string }>(`${prefix}-error`, (event) => {
+      log(`${event.payload.modelName}: ошибка загрузки`, event.payload.error);
+      update(event.payload.modelName, { ...touch(), error: true });
+    }).catch(() => undefined);
+  }
+}
 
-  const retry = useCallback(() => {
-    setRetrying(true);
-    setError(false);
-    setStalled(false);
-    if (!started.current) {
-      void start().finally(() => setRetrying(false));
-      return;
-    }
-    download();
-    // Ответ команды придёт только в конце загрузки: кнопку отпускаем сразу
-    window.setTimeout(() => setRetrying(false), 1000);
-  }, [download, start]);
+function download(spec: SpeechModelSpec) {
+  update(spec.model, { active: true, error: false, lastEventAt: Date.now() });
+  // Команда ждёт конца загрузки: не ждём её, ход загрузки приходит событиями
+  invoke(COMMANDS[spec.engine].download, { modelName: spec.model }).catch((err) => {
+    // «уже качается» не ошибка; остальное ядро дублирует событием *-download-error
+    if (String(err).toLowerCase().includes('already')) return;
+    log(`${spec.model}: загрузка не началась`, err);
+    update(spec.model, { error: true });
+  });
+}
 
-  // Загрузка не пошла: через STALL_MS без событий и на 0 % предложить «Повторить»
-  useEffect(() => {
-    if (!active || ready) return;
-    const timer = window.setInterval(() => {
-      if (Date.now() - lastEventAt.current > STALL_MS && percent === 0) setStalled(true);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [active, ready, percent]);
-
-  const state: DefaultSpeechModelState = {
-    ready,
-    percent: ready ? 100 : percent,
-    downloadedMb: ((ready ? 100 : percent) * MODEL_MB) / 100,
-    totalMb: MODEL_MB,
-    failed: !ready && (error || stalled),
-    retrying,
-  };
-
-  return { state, start, retry };
+/** Проверить, скачана ли модель (без загрузки). Ошибка ядра: не скачана, причина в журнале. */
+export async function checkSpeechModel(spec: SpeechModelSpec): Promise<boolean> {
+  ensureListening();
+  try {
+    await invoke(COMMANDS[spec.engine].init);
+    const current = statusOf(await invoke<ModelStatusInfo[]>(COMMANDS[spec.engine].list), spec.model);
+    update(spec.model, { checked: true, ready: current.ready, percent: current.percent, active: current.downloading || entry(spec.model).active });
+    return current.ready;
+  } catch (err) {
+    log(`${spec.model}: не удалось проверить`, err);
+    update(spec.model, { checked: true });
+    return false;
+  }
 }
 
 /**
- * Записать Whisper моделью распознавания. Вызывать после complete_onboarding:
- * он сам пишет Parakeet. Ошибку не скрываем, вызывающий решает, что показать.
+ * Начать загрузку, если модели нет и она не качается. Идемпотентно: повторный вызов (второй
+ * вход в настройки, повтор первого запуска) новую загрузку не начинает.
  */
-export async function saveDefaultSpeechModel(): Promise<void> {
-  await invoke('api_save_transcript_config', { provider: DEFAULT_SPEECH_PROVIDER, model: DEFAULT_SPEECH_MODEL, apiKey: null });
-  log(`выбрана ${DEFAULT_SPEECH_MODEL} (Whisper)`);
+export async function ensureSpeechModel(spec: SpeechModelSpec): Promise<void> {
+  ensureListening();
+  const e = entry(spec.model);
+  if (e.ready || (e.active && !e.error)) return;
+  try {
+    await invoke(COMMANDS[spec.engine].init);
+    const current = statusOf(await invoke<ModelStatusInfo[]>(COMMANDS[spec.engine].list), spec.model);
+    update(spec.model, { checked: true, percent: current.percent });
+    if (current.ready) {
+      log(`${spec.model} уже скачана`);
+      update(spec.model, { ready: true, percent: 100 });
+      return;
+    }
+    if (current.downloading) {
+      log(`${spec.model} уже качается`);
+      update(spec.model, { active: true, lastEventAt: Date.now() });
+      return;
+    }
+    log(`загрузка ${spec.model}: старт`);
+    download(spec);
+  } catch (err) {
+    log(`${spec.model}: не удалось проверить модели`, err);
+    update(spec.model, { error: true, active: true });
+  }
+}
+
+export function retrySpeechModel(spec: SpeechModelSpec) {
+  update(spec.model, { retrying: true, error: false, lastEventAt: Date.now() });
+  if (!entry(spec.model).checked) {
+    void ensureSpeechModel(spec).finally(() => update(spec.model, { retrying: false }));
+    return;
+  }
+  download(spec);
+  // Ответ команды придёт только в конце загрузки: кнопку отпускаем сразу
+  window.setTimeout(() => update(spec.model, { retrying: false }), 1000);
+}
+
+/**
+ * Остановить загрузку, которая больше не нужна (на первом запуске выбрали другой вариант).
+ * Скачанная часть остаётся на диске: при повторном выборе загрузка продолжится с места.
+ * Отказ ядра только в журнал: лишняя загрузка не мешает работе.
+ */
+export function cancelSpeechModel(spec: SpeechModelSpec) {
+  const e = entry(spec.model);
+  if (e.ready || !e.active) return;
+  update(spec.model, { active: false, error: false });
+  invoke(COMMANDS[spec.engine].cancel, { modelName: spec.model }).catch((err) => log(`${spec.model}: отмена не удалась`, err));
+}
+
+function subscribe(fn: () => void) {
+  subscribers.add(fn);
+  return () => subscribers.delete(fn);
+}
+
+/** Состояние загрузки модели для экрана; `stalled`: событий нет STALL_MS при 0 %. */
+export function useSpeechModel(spec: SpeechModelSpec) {
+  const snapshot = useSyncExternalStore(
+    subscribe,
+    () => entries.get(spec.model) ?? EMPTY,
+    () => EMPTY,
+  );
+  useEffect(() => ensureListening(), []);
+
+  // Загрузка не пошла: через STALL_MS без событий и на 0 % предложить «Повторить»
+  useEffect(() => {
+    if (!snapshot.active || snapshot.ready || snapshot.error) return;
+    const timer = window.setInterval(() => {
+      const e = entry(spec.model);
+      if (Date.now() - e.lastEventAt > STALL_MS && e.percent === 0 && !e.error) {
+        log(`${spec.model}: нет событий ${STALL_MS} мс`);
+        update(spec.model, { error: true });
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [snapshot.active, snapshot.ready, snapshot.error, spec.model]);
+
+  const start = useCallback(() => ensureSpeechModel(spec), [spec]);
+  const retry = useCallback(() => retrySpeechModel(spec), [spec]);
+
+  const percent = snapshot.ready ? 100 : snapshot.percent;
+  const state: DefaultSpeechModelState = {
+    ready: snapshot.ready,
+    percent,
+    downloadedMb: (percent * spec.mb) / 100,
+    totalMb: spec.mb,
+    failed: !snapshot.ready && snapshot.error,
+    retrying: snapshot.retrying,
+  };
+  return { state, start, retry, active: snapshot.active, checked: snapshot.checked };
+}
+
+const EMPTY: Entry = blank();
+
+/**
+ * Записать движок и модель распознавания. Вызывать после complete_onboarding: он сам пишет
+ * Parakeet. Ошибку не скрываем, вызывающий решает, что показать.
+ */
+export async function saveSpeechModel(spec: { provider: string; model: string }): Promise<void> {
+  await invoke('api_save_transcript_config', { provider: spec.provider, model: spec.model, apiKey: null });
+  log(`выбрана ${spec.model} (${spec.provider})`);
+}
+
+/** Только для тестов: забыть состояние загрузок. */
+export function resetSpeechModelsForTest() {
+  entries.clear();
+}
+
+/** Только для тестов: состояние загрузки модели. */
+export function peekSpeechModelForTest(model: string) {
+  return { ...entry(model) };
+}
+
+/** Только для тестов: подставить ядро (команды и события). */
+export function setSpeechBackendForTest(next: { invoke: Invoke; listen: Listen }) {
+  backend = next;
+  listening = false;
 }

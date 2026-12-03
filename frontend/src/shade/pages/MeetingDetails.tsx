@@ -13,6 +13,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   CaretDown,
+  DotsThree,
   FolderOpen,
   Sparkle,
   Trash,
@@ -55,6 +56,8 @@ import { cn } from '@/shade/lib/utils';
 import { t, tf, type StringKey } from '@/shade/strings';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { usePermissionCheck } from '@/hooks/usePermissionCheck';
+import { RerecognizeDialog } from '@/shade/components/RerecognizeDialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/shade/components/ui/dropdown-menu';
 import { useLang } from '@/shade/lib/lang';
 import { recoveredLabel, useRecoveredMark } from '@/shade/lib/crash-recovery';
 import { useFeedbackOffer } from '@/shade/lib/feedback/store';
@@ -164,10 +167,14 @@ const CAUSE: Record<Cause, StringKey> = {
  */
 function SilentRecording({
   folder,
+  canRetranscribe,
+  onRetranscribe,
   onOpenFolder,
   onDelete,
 }: {
   folder: string | null;
+  canRetranscribe: boolean;
+  onRetranscribe: () => void;
   onOpenFolder: () => void;
   onDelete: () => void;
 }) {
@@ -204,10 +211,17 @@ function SilentRecording({
       </h2>
       <p className="mt-1 max-w-xl text-[15px] text-muted-foreground">{cause ? t(CAUSE[cause]) : t('loading')}</p>
       <div className="mt-5 flex flex-wrap gap-2">
-        {needModel && (
+        {needModel ? (
           <Button asChild size="main" className={ON_ROLE_MAIN}>
             <Link href="/settings?tab=transcription">{t('downloadModel')}</Link>
           </Button>
+        ) : (
+          canRetranscribe && (
+            <Button size="main" className={ON_ROLE_MAIN} onClick={onRetranscribe}>
+              <ArrowClockwise />
+              {t('retranscribe')}
+            </Button>
+          )
         )}
         <Button variant="ghost" size="main" className={ON_ROLE_SOFT} onClick={onOpenFolder}>
           <FolderOpen />
@@ -478,6 +492,12 @@ function MeetingDetailsContent() {
   const setTitle = m.setTitle;
   useEffect(() => onTitleSet((id, title) => id === meetingId && setTitle(title)), [meetingId, setTitle]);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [retranscribe, setRetranscribe] = useState(false);
+  // Новый текст готов, а окно «Распознать заново» ещё открыто: перечитать встречу после закрытия.
+  // Перечитывание сразу показало бы экран загрузки, окно пересоздалось бы и потеряло «Готово»
+  const retranscribeOpen = useRef(false);
+  retranscribeOpen.current = retranscribe;
+  const reloadAfterRerec = useRef(false);
   const [trashed, setTrashed] = useState(() => (meetingId ? isTrashed(meetingId) : false));
   useEffect(() => {
     const sync = () => setTrashed(meetingId ? isTrashed(meetingId) : false);
@@ -584,6 +604,8 @@ function MeetingDetailsContent() {
   // при любой длине
   // Хук вызван выше, до ранних return (иначе порядок хуков меняется между загрузкой и готовой встречей)
   const isRecording = recordingNow;
+  // «Распознать заново» есть у каждой встречи с сохранённым звуком, пока не идёт запись
+  const canRetranscribe = Boolean(meta.folder_path) && !isRecording;
   const enoughText = m.hasMore || countWords(m.segments.map((x) => x.text).join(' ')) >= MIN_SUMMARY_WORDS;
   const canSummarize = !empty && enoughText && !isRecording;
   const showSummary = !empty && (m.summary.kind === 'ready' || m.summary.kind === 'processing' || (m.summary.kind === 'failed' && canSummarize));
@@ -635,6 +657,27 @@ function MeetingDetailsContent() {
       <IconAction label={t('openRecordingFolder')} onClick={openFolder}>
         <FolderOpen />
       </IconAction>
+      {canRetranscribe && (
+        // Меню «Ещё»: «Распознать заново» не главная кнопка страницы
+        <DropdownMenu>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <DropdownMenuTrigger asChild>
+                <Button variant="secondary" size="icon" className="size-14 [&_svg]:size-6" aria-label={t('rerecMenu')}>
+                  <DotsThree />
+                </Button>
+              </DropdownMenuTrigger>
+            </TooltipTrigger>
+            <TooltipContent>{t('rerecMenu')}</TooltipContent>
+          </Tooltip>
+          <DropdownMenuContent>
+            <DropdownMenuItem onSelect={() => setRetranscribe(true)}>
+              <ArrowClockwise />
+              {t('rerecTitle')}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       <IconAction label={t('deleteMeeting')} onClick={() => setConfirmDelete(true)}>
         <Trash />
       </IconAction>
@@ -659,6 +702,8 @@ function MeetingDetailsContent() {
       {empty ? (
         <SilentRecording
           folder={meta.folder_path ?? null}
+          canRetranscribe={canRetranscribe}
+          onRetranscribe={() => setRetranscribe(true)}
           onOpenFolder={openFolder}
           onDelete={() => setConfirmDelete(true)}
         />
@@ -690,6 +735,26 @@ function MeetingDetailsContent() {
       )}
 
       <DeleteMeetingDialog open={confirmDelete} onOpenChange={setConfirmDelete} title={shownTitle} onConfirm={remove} />
+      {meta.folder_path && (
+        <RerecognizeDialog
+          open={retranscribe}
+          onOpenChange={(next) => {
+            setRetranscribe(next);
+            if (!next && reloadAfterRerec.current) {
+              reloadAfterRerec.current = false;
+              void m.retry();
+            }
+          }}
+          meetingId={meta.id}
+          folderPath={meta.folder_path ?? null}
+          hasSummary={m.summary.kind === 'ready'}
+          onDone={() => {
+            if (retranscribeOpen.current) reloadAfterRerec.current = true;
+            else void m.retry();
+          }}
+          onUpdateSummary={generate}
+        />
+      )}
     </Page>
   );
 }

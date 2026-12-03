@@ -180,6 +180,8 @@ impl SettingsRepository {
         let api_key_column = match provider {
             "localWhisper" => "whisperApiKey",
             "parakeet" => return Ok(()), // Parakeet doesn't need an API key, return early
+            // Shade: GigaAM (local, no API key); without this line api_get_transcript_config failed for it
+            "gigaam" => return Ok(()),
             "deepgram" => "deepgramApiKey",
             "elevenLabs" => "elevenLabsApiKey",
             "groq" => "groqApiKey",
@@ -212,6 +214,8 @@ impl SettingsRepository {
         let api_key_column = match provider {
             "localWhisper" => "whisperApiKey",
             "parakeet" => return Ok(None), // Parakeet doesn't need an API key
+            // Shade: GigaAM (local, no API key)
+            "gigaam" => return Ok(None),
             "deepgram" => "deepgramApiKey",
             "elevenLabs" => "elevenLabsApiKey",
             "groq" => "groqApiKey",
@@ -344,5 +348,34 @@ impl SettingsRepository {
         .await?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod shade_gigaam_tests {
+    use super::*;
+
+    /// Shade: настройки распознавания с GigaAM читаются целиком (как в api_get_transcript_config).
+    /// Без своей строки в get_transcript_api_key чтение падало на «Invalid provider: gigaam»,
+    /// и интерфейс показывал Parakeet по умолчанию.
+    #[tokio::test]
+    async fn gigaam_transcript_config_reads_back_without_api_key() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+        SettingsRepository::save_transcript_config(&pool, "gigaam", "gigaam-v3-e2e-rnnt")
+            .await
+            .unwrap();
+        let config = SettingsRepository::get_transcript_config(&pool).await.unwrap().unwrap();
+        assert_eq!(config.provider, "gigaam");
+        assert_eq!(config.model, "gigaam-v3-e2e-rnnt");
+        assert_eq!(
+            SettingsRepository::get_transcript_api_key(&pool, &config.provider).await.unwrap(),
+            None
+        );
+        // Сохранение ключа для GigaAM ничего не пишет и не падает
+        SettingsRepository::save_transcript_api_key(&pool, "gigaam", "")
+            .await
+            .unwrap();
     }
 }
