@@ -143,7 +143,7 @@ pub fn detect_ctx(parts: &[Range<usize>]) -> usize {
 /// состоянии (`audio_ctx`), отдельной настройки нет. Поэтому один холостой проход по секунде
 /// тишины с нужным `audio_ctx`; на распознавание текста это состояние не идёт. Не вышло: окно
 /// полное, как раньше (медленнее, но верно).
-fn shrink_encoder(state: &mut WhisperState, ctx: usize) -> bool {
+pub(crate) fn shrink_encoder(state: &mut WhisperState, ctx: usize) -> bool {
     let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     p.set_language(Some("en"));
     p.set_audio_ctx(ctx as i32);
@@ -275,15 +275,25 @@ mod tests {
 
     #[test]
     fn piece_shorter_than_a_second_is_padded_with_silence() {
-        use crate::whisper_engine::whisper_engine::{pad_short_piece, MIN_PIECE_SAMPLES};
+        use crate::whisper_engine::whisper_engine::{pad_short_piece, pad_with, PadPolicy, MIN_PIECE_SAMPLES};
         let word = speech(600);
-        let padded = pad_short_piece(word.clone());
+        let padded = pad_with(word.clone(), PadPolicy::Always);
         assert_eq!(padded.len(), MIN_PIECE_SAMPLES);
         assert_eq!(&padded[..word.len()], &word[..]);
         assert!(padded[word.len()..].iter().all(|&x| x == 0.0));
+        assert_eq!(pad_with(word.clone(), PadPolicy::Never), word);
         let long = speech(3_000);
         assert_eq!(pad_short_piece(long.clone()), long);
         assert!(pad_short_piece(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn short_piece_without_speech_is_not_padded() {
+        // Замер на шуме (pad_tests.rs): дополненная пауза даёт выдуманные фразы, поэтому только «если речь»
+        use crate::whisper_engine::whisper_engine::{pad_short_piece, PadPolicy, PAD_POLICY};
+        assert_eq!(PAD_POLICY, PadPolicy::IfSpeech);
+        let quiet = vec![0.0f32; SR * 600 / 1000];
+        assert_eq!(pad_short_piece(quiet.clone()), quiet);
     }
 
     #[test]

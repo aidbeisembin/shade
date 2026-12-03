@@ -32,7 +32,7 @@ import { TranscriptSettings, type TranscriptModelProps } from '@/components/Tran
 import { SummaryModelSettings } from '@/components/SummaryModelSettings';
 import { BetaSettings } from '@/components/BetaSettings';
 import { LANGS, setLang, useLang, type Lang } from '@/shade/lib/lang';
-import { OtherLangSelect, useOtherLangVisible, VariantHint, VariantSelect } from '@/shade/components/SpeechVariantSelect';
+import { LangsSelect, OtherLangSelect, VariantHint } from '@/shade/components/SpeechVariantSelect';
 import { SpeechWords } from '@/shade/components/SpeechWords';
 import { GIGAAM_PROVIDER } from '@/shade/lib/speech-variant';
 import { FeedbackMorph } from '@/shade/components/feedback/FeedbackMorph';
@@ -240,23 +240,17 @@ function FeedbackRows() {
 }
 
 /**
- * Вкладка «Распознавание»: вариант языка встреч и частые слова; ручной выбор движка и модели
- * (секция оригинала) свёрнут в «Дополнительно».
+ * Вкладка «Распознавание»: отметки «Языки встреч» и частые слова; другой язык речи и ручной выбор
+ * движка и модели (секция оригинала) в «Дополнительно».
  */
 function SpeechTab() {
   useLang();
-  const otherLang = useOtherLangVisible();
   return (
     <div className="flex flex-col gap-8">
       <Section title={t('speechSectionTitle')}>
-        <Row title={t('speechLangTitle')} hint={<VariantHint />} wide>
-          <VariantSelect />
+        <Row title={t('meetingLangsTitle')} hint={<VariantHint />} wide>
+          <LangsSelect />
         </Row>
-        {otherLang && (
-          <Row title={t('variantOtherLangTitle')} hint={t('variantOtherLangHint')} wide>
-            <OtherLangSelect />
-          </Row>
-        )}
         <SpeechWords />
       </Section>
     </div>
@@ -275,6 +269,9 @@ function AdvancedSpeech() {
   const legacyConfig: TranscriptModelProps = gigaam ? { provider: 'localWhisper', model: '', apiKey: null } : transcriptModelConfig;
   return (
     <Section title={t('speechAdvancedTitle')}>
+      <Row title={t('otherLangTitle')} hint={t('otherLangHint')} wide>
+        <OtherLangSelect />
+      </Row>
       <Row title={t('speechAdvancedRow')} hint={gigaam ? t('speechAdvancedGigaam') : t('speechAdvancedHint')}>
         <Button variant="outline" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
           {open ? t('speechAdvancedHide') : t('speechAdvancedShow')}

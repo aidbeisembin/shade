@@ -1,14 +1,13 @@
 // Первый запуск Shade: до трёх шагов, около минуты, одна плитка по центру.
 // 1. Живой показ работы (запись → текст → итоги) и «Начать». Загрузка моделей стартует уже здесь.
 // 2. «Доступ к звуку» (только macOS): показ запроса macOS и две карточки, микрофон обязателен.
-// 3. «Почти готово»: язык встреч и прогресс модели распознавания; пропускается, если модель
-//    варианта по умолчанию уже скачана.
+// 3. «Почти готово»: отметки «Языки встреч» и прогресс модели распознавания; пропускается, если
+//    модель по отметкам умолчания уже скачана.
 //
-// Модель распознавания: только модель выбранного варианта языка (lib/speech-variant.ts). По
-// умолчанию вариант по языку встреч (язык системы, lib/system-language.ts): русскому
-// DEFAULT_RU_VARIANT (Whisper Turbo), остальным «Английский и другие» (Whisper Turbo). Parakeet
-// оригинала больше не качается. Сменили вариант на шаге 3: прежняя загрузка отменяется,
-// начинается загрузка модели нового. complete_onboarding ядра записывает Parakeet, поэтому сразу
+// Модель распознавания: только модель варианта, который выводится из отметок (lib/speech-variant.ts).
+// Отметки по умолчанию по языку интерфейса (DEFAULT_MEETING_LANGS): русский интерфейс: «Русский»
+// (GigaAM), английский: «English» (Whisper Turbo). Parakeet оригинала больше не качается. Сменили
+// отметки на шаге 3: прежняя загрузка отменяется, начинается загрузка модели нового варианта. complete_onboarding ядра записывает Parakeet, поэтому сразу
 // после него записываем движок и язык варианта; не записалось: «Не удалось сохранить настройки»
 // и «Повторить», иначе приложение осталось бы на нескачанном Parakeet.
 //
@@ -34,7 +33,7 @@ import { t } from '@/shade/strings';
 import { HelloStep } from './HelloStep';
 import { AccessStep } from './AccessStep';
 import { ReadyStep } from './ReadyStep';
-import { useLang } from '@/shade/lib/lang';
+import { getLang, useLang } from '@/shade/lib/lang';
 import { cancelSpeechModel, checkSpeechModel, ensureSpeechModel, saveSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
 import { chooseVariant as chooseSpeechVariant, clearPending } from '@/shade/lib/speech-switch';
 import { defaultVariant, modelOf, saveOfferAnswer, targetOf, type SpeechVariant } from '@/shade/lib/speech-variant';
@@ -68,8 +67,9 @@ export function ShadeOnboarding({ onComplete }: { onComplete: () => void }) {
   }, []);
 
   // ─── Загрузка моделей: с первого экрана ───
-  // Вариант языка встреч: по умолчанию по языку встреч (язык системы), меняется на шаге 3
-  const [variant, setVariant] = useState<SpeechVariant>(() => defaultVariant(selectedLanguage));
+  // Вариант по отметкам «Языки встреч»: по умолчанию по языку интерфейса (DEFAULT_MEETING_LANGS),
+  // отметки меняются на шаге 3
+  const [variant, setVariant] = useState<SpeechVariant>(() => defaultVariant(getLang()));
   const variantRef = useRef(variant);
   variantRef.current = variant;
   const spec = modelOf(variant);

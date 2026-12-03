@@ -1,4 +1,4 @@
-// Шаг 3 «Почти готово»: язык встреч (вариант определяет модель) и прогресс модели
+// Шаг 3 «Почти готово»: отметки «Языки встреч» (по ним вариант и модель) и прогресс модели
 // распознавания; «Открыть Shade» активна, как только она скачана. Модель для итогов докачивается в фоне (тост DownloadProgressToastProvider
 // появится уже в приложении). Ошибка загрузки: понятный текст и «Повторить».
 'use client';
@@ -12,8 +12,8 @@ import { formatNumber } from '@/shade/lib/format';
 import { HINT_CLASS, TITLE_CLASS, mainButtonClass } from './ui';
 import { useLang } from '@/shade/lib/lang';
 import { UserSound } from '@/shade/components/icons';
-import { SELECT, VARIANT_ABOUT, VARIANT_LABEL } from '@/shade/components/SpeechVariantSelect';
-import { modelOf, SPEECH_VARIANTS, type SpeechVariant } from '@/shade/lib/speech-variant';
+import { LangMarks, VARIANT_ABOUT } from '@/shade/components/SpeechVariantSelect';
+import { langsOfVariant, modelOf, variantOfLangs, type SpeechVariant } from '@/shade/lib/speech-variant';
 
 export interface SpeechModelState {
   ready: boolean;
@@ -58,19 +58,13 @@ export function ReadyStep({
       <h1 className={TITLE_CLASS}>{t('obReadyTitle')}</h1>
       <p className={`mt-2 ${HINT_CLASS}`}>{t('obReadyHint')}</p>
 
-      <label className="mt-6 block">
-        <span className="mb-2 block pl-4 text-[15px] font-semibold leading-6">{t('speechLangTitle')}</span>
-        <select className={SELECT} value={variant} disabled={busy} onChange={(e) => onVariant(e.target.value as SpeechVariant)}>
-          {SPEECH_VARIANTS.map((v) => (
-            <option key={v} value={v}>
-              {t(VARIANT_LABEL[v])}
-            </option>
-          ))}
-        </select>
+      <div className="mt-6">
+        <span className="mb-2 block pl-4 text-[15px] font-semibold leading-6">{t('meetingLangsTitle')}</span>
+        <LangMarks value={langsOfVariant(variant)} disabled={busy} onChange={(langs) => onVariant(variantOfLangs(langs))} label={t('meetingLangsTitle')} />
         <span className="mt-2 block pl-4 text-pretty text-[13px] leading-5 text-muted-foreground">
-          {tf(VARIANT_ABOUT[variant], { mb: modelOf(variant).mb })}
+          {tf(VARIANT_ABOUT[variant], { mb: modelOf(variant).mb, name: '' })}
         </span>
-      </label>
+      </div>
 
       <div className="mt-4 rounded-nested bg-muted py-4 pl-4 pr-3">
         <div className="flex items-center gap-3">

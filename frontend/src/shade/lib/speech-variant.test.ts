@@ -22,19 +22,23 @@ const variant = await import('./speech-variant');
 const model = await import('./speech-model');
 const sw = await import('./speech-switch');
 const {
-  DEFAULT_RU_VARIANT,
+  DEFAULT_MEETING_LANGS,
   RU_EN_LANG,
   SPEECH_VARIANTS,
   GIGAAM_SPEC,
   WHISPER_TURBO_SPEC,
   defaultVariant,
   fallbackKind,
+  langsOfLanguage,
+  langsOfVariant,
   modelOf,
   readOfferAnswer,
   saveOfferAnswer,
   shouldOfferGigaam,
   targetOf,
+  toggleLang,
   variantOf,
+  variantOfLangs,
 } = variant;
 
 /** Ядро для теста: статус моделей, журнал команд, ручная отправка событий. */
@@ -66,12 +70,14 @@ beforeEach(() => {
 });
 
 describe('вариант языка встреч', () => {
-  it('новая установка: Whisper Turbo и для русской, и для английской системы', () => {
-    expect(DEFAULT_RU_VARIANT).toBe('ru-terms');
-    expect(modelOf(defaultVariant('ru'))).toBe(WHISPER_TURBO_SPEC);
-    expect(defaultVariant('en')).toBe('other');
-    expect(targetOf(defaultVariant('en'), 'en')).toEqual({ provider: 'localWhisper', model: 'large-v3-turbo-q5_0', language: 'en' });
-    expect(targetOf(defaultVariant('ru'), 'ru')).toEqual({ provider: 'localWhisper', model: 'large-v3-turbo-q5_0', language: 'ru' });
+  it('новая установка по языку интерфейса: русский: «Русский» (GigaAM), английский: «English» (Whisper Turbo)', () => {
+    expect(DEFAULT_MEETING_LANGS).toEqual({ ru: { ru: true, en: false }, en: { ru: false, en: true } });
+    expect(defaultVariant('ru')).toBe('ru');
+    expect(modelOf(defaultVariant('ru'))).toBe(GIGAAM_SPEC);
+    expect(defaultVariant('en')).toBe('en');
+    expect(targetOf(defaultVariant('en'), 'ru')).toEqual({ provider: 'localWhisper', model: 'large-v3-turbo-q5_0', language: 'en' });
+    // Нет языка интерфейса или незнакомый: как английский
+    expect(defaultVariant(null)).toBe('en');
   });
   it('варианты: движок и язык', () => {
     expect(targetOf('ru', 'en')).toEqual({ provider: 'gigaam', model: 'gigaam-v3-e2e-rnnt', language: 'ru' });
@@ -161,22 +167,23 @@ describe('«Русский и английский»', () => {
   const onTurbo = { provider: 'localWhisper', model: 'large-v3-turbo-q5_0', language: 'ru' };
 
   it('четвёртый вариант: Whisper Turbo с новым значением языка ru-en', () => {
-    expect(SPEECH_VARIANTS).toEqual(['ru', 'ru-terms', 'ru-en', 'other']);
+    expect(SPEECH_VARIANTS).toEqual(['ru', 'ru-terms', 'ru-en', 'en', 'other']);
     expect(targetOf('ru-en', 'auto')).toEqual({ provider: 'localWhisper', model: 'large-v3-turbo-q5_0', language: RU_EN_LANG });
     expect(variantOf('localWhisper', 'large-v3-turbo-q5_0', RU_EN_LANG)).toBe('ru-en');
     expect(variantOf('localWhisper', 'large-v3-turbo', RU_EN_LANG)).toBe('ru-en');
     // Прежние значения как раньше
     expect(variantOf('localWhisper', 'large-v3-turbo-q5_0', 'ru')).toBe('ru-terms');
-    expect(variantOf('localWhisper', 'large-v3-turbo-q5_0', 'en')).toBe('other');
+    expect(variantOf('localWhisper', 'large-v3-turbo-q5_0', 'en')).toBe('en');
     // Не Turbo или не Whisper: выбрано вручную, как у других вариантов
     expect(variantOf('parakeet', 'parakeet-tdt-0.6b-v3-int8', RU_EN_LANG)).toBeNull();
   });
-  it('с Whisper-варианта и обратно: только язык, без загрузки; на «Английский и другие» уходит английский', () => {
+  it('с Whisper-варианта и обратно: только язык, без загрузки; на «Английский» и «Другой язык» с ru-en уходит английский', () => {
     expect(sw.planChoice('ru-en', onTurbo)).toEqual({ kind: 'language', language: RU_EN_LANG });
     const onRuEn = { ...onTurbo, language: RU_EN_LANG };
     expect(sw.planChoice('ru-en', onRuEn)).toEqual({ kind: 'nothing' });
     expect(sw.planChoice('ru-terms', onRuEn)).toEqual({ kind: 'language', language: 'ru' });
     expect(sw.planChoice('other', onRuEn)).toEqual({ kind: 'language', language: 'en' });
+    expect(sw.planChoice('en', onRuEn)).toEqual({ kind: 'language', language: 'en' });
   });
   it('у полной Turbo модель остаётся полной', () => {
     expect(targetOf('ru-en', 'auto', 'large-v3-turbo').model).toBe('large-v3-turbo');
@@ -241,5 +248,59 @@ describe('загрузка модели варианта', () => {
     await model.ensureSpeechModel(GIGAAM_SPEC);
     await model.ensureSpeechModel(GIGAAM_SPEC);
     expect(core.calls.filter((c) => c.startsWith('gigaam_download_model')).length).toBe(1);
+  });
+});
+
+describe('«Языки встреч»: отметки вместо вариантов', () => {
+  const onGigaam = { provider: 'gigaam', model: 'gigaam-v3-e2e-rnnt', language: 'ru' };
+  const onTurbo = (language: string) => ({ provider: 'localWhisper', model: 'large-v3-turbo-q5_0', language });
+
+  it('правило: только русский: GigaAM; русский и английский: ru-en; только английский: en', () => {
+    expect(variantOfLangs({ ru: true, en: false })).toBe('ru');
+    expect(variantOfLangs({ ru: true, en: true })).toBe('ru-en');
+    expect(variantOfLangs({ ru: false, en: true })).toBe('en');
+    expect(targetOf(variantOfLangs({ ru: true, en: true }), 'ru')).toEqual({ provider: 'localWhisper', model: 'large-v3-turbo-q5_0', language: RU_EN_LANG });
+  });
+  it('последнюю отметку снять нельзя, остальные переключаются', () => {
+    expect(toggleLang({ ru: true, en: false }, 'ru')).toEqual({ ru: true, en: false });
+    expect(toggleLang({ ru: true, en: false }, 'en')).toEqual({ ru: true, en: true });
+    expect(toggleLang({ ru: true, en: true }, 'ru')).toEqual({ ru: false, en: true });
+  });
+  it('отметки сохранённых настроек: «Русский с английскими терминами» отметкой «Русский», другой язык без отметок', () => {
+    expect(langsOfVariant('ru')).toEqual({ ru: true, en: false });
+    expect(langsOfVariant('ru-terms')).toEqual({ ru: true, en: false });
+    expect(langsOfVariant('ru-en')).toEqual({ ru: true, en: true });
+    expect(langsOfVariant('en')).toEqual({ ru: false, en: true });
+    expect(langsOfVariant('other')).toBeNull();
+    // Движок выбран вручную (Parakeet): отметки по языку встреч
+    expect(langsOfLanguage('ru')).toEqual({ ru: true, en: false });
+    expect(langsOfLanguage(RU_EN_LANG)).toEqual({ ru: true, en: true });
+    expect(langsOfLanguage('auto')).toBeNull();
+  });
+  it('отметить English на GigaAM: ждёт Whisper Turbo, до готовности распознаёт GigaAM', () => {
+    const plan = sw.planChoice(variantOfLangs({ ru: true, en: true }), onGigaam);
+    expect(plan).toEqual({ kind: 'wait', pending: { variant: 'ru-en', from: 'gigaam/gigaam-v3-e2e-rnnt' } });
+  });
+  it('снять «Русский» на ru-en: только язык en, без загрузки', () => {
+    expect(sw.planChoice(variantOfLangs({ ru: false, en: true }), onTurbo(RU_EN_LANG))).toEqual({ kind: 'language', language: 'en' });
+  });
+  it('«Выбирать по языкам» у «Русского с английскими терминами»: ждёт GigaAM', () => {
+    expect(sw.planChoice(variantOfLangs(langsOfVariant('ru-terms')!), onTurbo('ru')).kind).toBe('wait');
+  });
+  it('«Другой язык речи» в «Дополнительно»: на Turbo сразу, с GigaAM ожидание помнит язык', () => {
+    expect(sw.planChoice('other', onTurbo('ru'), 'de')).toEqual({ kind: 'language', language: 'de' });
+    expect(sw.planChoice('other', onTurbo('de'), 'de')).toEqual({ kind: 'nothing' });
+    expect(sw.planChoice('other', onTurbo('de'), 'auto')).toEqual({ kind: 'language', language: 'auto' });
+    const plan = sw.planChoice('other', onGigaam, 'de');
+    expect(plan).toEqual({ kind: 'wait', pending: { variant: 'other', from: 'gigaam/gigaam-v3-e2e-rnnt', language: 'de' } });
+    if (plan.kind !== 'wait') throw new Error('wait');
+    expect(sw.targetForPending(plan.pending, onGigaam)).toEqual({ provider: 'localWhisper', model: 'large-v3-turbo-q5_0', language: 'de' });
+  });
+  it('ожидание с языком переживает перезапуск, испорченный язык отбрасывается', () => {
+    store.set(sw.PENDING_KEY, JSON.stringify({ variant: 'other', from: 'gigaam/x', language: 'de' }));
+    expect(sw.readPending()).toEqual({ variant: 'other', from: 'gigaam/x', language: 'de' });
+    sw.resetPendingForTest();
+    store.set(sw.PENDING_KEY, JSON.stringify({ variant: 'en', from: 'gigaam/x', language: 5 }));
+    expect(sw.readPending()).toEqual({ variant: 'en', from: 'gigaam/x' });
   });
 });

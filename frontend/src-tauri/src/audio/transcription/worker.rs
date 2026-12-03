@@ -54,6 +54,8 @@ pub fn start_transcription_task<R: Runtime>(
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         info!("🚀 Starting optimized parallel transcription task - guaranteeing zero chunk loss");
+        // Shade: новая запись, счёт английского на GigaAM с нуля (whisper_engine/lang_guard.rs)
+        crate::whisper_engine::lang_guard::reset_tally();
 
         // Initialize transcription engine (Whisper or Parakeet based on config)
         let transcription_engine = match super::engine::get_or_init_transcription_engine(&app).await {
@@ -392,6 +394,12 @@ pub fn start_transcription_task<R: Runtime>(
             }
         }
 
+        // Shade: счёт определителя английского после каждой записи на GigaAM одной строкой, в том числе
+        // когда английский не услышан: по нему подбирают пороги на настоящих уроках (lang_guard.rs)
+        if matches!(transcription_engine, TranscriptionEngine::Gigaam(_)) {
+            info!("{}", crate::whisper_engine::lang_guard::tally_line(&crate::whisper_engine::lang_guard::tally()));
+        }
+
         info!("✅ Parallel transcription task completed - all workers finished, ready for model unload");
     })
 }
@@ -505,7 +513,14 @@ async fn transcribe_chunk_raw<R: Runtime>(
         TranscriptionEngine::Parakeet(_) | TranscriptionEngine::Gigaam(_) => {
             let (label, result) = match engine {
                 TranscriptionEngine::Gigaam(gigaam_engine) => {
-                    ("GigaAM", gigaam_engine.transcribe_audio(speech_samples).await)
+                    // Shade: маленькая Whisper слушает, не английский ли кусок (lang_guard.rs);
+                    // после записи интерфейс спросит счёт. Нет модели: кусок не считается
+                    let guard_audio = speech_samples.clone();
+                    let result = gigaam_engine.transcribe_audio(speech_samples).await;
+                    if matches!(&result, Ok(text) if !text.trim().is_empty()) {
+                        let _ = tokio::task::spawn_blocking(move || crate::whisper_engine::lang_guard::observe(&guard_audio)).await;
+                    }
+                    ("GigaAM", result)
                 }
                 TranscriptionEngine::Parakeet(parakeet_engine) => {
                     ("Parakeet", parakeet_engine.transcribe_audio(speech_samples).await)

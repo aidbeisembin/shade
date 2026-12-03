@@ -1,21 +1,24 @@
 // Вариант языка встреч: какой движок распознаёт и какой язык он получает.
 //
-// Четыре варианта вместо выбора движка (решение штаба 29.11.2026, «Русский и английский» 30.11.2026; замер в docs/case/decisions.md):
+// Человек вариант не выбирает: он отмечает языки встреч («Русский», «English»), вариант по ним
+// выводит lib/meeting-langs.ts (решение владельца 30.11.2026, docs/case/decisions.md). Варианты:
 //  - «Русский» (ru): GigaAM v3, сам ставит пунктуацию, втрое быстрее Whisper, английские термины
-//    пишет хуже (3 из 16 против 10 из 16 у Whisper);
-//  - «Русский с английскими терминами» (ru-terms): Whisper Turbo с языком `ru`;
+//    пишет хуже (3 из 16 против 10 из 16 у Whisper); отметка только «Русский»;
 //  - «Русский и английский» (ru-en): Whisper Turbo с языком `ru-en`: ядро выбирает ru или en для
-//    каждой фразы (src-tauri whisper_engine/ru_en.rs), для уроков языка и встреч на двух языках;
-//  - «Английский и другие» (other): Whisper Turbo с языком из настройки (English, «Определять сам»
-//    или выбранный раньше код).
+//    каждой фразы (src-tauri whisper_engine/ru_en.rs); отметки «Русский» и «English»;
+//  - «Английский» (en): Whisper Turbo с языком `en`; отметка только «English»;
+//  - «Русский с английскими терминами» (ru-terms): Whisper Turbo с языком `ru`. Пунктом выбора
+//    больше не показывается, у кого он выбран раньше, остаётся как был;
+//  - «Другой язык» (other): Whisper Turbo с языком из «Дополнительно» («Определять сам», немецкий
+//    и т. д.); отметками не выражается.
 //
 // Вариант не хранится отдельно: он выводится из пары «движок + язык встреч», которые уже хранит
 // оригинал (`transcript_settings` в базе ядра и localStorage `primaryLanguage`). Иначе вариант и
 // движок разошлись бы после ручного выбора в «Дополнительно». Parakeet и любая модель, выбранная
 // вручную, вариантом не считаются: показывается «Выбрано вручную».
 
-export type SpeechVariant = 'ru' | 'ru-terms' | 'ru-en' | 'other';
-export const SPEECH_VARIANTS: readonly SpeechVariant[] = ['ru', 'ru-terms', 'ru-en', 'other'];
+export type SpeechVariant = 'ru' | 'ru-terms' | 'ru-en' | 'en' | 'other';
+export const SPEECH_VARIANTS: readonly SpeechVariant[] = ['ru', 'ru-terms', 'ru-en', 'en', 'other'];
 
 /**
  * Язык встреч «Русского и английского» (значение `primaryLanguage`, новое; прежние не менялись).
@@ -23,11 +26,6 @@ export const SPEECH_VARIANTS: readonly SpeechVariant[] = ['ru', 'ru-terms', 'ru-
  */
 export const RU_EN_LANG = 'ru-en';
 
-/**
- * Вариант по умолчанию для русского языка системы или интерфейса. Новые установки на Whisper
- * Turbo (решение владельца). Чтобы русским по умолчанию шёл GigaAM, поменять одну строку: 'ru'.
- */
-export const DEFAULT_RU_VARIANT: SpeechVariant = 'ru-terms';
 
 export const WHISPER_PROVIDER = 'localWhisper';
 export const WHISPER_TURBO = 'large-v3-turbo-q5_0';
@@ -77,6 +75,7 @@ export function variantOf(provider: string | null | undefined, model: string | n
   if (provider !== WHISPER_PROVIDER || !isWhisperTurbo(model)) return null;
   if (language === 'ru') return 'ru-terms';
   if (language === RU_EN_LANG) return 'ru-en';
+  if (language === 'en') return 'en';
   return 'other';
 }
 
@@ -96,12 +95,68 @@ export function targetOf(variant: SpeechVariant, currentLang: string | null | un
     const keep = currentLang && currentLang !== 'ru' && currentLang !== RU_EN_LANG ? currentLang : OTHER_DEFAULT_LANG;
     return { provider: spec.provider, model: spec.model, language: keep };
   }
-  return { provider: spec.provider, model: spec.model, language: variant === 'ru-en' ? RU_EN_LANG : 'ru' };
+  const language = variant === 'ru-en' ? RU_EN_LANG : variant === 'en' ? 'en' : 'ru';
+  return { provider: spec.provider, model: spec.model, language };
 }
 
-/** Вариант по умолчанию для языка системы или интерфейса (`ru`, `en`, код ISO). */
+// ─── «Языки встреч»: отметки «Русский» и «English» ───
+
+/** Отмеченные языки встреч. Хотя бы один отмечен всегда. */
+export interface MeetingLangs {
+  ru: boolean;
+  en: boolean;
+}
+
+/**
+ * Отметки новой установки по языку интерфейса (решение владельца 30.11.2026): русский
+ * интерфейс: «Русский» (GigaAM), английский: «English» (Whisper Turbo). Одна константа.
+ */
+export const DEFAULT_MEETING_LANGS: Record<'ru' | 'en', MeetingLangs> = {
+  ru: { ru: true, en: false },
+  en: { ru: false, en: true },
+};
+
+/** Правило: только русский: GigaAM; русский и английский: Whisper Turbo ru-en; только английский: Whisper Turbo en. */
+export function variantOfLangs(langs: MeetingLangs): SpeechVariant {
+  if (langs.ru && langs.en) return 'ru-en';
+  return langs.en ? 'en' : 'ru';
+}
+
+/**
+ * Отметки варианта. «Русский с английскими терминами» показывается отметкой «Русский» (движок
+ * остаётся Whisper, пока человек не попросит выбирать по правилу); «Другой язык»: `null`.
+ */
+export function langsOfVariant(variant: SpeechVariant): MeetingLangs | null {
+  switch (variant) {
+    case 'ru':
+    case 'ru-terms':
+      return { ru: true, en: false };
+    case 'ru-en':
+      return { ru: true, en: true };
+    case 'en':
+      return { ru: false, en: true };
+    case 'other':
+      return null;
+  }
+}
+
+/** Отметки по одному языку встреч (движок выбран вручную): `null`, если язык не ru, en или ru-en. */
+export function langsOfLanguage(language: string | null | undefined): MeetingLangs | null {
+  if (language === 'ru') return { ru: true, en: false };
+  if (language === 'en') return { ru: false, en: true };
+  if (language === RU_EN_LANG) return { ru: true, en: true };
+  return null;
+}
+
+/** Нажатие на отметку. Последнюю снять нельзя: без языка движок не выбрать. */
+export function toggleLang(langs: MeetingLangs, lang: keyof MeetingLangs): MeetingLangs {
+  const next = { ...langs, [lang]: !langs[lang] };
+  return next.ru || next.en ? next : langs;
+}
+
+/** Вариант по умолчанию для языка интерфейса (`ru`, `en`): по `DEFAULT_MEETING_LANGS`. */
 export function defaultVariant(lang: string | null | undefined): SpeechVariant {
-  return lang === 'ru' ? DEFAULT_RU_VARIANT : 'other';
+  return variantOfLangs(DEFAULT_MEETING_LANGS[lang === 'ru' ? 'ru' : 'en']);
 }
 
 // ─── Предложение GigaAM тем, кто уже пользуется Shade ───

@@ -1,4 +1,5 @@
-// Смена варианта языка встреч: выбор ждёт, пока скачается его модель.
+// Смена варианта языка встреч (по отметкам «Языки встреч» или «Другой язык» в «Дополнительно»):
+// выбор ждёт, пока скачается его модель.
 //
 // Человек выбрал вариант, модель которого ещё не скачана: выбор запоминается как «ожидающий»
 // (localStorage `shade.speech.pendingVariant`, новый ключ Shade), модель качается, а распознаёт
@@ -21,6 +22,8 @@ export interface Pending {
   variant: SpeechVariant;
   /** Движок и модель в момент выбора: `provider/model`. Изменились не на цель: выбор ручной, ожидание снимается. */
   from: string;
+  /** Язык, выбранный вместе с вариантом («Другой язык» в «Дополнительно»); нет: язык варианта. */
+  language?: string;
 }
 
 export interface CurrentSpeech {
@@ -36,7 +39,8 @@ function parse(raw: string | null): Pending | null {
   try {
     const value = JSON.parse(raw) as Partial<Pending>;
     if (value && SPEECH_VARIANTS.includes(value.variant as SpeechVariant) && typeof value.from === 'string') {
-      return { variant: value.variant as SpeechVariant, from: value.from };
+      const language = typeof value.language === 'string' && value.language ? value.language : undefined;
+      return language ? { variant: value.variant as SpeechVariant, from: value.from, language } : { variant: value.variant as SpeechVariant, from: value.from };
     }
   } catch {
     // испорченное значение: ожидания нет, прежний движок работает
@@ -96,14 +100,19 @@ export type ChoicePlan =
   /** Нужен другой движок или модель: ждать модель, потом записать всё. */
   | { kind: 'wait'; pending: Pending };
 
-export function planChoice(variant: SpeechVariant, current: CurrentSpeech): ChoicePlan {
-  const target = targetOf(variant, current.language, current.model);
+/**
+ * `language`: язык, выбранный вместе с вариантом (только «Другой язык» из «Дополнительно»); без
+ * него язык варианта.
+ */
+export function planChoice(variant: SpeechVariant, current: CurrentSpeech, language?: string): ChoicePlan {
+  const target = targetOf(variant, language ?? current.language, current.model);
   const sameEngine = current.provider === target.provider && current.model === target.model;
   if (sameEngine) {
-    if (variantOf(current.provider, current.model, current.language) === variant) return { kind: 'nothing' };
+    if (current.language === target.language && variantOf(current.provider, current.model, current.language) === variant) return { kind: 'nothing' };
     return { kind: 'language', language: target.language };
   }
-  return { kind: 'wait', pending: { variant, from: engineKey(current.provider, current.model) } };
+  const from = engineKey(current.provider, current.model);
+  return { kind: 'wait', pending: language ? { variant, from, language } : { variant, from } };
 }
 
 /**
@@ -111,8 +120,8 @@ export function planChoice(variant: SpeechVariant, current: CurrentSpeech): Choi
  * движка возвращается вызывающему (он пишет его через ConfigContext); смена движка ставит
  * ожидание и начинает загрузку. Ненужная больше загрузка прежнего ожидания отменяется.
  */
-export function chooseVariant(variant: SpeechVariant, current: CurrentSpeech): ChoicePlan {
-  const plan = planChoice(variant, current);
+export function chooseVariant(variant: SpeechVariant, current: CurrentSpeech, language?: string): ChoicePlan {
+  const plan = planChoice(variant, current, language);
   const before = read();
   if (before && before.variant !== variant && modelOf(before.variant, current.model).model !== modelOf(variant, current.model).model) {
     cancelSpeechModel(modelOf(before.variant, current.model));
@@ -130,13 +139,13 @@ export function chooseVariant(variant: SpeechVariant, current: CurrentSpeech): C
 export function isStale(p: Pending, current: CurrentSpeech): boolean {
   const now = engineKey(current.provider, current.model);
   if (now === p.from) return false;
-  const target = targetOf(p.variant, current.language, current.model);
+  const target = targetOf(p.variant, p.language ?? current.language, current.model);
   return now !== engineKey(target.provider, target.model);
 }
 
 /** Что записать, когда модель ожидающего варианта скачана. */
 export function targetForPending(p: Pending, current: CurrentSpeech): SpeechTarget {
-  return targetOf(p.variant, current.language, modelFrom(p));
+  return targetOf(p.variant, p.language ?? current.language, modelFrom(p));
 }
 
 /** Модель, что стояла в момент выбора (`provider/model`): полная Turbo сохраняется. */

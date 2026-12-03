@@ -8,8 +8,13 @@
 //  3. Предложение GigaAM (один раз) тем, у кого язык встреч русский и кто пользовался Shade до
 //     этой версии. Крестик: отказ запоминается. «Попробовать»: выбор варианта «Русский», модель
 //     качается, настройки распознавания открываются, чтобы был виден ход загрузки.
+//  4. «Услышан английский» (lib/english-heard.ts): даёт потоку прочитать выбранный вариант (движок поток не меняет) и,
+//     пока выбран «Русский» (GigaAM), молча качает модель определителя языка (Whisper tiny, 75 МБ).
+//     Не скачалась: английский не проверяется, запись и текст GigaAM идут как раньше.
+//  5. Перевод с Parakeet первого запуска (lib/parakeet-migration.ts): вместо предложения GigaAM
+//     модель по языку интерфейса качается в фоне, потом одна карточка «Распознавание обновлено».
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -18,16 +23,22 @@ import type { TranscriptModelProps } from '@/components/TranscriptSettings';
 import { corner } from '@/shade/lib/corner';
 import { useLang } from '@/shade/lib/lang';
 import { useRecordingControls } from '@/shade/lib/recording-controls';
-import { saveSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
-import { chooseVariant, clearPending, isStale, pendingModel, targetForPending, usePendingVariant } from '@/shade/lib/speech-switch';
+import { ensureSpeechModel, saveSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
+import { GUARD_SPEC, setEnglishEnv } from '@/shade/lib/english-heard';
+import { previewEnglishCard } from '@/shade/lib/english-heard-app';
+import { chooseVariant, clearPending, isStale, pendingModel, readPending, targetForPending, usePendingVariant } from '@/shade/lib/speech-switch';
+import { isFirstRunParakeet, migrateFromParakeet, readMigrationMark } from '@/shade/lib/parakeet-migration';
+import { migrationDeps, previewMigrationCard } from '@/shade/lib/parakeet-migration-app';
 import {
   fallbackKind,
   GIGAAM_SPEC,
   readOfferAnswer,
   saveOfferAnswer,
   shouldOfferGigaam,
+  variantOf,
   WHISPER_TURBO_SPEC,
   type FallbackKind,
+  type SpeechTarget,
 } from '@/shade/lib/speech-variant';
 import { engineName } from '@/shade/lib/speech-names';
 import { shadeToast } from '@/shade/lib/toasts';
@@ -58,6 +69,18 @@ export function SpeechKeeper() {
   const current = { provider: transcriptModelConfig?.provider, model: transcriptModelConfig?.model, language: selectedLanguage };
   const currentRef = useRef(current);
   currentRef.current = current;
+
+  // Движок и язык сразу (модель уже скачана вызывающим), без тоста «Вариант включён»: о переходе
+  // говорит своя карточка («Услышан английский», «Распознавание обновлено»)
+  const applyRef = useRef<(target: SpeechTarget) => Promise<void>>(async () => undefined);
+  applyRef.current = async (target: SpeechTarget) => {
+    await saveSpeechModel(target);
+    setTranscriptModelConfig({ provider: target.provider as TranscriptModelProps['provider'], model: target.model, apiKey: null });
+    if (currentRef.current.language !== target.language) setSelectedLanguage(target.language);
+    clearPending();
+    log(`движок записан: ${target.provider}/${target.model}, язык ${target.language}`);
+  };
+  const speechEnv = useMemo(() => ({ current: () => currentRef.current, applyEngine: (t: SpeechTarget) => applyRef.current(t) }), []);
 
   // 1. Ожидание: устарело (выбрали вручную) - снять; иначе докачать модель
   useEffect(() => {
@@ -126,9 +149,22 @@ export function SpeechKeeper() {
     const timer = window.setTimeout(() => {
       if (offered.current) return;
       offered.current = true;
-      void invoke<{ provider?: string } | null>('api_get_transcript_config')
+      void invoke<{ provider?: string; model?: string } | null>('api_get_transcript_config')
         .catch(() => null)
         .then((config) => {
+          // 5. Parakeet первого запуска: перевод на языки встреч вместо предложения GigaAM
+          if (
+            isFirstRunParakeet({
+              provider: config?.provider,
+              model: config?.model,
+              offerAnswer: readOfferAnswer(),
+              pending: readPending() !== null,
+              mark: readMigrationMark(),
+            })
+          ) {
+            void migrateFromParakeet(speechEnv, migrationDeps);
+            return;
+          }
           const show = shouldOfferGigaam({
             answer: readOfferAnswer(),
             provider: config?.provider,
@@ -165,7 +201,26 @@ export function SpeechKeeper() {
         });
     }, OFFER_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [isRecording, transcriptModelConfig, router]);
+  }, [isRecording, transcriptModelConfig, router, speechEnv]);
+
+  // 4. «Услышан английский»: движок и язык пишутся сразу (модель уже скачана потоком), без тоста
+  // «Вариант включён»: о переходе говорит одна карточка потока
+  useEffect(() => {
+    setEnglishEnv(speechEnv);
+    return () => setEnglishEnv(null);
+  }, [speechEnv]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      previewEnglishCard();
+      previewMigrationCard();
+    }, OFFER_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const onGigaam = variantOf(transcriptModelConfig?.provider, transcriptModelConfig?.model, selectedLanguage) === 'ru';
+  useEffect(() => {
+    if (onGigaam && !isRecording) void ensureSpeechModel(GUARD_SPEC);
+  }, [onGigaam, isRecording]);
 
   // Запись началась, а предложение висит: убрать, вернётся при следующем запуске
   useEffect(() => {

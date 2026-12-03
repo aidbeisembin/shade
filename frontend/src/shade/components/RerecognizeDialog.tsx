@@ -2,9 +2,11 @@
 
 // «Распознать заново» на странице встречи (меню «Ещё» и кнопка на плитке «Речь не распознана»).
 //
-// Что делает: ядро берёт сохранённый звук встречи и распознаёт его движком выбранного здесь
-// варианта языка (lib/speech-variant.ts): «Русский» (GigaAM), «Русский с английскими терминами»
-// (Whisper Turbo, ru), «Английский и другие» (Whisper Turbo, язык из настроек). Частые слова
+// Что делает: ядро берёт сохранённый звук встречи и распознаёт его движком по отметкам «Языки
+// встречи» (lib/speech-variant.ts, правило как в настройках): только русский: GigaAM; русский и
+// английский: Whisper Turbo ru-en; только английский: Whisper Turbo en. Окно открывается с
+// вариантом из настроек (в том числе «Русский с английскими терминами» и другой язык, выбранные
+// раньше: их отметки «Русский» или ни одной). Частые слова
 // применяются к тексту любого движка. Команда start_retranscription_command заменяет текст
 // одной транзакцией, только когда новый готов целиком (audio/retranscription.rs). Пока идёт
 // работа, прежний текст на месте. Остановили, закрыли окно или приложение, ошибка, пустой
@@ -13,6 +15,7 @@
 // Нет модели варианта: окно говорит это словами и предлагает скачать (lib/speech-model.ts),
 // распознавание начинается после загрузки.
 
+import { isAutoRerecognizing } from '@/shade/lib/english-heard';
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
@@ -21,14 +24,14 @@ import { Button } from '@/shade/components/ui/button';
 import { Spinner } from '@/shade/components/ui/spinner';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/shade/components/ui/dialog';
 import { ArrowClockwise } from '@/shade/components/icons';
-import { SELECT, VARIANT_LABEL } from '@/shade/components/SpeechVariantSelect';
+import { LangMarks } from '@/shade/components/SpeechVariantSelect';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useLang } from '@/shade/lib/lang';
+import { getLang, useLang } from '@/shade/lib/lang';
 import { checkSpeechModel, ensureSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
 import { engineName } from '@/shade/lib/speech-names';
 import { classifyFailure, initialVariant, isBusy, nextPhase, rerecTarget, type RerecPhase } from '@/shade/lib/rerecognize';
 import { parseWords, readWords } from '@/shade/lib/speech-settings';
-import { modelOf, SPEECH_VARIANTS, type SpeechVariant } from '@/shade/lib/speech-variant';
+import { langsOfVariant, modelOf, variantOfLangs, type SpeechVariant } from '@/shade/lib/speech-variant';
 import { shadeToast } from '@/shade/lib/toasts';
 import { t, tf } from '@/shade/strings';
 
@@ -52,7 +55,7 @@ export function RerecognizeDialog({ open, onOpenChange, meetingId, folderPath, h
   const { transcriptModelConfig, selectedLanguage } = useConfig();
   const [phase, dispatch] = useReducer(nextPhase, 'confirm' as RerecPhase);
   const [variant, setVariant] = useState<SpeechVariant>(() =>
-    initialVariant(transcriptModelConfig?.provider, transcriptModelConfig?.model, selectedLanguage),
+    initialVariant(transcriptModelConfig?.provider, transcriptModelConfig?.model, selectedLanguage, getLang()),
   );
   const spec = modelOf(variant, transcriptModelConfig?.model);
   const model = useSpeechModel(spec);
@@ -71,7 +74,7 @@ export function RerecognizeDialog({ open, onOpenChange, meetingId, folderPath, h
     if (!open) return;
     dispatch({ kind: 'reset' });
     setProgress(0);
-    setVariant(initialVariant(transcriptModelConfig?.provider, transcriptModelConfig?.model, selectedLanguage));
+    setVariant(initialVariant(transcriptModelConfig?.provider, transcriptModelConfig?.model, selectedLanguage, getLang()));
     // настройки читаем в момент открытия
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -89,7 +92,8 @@ export function RerecognizeDialog({ open, onOpenChange, meetingId, folderPath, h
         setSegments(e.payload.segments_count);
         dispatch({ kind: 'complete' });
         onDoneRef.current();
-        if (!openRef.current) {
+        // Автоматический переход «Услышан английский» говорит своей карточкой
+        if (!openRef.current && !isAutoRerecognizing(meetingId)) {
           const { hasSummary: has, update } = summaryRef.current;
           shadeToast.success(t('rerecDone'), {
             description: has ? t('rerecDoneSummary') : undefined,
@@ -101,7 +105,7 @@ export function RerecognizeDialog({ open, onOpenChange, meetingId, folderPath, h
         if (e.payload.meeting_id !== meetingId) return;
         log('ошибка ядра', e.payload.error);
         dispatch({ kind: 'error', message: e.payload.error });
-        if (!openRef.current && classifyFailure(e.payload.error) !== 'stopped') {
+        if (!openRef.current && !isAutoRerecognizing(meetingId) && classifyFailure(e.payload.error) !== 'stopped') {
           shadeToast.error(t('rerecFailed'), { description: t('rerecFailedHint') });
         }
       }),
@@ -171,16 +175,10 @@ export function RerecognizeDialog({ open, onOpenChange, meetingId, folderPath, h
           <>
             <DialogTitle>{t('rerecTitle')}</DialogTitle>
             <DialogDescription>{withWords ? t('rerecBodyWords') : t('rerecBody')}</DialogDescription>
-            <label className="mt-4 block">
+            <div className="mt-4">
               <span className="mb-2 block text-sm font-medium">{t('rerecVariant')}</span>
-              <select className={SELECT} value={variant} onChange={(e) => setVariant(e.target.value as SpeechVariant)}>
-                {SPEECH_VARIANTS.map((v) => (
-                  <option key={v} value={v}>
-                    {t(VARIANT_LABEL[v])}
-                  </option>
-                ))}
-              </select>
-            </label>
+              <LangMarks value={langsOfVariant(variant)} onChange={(langs) => setVariant(variantOfLangs(langs))} label={t('rerecVariant')} />
+            </div>
             <DialogFooter>
               <DialogClose asChild>
                 <Button variant="outline" size="main">
@@ -266,20 +264,28 @@ export function RerecognizeDialog({ open, onOpenChange, meetingId, folderPath, h
           </>
         )}
 
-        {(phase === 'stopped' || phase === 'busy' || phase === 'no-text' || phase === 'failed') && (
+        {(phase === 'stopped' || phase === 'recording' || phase === 'busy' || phase === 'no-text' || phase === 'failed') && (
           <>
             <DialogTitle className="flex items-center gap-2">
               <Warning aria-hidden className="size-5 shrink-0" />
               {phase === 'stopped'
                 ? t('rerecStopped')
-                : phase === 'busy'
-                  ? t('rerecBusy')
-                  : phase === 'no-text'
-                    ? t('rerecNoText')
-                    : t('rerecFailed')}
+                : phase === 'recording'
+                  ? t('rerecRecording')
+                  : phase === 'busy'
+                    ? t('rerecBusy')
+                    : phase === 'no-text'
+                      ? t('rerecNoText')
+                      : t('rerecFailed')}
             </DialogTitle>
             <DialogDescription>
-              {phase === 'stopped' ? t('rerecFailedHint') : phase === 'busy' ? t('rerecBusyHint') : phase === 'no-text' ? t('rerecNoTextHint') : t('rerecFailedHint')}
+              {phase === 'recording'
+                ? t('rerecRecordingHint')
+                : phase === 'busy'
+                  ? t('rerecBusyHint')
+                  : phase === 'no-text'
+                    ? t('rerecNoTextHint')
+                    : t('rerecFailedHint')}
             </DialogDescription>
             <DialogFooter>
               <DialogClose asChild>

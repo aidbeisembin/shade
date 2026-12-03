@@ -1,7 +1,7 @@
 // Склейка реплик при показе и копировании (lib/transcript-view.ts): bun test src/shade (pnpm test).
 import { describe, expect, it } from 'bun:test';
 import type { Segment } from './meeting';
-import { mergeSegments, MERGE_PAUSE_SECONDS, shownSegments } from './transcript-view';
+import { MAX_MERGED_SECONDS, mergeSegments, MERGE_PAUSE_SECONDS, shownSegments } from './transcript-view';
 
 const seg = (id: string, text: string, start: number | null, end: number | null, speaker: string | null = null): Segment => ({
   id,
@@ -36,6 +36,20 @@ describe('склейка соседних кусков', () => {
     expect(mergeSegments([seg('a', 'раз', 0, null), seg('b', 'два', 0.5, 1)])).toHaveLength(2);
     expect(mergeSegments([seg('a', 'раз', 0, 1), seg('b', 'два', null, null)])).toHaveLength(2);
     expect(mergeSegments([])).toEqual([]);
+  });
+  it('монолог без пауз: реплика не длиннее 35 с, дальше новая', () => {
+    expect(MAX_MERGED_SECONDS).toBe(35);
+    // Куски по 8 с с паузой 0,5 с: 0-8, 8.5-16.5, 17-25, 25.5-33.5, 34-42, …
+    const parts = Array.from({ length: 10 }, (_, i) => seg(`p${i}`, `кусок ${i}`, i * 8.5, i * 8.5 + 8));
+    const merged = mergeSegments(parts);
+    expect(merged.map((s) => [s.id, s.start, s.end])).toEqual([
+      ['p0', 0, 33.5],
+      ['p4', 34, 67.5],
+      ['p8', 68, 84.5],
+    ]);
+    for (const s of merged) expect((s.end ?? 0) - (s.start ?? 0)).toBeLessThanOrEqual(MAX_MERGED_SECONDS);
+    // Ровно на пределе ещё склеивается
+    expect(mergeSegments([seg('a', 'раз', 0, 20), seg('b', 'два', 20.5, 35)])).toHaveLength(1);
   });
   it('галлюцинация на тишине между кусками не попадает в текст и не мешает склейке', () => {
     const shown = shownSegments([seg('a', 'Откройте учебник', 0, 2), seg('h', 'Thank you.', 2.2, 2.6), seg('b', 'на странице двенадцать.', 2.9, 4)]);

@@ -62,6 +62,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useLang } from '@/shade/lib/lang';
 import { recoveredLabel, useRecoveredMark } from '@/shade/lib/crash-recovery';
 import { useFeedbackOffer } from '@/shade/lib/feedback/store';
+import { TRANSCRIPT_REPLACED_EVENT } from '@/shade/lib/english-heard-app';
 import { ArrowClockwise, ArrowCounterClockwise, CheckIcon, MicrophoneSlash } from '@/shade/components/icons';
 
 // Колонка текста: строки реплик не длиннее 760 px, дальше читать тяжело
@@ -499,6 +500,16 @@ function MeetingDetailsContent() {
   const retranscribeOpen = useRef(false);
   retranscribeOpen.current = retranscribe;
   const reloadAfterRerec = useRef(false);
+  // «Вернуть» после «Услышан английский» (lib/english-heard.ts): текст заменён не окном, перечитать
+  const retryRef = useRef(m.retry);
+  retryRef.current = m.retry;
+  useEffect(() => {
+    const onReplaced = (e: Event) => {
+      if ((e as CustomEvent<{ meetingId?: string }>).detail?.meetingId === meetingId) void retryRef.current();
+    };
+    window.addEventListener(TRANSCRIPT_REPLACED_EVENT, onReplaced);
+    return () => window.removeEventListener(TRANSCRIPT_REPLACED_EVENT, onReplaced);
+  }, [meetingId]);
   const [trashed, setTrashed] = useState(() => (meetingId ? isTrashed(meetingId) : false));
   useEffect(() => {
     const sync = () => setTrashed(meetingId ? isTrashed(meetingId) : false);
