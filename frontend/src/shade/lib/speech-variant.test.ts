@@ -229,6 +229,22 @@ describe('загрузка модели варианта', () => {
     core.emit('model-download-complete', { modelName: WHISPER_TURBO_SPEC.model });
     expect(model.peekSpeechModelForTest(WHISPER_TURBO_SPEC.model).ready).toBe(true);
   });
+  it('скачалась событием, а список ядра ещё старый: проверка не откатывает «скачана»', async () => {
+    const core = fakeCore({ small: 'Missing' });
+    const small = { engine: 'whisper' as const, provider: 'localWhisper' as const, model: 'small', mb: 466 };
+    await model.ensureSpeechModel(small);
+    core.emit('model-download-complete', { modelName: 'small' });
+    expect(await model.checkSpeechModel(small)).toBe(true);
+    expect(model.peekSpeechModelForTest('small').ready).toBe(true);
+  });
+  it('Parakeet качается своими командами и событиями (ручной выбор в «Другие модели»)', async () => {
+    const core = fakeCore({ 'parakeet-tdt-0.6b-v3-int8': 'Missing' });
+    const parakeet = { engine: 'parakeet' as const, provider: 'parakeet' as const, model: 'parakeet-tdt-0.6b-v3-int8', mb: 670 };
+    await model.ensureSpeechModel(parakeet);
+    expect(core.calls).toEqual(['parakeet_init', 'parakeet_get_available_models', 'parakeet_download_model:parakeet-tdt-0.6b-v3-int8']);
+    core.emit('parakeet-model-download-complete', { modelName: parakeet.model });
+    expect(model.peekSpeechModelForTest(parakeet.model).ready).toBe(true);
+  });
   it('модель уже скачана: загрузка не начинается', async () => {
     const core = fakeCore({ [WHISPER_TURBO_SPEC.model]: 'Available' });
     await model.ensureSpeechModel(WHISPER_TURBO_SPEC);

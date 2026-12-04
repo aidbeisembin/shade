@@ -28,13 +28,11 @@ import { cn } from '@/shade/lib/utils';
 import { t, type StringKey } from '@/shade/strings';
 import { useConfig, type NotificationSettings } from '@/contexts/ConfigContext';
 import { RecordingSettings } from '@/components/RecordingSettings';
-import { TranscriptSettings, type TranscriptModelProps } from '@/components/TranscriptSettings';
 import { SummaryModelSettings } from '@/components/SummaryModelSettings';
 import { BetaSettings } from '@/components/BetaSettings';
 import { LANGS, setLang, useLang, type Lang } from '@/shade/lib/lang';
-import { LangsSelect, OtherLangSelect, VariantHint } from '@/shade/components/SpeechVariantSelect';
+import { MEETING_LANGUAGE_ID, MeetingLanguage, ModelChoice } from '@/shade/components/SpeechChoice';
 import { SpeechWords } from '@/shade/components/SpeechWords';
-import { GIGAAM_PROVIDER } from '@/shade/lib/speech-variant';
 import { FeedbackMorph } from '@/shade/components/feedback/FeedbackMorph';
 import { LicensesDialog } from '@/shade/components/LicensesDialog';
 import { setAskEnabled, useAskEnabled } from '@/shade/lib/feedback/store';
@@ -65,7 +63,7 @@ function Section({ title, children, className }: { title?: string; children: Rea
 }
 
 /** Строка: подпись слева, управление справа в колонке 200 px (переключатели на одной линии). */
-function Row({ title, hint, children, wide }: { title: string; hint?: ReactNode; children: ReactNode; wide?: boolean }) {
+function Row({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-3 py-3">
       <div className="min-w-0 flex-1 basis-64">
@@ -73,8 +71,7 @@ function Row({ title, hint, children, wide }: { title: string; hint?: ReactNode;
         {hint && <div className="mt-1 text-sm text-muted-foreground">{hint}</div>}
       </div>
       {/* Кнопки на всю ширину колонки, переключатель у её правого края */}
-      {/* wide: длинная подпись выбора («Русский (с английскими словами)») не помещается в 200 px */}
-      {children !== null && <div className={cn('flex shrink-0 justify-end [&>button:not([role=switch])]:w-full', wide ? 'w-[300px]' : 'w-[200px]')}>{children}</div>}
+      {children !== null && <div className="flex w-[200px] shrink-0 justify-end [&>button:not([role=switch])]:w-full">{children}</div>}
     </div>
   );
 }
@@ -202,6 +199,11 @@ function GeneralTab() {
       <Section title={t('interfaceLanguage')}>
         <InterfaceLanguageRow />
       </Section>
+      {/* Язык встреч: один выбор, модель по нему подбирает «Авто» во вкладке «Распознавание» */}
+      <Section title={t('meetingLangsTitle')}>
+        <p className="-mt-1 mb-2 text-sm text-muted-foreground">{t('meetingLangHint')}</p>
+        <MeetingLanguage />
+      </Section>
       <Section title={t('settingsSectionNotifications')}>
         <NotificationsRow />
       </Section>
@@ -240,51 +242,20 @@ function FeedbackRows() {
 }
 
 /**
- * Вкладка «Распознавание»: отметки «Языки встреч» и частые слова; другой язык речи и ручной выбор
- * движка и модели (секция оригинала) в «Дополнительно».
+ * Вкладка «Распознавание»: модель («Авто» или своя) и частые слова. Язык встреч во вкладке «Общие»,
+ * строка «Язык встреч: … · изменить» ведёт туда (решение владельца 04.12.2026).
  */
-function SpeechTab() {
+function SpeechTab({ onChangeLanguage }: { onChangeLanguage: () => void }) {
   useLang();
   return (
     <div className="flex flex-col gap-8">
-      <Section title={t('speechSectionTitle')}>
-        <Row title={t('meetingLangsTitle')} hint={<VariantHint />} wide>
-          <LangsSelect />
-        </Row>
+      <Section title={t('modelSection')}>
+        <ModelChoice onChangeLanguage={onChangeLanguage} />
+      </Section>
+      <Section title={t('speechWordsTitle')}>
         <SpeechWords />
       </Section>
     </div>
-  );
-}
-
-/** «Дополнительно»: выбор модели оригинала (Whisper любого размера, Parakeet), по кнопке. */
-function AdvancedSpeech() {
-  useLang();
-  const { transcriptModelConfig, setTranscriptModelConfig } = useConfig();
-  const [open, setOpen] = useState(false);
-  const gigaam = (transcriptModelConfig?.provider as string | undefined) === GIGAAM_PROVIDER;
-  // Оригинальный TranscriptSettings знает только Whisper и Parakeet: на провайдере gigaam он падал
-  // (modelOptions[provider] нет). Пока распознаёт GigaAM, показываем ему список Whisper без выбранной
-  // модели; выбор модели в нём записывает её как обычно (ручной выбор)
-  const legacyConfig: TranscriptModelProps = gigaam ? { provider: 'localWhisper', model: '', apiKey: null } : transcriptModelConfig;
-  return (
-    <Section title={t('speechAdvancedTitle')}>
-      <Row title={t('otherLangTitle')} hint={t('otherLangHint')} wide>
-        <OtherLangSelect />
-      </Row>
-      <Row title={t('speechAdvancedRow')} hint={gigaam ? t('speechAdvancedGigaam') : t('speechAdvancedHint')}>
-        <Button variant="outline" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-          {open ? t('speechAdvancedHide') : t('speechAdvancedShow')}
-        </Button>
-      </Row>
-      {open && (
-        <div className="shade-nest">
-          <Legacy>
-            <TranscriptSettings transcriptModelConfig={legacyConfig} setTranscriptModelConfig={setTranscriptModelConfig} />
-          </Legacy>
-        </div>
-      )}
-    </Section>
   );
 }
 
@@ -395,8 +366,17 @@ function SettingsContent() {
         </LegacyTile>
       </TabsContent>
       <TabsContent value="transcription" className={TAB}>
-        <SpeechTab />
-        <AdvancedSpeech />
+        <SpeechTab
+          onChangeLanguage={() => {
+            change('general');
+            // Вкладка рисуется после смены: фокус на выбранный пункт языка встреч
+            window.setTimeout(() => {
+              const group = document.getElementById(MEETING_LANGUAGE_ID);
+              group?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+              (group?.querySelector('[aria-checked="true"]') as HTMLElement | null)?.focus({ preventScroll: true });
+            }, 50);
+          }}
+        />
       </TabsContent>
       <TabsContent value="summary" className={TAB}>
         {/* shade-no-autosummary: переключатель «Итоги автоматически» скрыт, Shade делает итоги только по кнопке */}

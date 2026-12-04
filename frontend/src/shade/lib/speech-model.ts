@@ -1,4 +1,5 @@
-// Загрузка модели распознавания: Whisper Turbo (по умолчанию) и GigaAM (вариант «Русский»).
+// Загрузка модели распознавания: Whisper (Turbo и другие размеры), GigaAM (вариант «Русский»),
+// Parakeet (ручной выбор в «Другие модели»).
 //
 // Почему не Parakeet по умолчанию: он не принимает язык и на каждом куске речи сам решает,
 // какой это язык; на фоне музыки уходит в английский и португальский. Whisper получает язык
@@ -69,6 +70,14 @@ const COMMANDS = {
     cancel: 'gigaam_cancel_download',
     events: 'gigaam-model-download',
   },
+  // Ручной выбор Parakeet в «Другие модели» (lib/speech-choice.ts); события того же вида
+  parakeet: {
+    init: 'parakeet_init',
+    list: 'parakeet_get_available_models',
+    download: 'parakeet_download_model',
+    cancel: 'parakeet_cancel_download',
+    events: 'parakeet-model-download',
+  },
 } as const;
 
 interface Entry {
@@ -116,7 +125,7 @@ function touch(): Partial<Entry> {
 function ensureListening() {
   if (listening || typeof window === 'undefined') return;
   listening = true;
-  for (const engine of ['whisper', 'gigaam'] as const) {
+  for (const engine of ['whisper', 'gigaam', 'parakeet'] as const) {
     const prefix = COMMANDS[engine].events;
     void listen<{ modelName: string; progress: number; status?: string }>(`${prefix}-progress`, (event) => {
       const { modelName, progress, status } = event.payload;
@@ -155,8 +164,10 @@ export async function checkSpeechModel(spec: SpeechModelSpec): Promise<boolean> 
   try {
     await invoke(COMMANDS[spec.engine].init);
     const current = statusOf(await invoke<ModelStatusInfo[]>(COMMANDS[spec.engine].list), spec.model);
-    update(spec.model, { checked: true, ready: current.ready, percent: current.percent, active: current.downloading || entry(spec.model).active });
-    return current.ready;
+    // Событие «скачана» в этом запуске главнее списка, если список ещё не обновился
+    const ready = current.ready || entry(spec.model).ready;
+    update(spec.model, { checked: true, ready, percent: ready ? 100 : current.percent, active: current.downloading || entry(spec.model).active });
+    return ready;
   } catch (err) {
     log(`${spec.model}: не удалось проверить`, err);
     update(spec.model, { checked: true });
