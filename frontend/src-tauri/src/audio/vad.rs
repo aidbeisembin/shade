@@ -11,6 +11,91 @@ const VAD_SAMPLE_RATE: u32 = 16000;
 /// Silence kept after the last speech frame of a segment (Silero `post_speech_pad`).
 const POST_SPEECH_PAD_MS: usize = 400;
 
+/// Input block of the live downsampler (`StreamResampler`), in input samples: 1024 at 48 kHz
+/// is 21 ms of latency.
+const RESAMPLE_CHUNK: usize = 1024;
+
+/// Streaming downsampler from the capture rate to `VAD_SAMPLE_RATE` (live path, pipeline.rs
+/// sends 48 kHz). Its state runs across calls, so the 600 ms mixing windows join without
+/// seams, and its own delay is dropped from the start, so every timestamp stays where the
+/// audio is. The earlier per-call resampler (moving average + linear interpolation) let the
+/// band above 8 kHz fold back into speech: on the owner's 36-minute recording Silero found
+/// 914 s of speech in it against 1117 s in the same audio resampled properly, and the
+/// missing speech showed as holes in the transcript (PR Б, step 3).
+struct StreamResampler {
+    inner: rubato::FftFixedIn<f32>,
+    pending: Vec<f32>,
+    skip: usize,
+    from: u32,
+    total_in: usize,
+    total_out: usize,
+}
+
+/// Только замер (PR Б): нарезка с прежним понижением частоты, как в beta.5.
+#[cfg(test)]
+pub(crate) static FORCE_SIMPLE_RESAMPLER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+impl StreamResampler {
+    fn new(from: u32) -> Result<Self> {
+        use rubato::Resampler;
+        let inner = rubato::FftFixedIn::<f32>::new(from as usize, VAD_SAMPLE_RATE as usize, RESAMPLE_CHUNK, 2, 1)
+            .map_err(|e| anyhow!("VAD resampler {}Hz: {}", from, e))?;
+        let skip = inner.output_delay();
+        Ok(Self { inner, pending: Vec::with_capacity(RESAMPLE_CHUNK * 2), skip, from, total_in: 0, total_out: 0 })
+    }
+
+    fn take(&mut self, out: Vec<Vec<f32>>, dst: &mut Vec<f32>) {
+        let mut wave = out.into_iter().next().unwrap_or_default();
+        let skip = self.skip.min(wave.len());
+        self.skip -= skip;
+        wave.drain(..skip);
+        // The filter rings past full scale on clipped input; Silero rejects samples beyond ±1
+        for v in wave.iter_mut() {
+            *v = v.clamp(-1.0, 1.0);
+        }
+        self.total_out += wave.len();
+        dst.extend_from_slice(&wave);
+    }
+
+    fn push(&mut self, samples: &[f32]) -> Result<Vec<f32>> {
+        use rubato::Resampler;
+        self.total_in += samples.len();
+        self.pending.extend_from_slice(samples);
+        let mut out = Vec::with_capacity(samples.len() * VAD_SAMPLE_RATE as usize / self.from as usize + 1);
+        while self.pending.len() >= self.inner.input_frames_next() {
+            let n = self.inner.input_frames_next();
+            let wave = self.inner.process(&[&self.pending[..n]], None).map_err(|e| anyhow!("VAD resampler: {}", e))?;
+            self.pending.drain(..n);
+            self.take(wave, &mut out);
+        }
+        Ok(out)
+    }
+
+    /// The rest of the input and the resampler's own delay, cut to exactly the length of
+    /// the audio pushed so far.
+    fn finish(&mut self) -> Result<Vec<f32>> {
+        use rubato::Resampler;
+        let expected = (self.total_in as f64 * VAD_SAMPLE_RATE as f64 / self.from as f64).round() as usize;
+        let mut out = Vec::new();
+        let rest = std::mem::take(&mut self.pending);
+        if !rest.is_empty() {
+            let wave = self.inner.process_partial(Some(&[&rest[..]]), None).map_err(|e| anyhow!("VAD resampler: {}", e))?;
+            self.take(wave, &mut out);
+        }
+        // Each empty call pushes one block of zeros through and releases the delayed tail
+        let mut guard = 0;
+        while self.total_out < expected && guard < 8 {
+            let wave = self.inner.process_partial(None::<&[&[f32]]>, None).map_err(|e| anyhow!("VAD resampler: {}", e))?;
+            self.take(wave, &mut out);
+            guard += 1;
+        }
+        let extra = self.total_out.saturating_sub(expected);
+        out.truncate(out.len().saturating_sub(extra));
+        self.total_out -= extra;
+        Ok(out)
+    }
+}
+
 /// Live path only (`with_live_limits`, pipeline.rs). A speech piece is normally closed by a
 /// pause of `VAD_REDEMPTION_TIME_MS`; someone talking without such a pause kept one piece
 /// open for tens of seconds (owner's log: 10 % of pieces over 14 s, longest 131 s) and the
@@ -153,6 +238,9 @@ pub struct ContinuousVadProcessor {
     piece_frames: VecDeque<FrameLevel>,
     // The zero-padded last frame of `flush()` is not real audio: no cut may land in it
     flushing: bool,
+    // Input not at 16 kHz (live path). None if it could not be built: then the old
+    // per-call resampler is used, worse but the recording goes on
+    resampler: Option<StreamResampler>,
 }
 
 impl ContinuousVadProcessor {
@@ -212,6 +300,17 @@ impl ContinuousVadProcessor {
             cut_in_utterance: false,
             piece_frames: VecDeque::new(),
             flushing: false,
+            resampler: if input_sample_rate == VAD_SAMPLE_RATE || Self::simple_resampler_forced() {
+                None
+            } else {
+                match StreamResampler::new(input_sample_rate) {
+                    Ok(r) => Some(r),
+                    Err(e) => {
+                        warn!("{e}; VAD falls back to the simple resampler");
+                        None
+                    }
+                }
+            },
         })
     }
 
@@ -282,12 +381,33 @@ impl ContinuousVadProcessor {
         self.piece_frames.clear();
     }
 
+    #[cfg(test)]
+    fn simple_resampler_forced() -> bool {
+        FORCE_SIMPLE_RESAMPLER.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[cfg(not(test))]
+    fn simple_resampler_forced() -> bool {
+        false
+    }
+
     /// Process incoming audio samples and return any complete speech segments
     /// Handles resampling from input sample rate to 16kHz for VAD processing
     pub fn process_audio(&mut self, samples: &[f32]) -> Result<Vec<SpeechSegment>> {
         // Resample to 16kHz if needed
         let resampled_audio = if self.sample_rate == 16000 {
             samples.to_vec()
+        } else if let Some(r) = self.resampler.as_mut() {
+            match r.push(samples) {
+                Ok(out) => out,
+                Err(e) => {
+                    // The stream state is unknown now: the rest of the recording goes through
+                    // the simple resampler rather than being lost
+                    warn!("{e}; VAD falls back to the simple resampler");
+                    self.resampler = None;
+                    self.resample_to_16k(samples)?
+                }
+            }
         } else {
             self.resample_to_16k(samples)?
         };
@@ -309,8 +429,8 @@ impl ContinuousVadProcessor {
         Ok(completed_segments)
     }
 
-    /// Improved resampling from input sample rate to 16kHz with anti-aliasing
-    /// Uses linear interpolation and basic low-pass filtering for better quality
+    /// Fallback only (`StreamResampler` could not be built or failed): per call, moving
+    /// average and linear interpolation. Lets the band above 8 kHz fold back into speech.
     fn resample_to_16k(&self, samples: &[f32]) -> Result<Vec<f32>> {
         if self.sample_rate == 16000 {
             return Ok(samples.to_vec());
@@ -365,6 +485,13 @@ impl ContinuousVadProcessor {
               self.in_speech, self.current_speech.len(), self.buffer.len(), self.speech_segments.len());
 
         let mut completed_segments = Vec::new();
+        // The downsampler still holds the last few milliseconds of input
+        if let Some(r) = self.resampler.as_mut() {
+            match r.finish() {
+                Ok(tail) => self.buffer.extend_from_slice(&tail),
+                Err(e) => warn!("{e}; the last {} ms of input are not checked for speech", RESAMPLE_CHUNK * 1000 / self.sample_rate as usize),
+            }
+        }
         // Preserve the real post-resampling endpoint before padding the final VAD frame.
         let real_end_sample = self.processed_samples + self.buffer.len();
 
@@ -1342,5 +1469,87 @@ mod tests {
     fn batch_path_has_no_live_limits() {
         let processor = ContinuousVadProcessor::new(16000, 2000).expect("processor");
         assert!(processor.live_limits.is_none());
+    }
+
+    fn tone(freq: f32, rate: u32, seconds: f32) -> Vec<f32> {
+        (0..(rate as f32 * seconds) as usize)
+            .map(|i| 0.5 * (2.0 * std::f32::consts::PI * freq * i as f32 / rate as f32).sin())
+            .collect()
+    }
+
+    fn rms(x: &[f32]) -> f32 {
+        (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt()
+    }
+
+    fn stream(input: &[f32], from: u32, block: usize) -> Vec<f32> {
+        let mut r = StreamResampler::new(from).expect("resampler");
+        let mut out = Vec::new();
+        for b in input.chunks(block) {
+            out.extend(r.push(b).unwrap());
+        }
+        out.extend(r.finish().unwrap());
+        out
+    }
+
+    // PR Б, step 3: the live VAD resamples 48 kHz without seams, delay or lost length,
+    // whatever block sizes the mixer sends
+    #[test]
+    fn live_resampler_keeps_length_and_time() {
+        let input = tone(440.0, 48_000, 3.0);
+        let whole = stream(&input, 48_000, input.len());
+        assert_eq!(whole.len(), 48_000, "3 s at 16 kHz");
+        for block in [28_800, 517, 1] {
+            let out = stream(&input, 48_000, block);
+            assert_eq!(out.len(), whole.len(), "block {block}");
+            let diff = out.iter().zip(&whole).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+            assert!(diff < 1e-4, "block {block}: differs by {diff}");
+        }
+        // No delay: the output matches the same tone best with no shift (under one sample
+        // at 16 kHz, 0.06 ms), at the same level (edges left out)
+        let expected = tone(440.0, 16_000, 3.0);
+        let err = |lag: i64| -> f32 {
+            (800..47_200).map(|i| (whole[i] - expected[(i as i64 + lag) as usize]).abs()).sum::<f32>()
+        };
+        let best = (-5..=5).min_by(|a, b| err(*a).partial_cmp(&err(*b)).unwrap()).unwrap();
+        assert_eq!(best, 0, "output shifted by {best} samples");
+        assert!((rms(&whole[800..47_200]) / rms(&expected) - 1.0).abs() < 0.01, "level kept");
+        // 44.1 kHz devices: length exact too
+        assert_eq!(stream(&tone(440.0, 44_100, 2.0), 44_100, 441).len(), 32_000);
+    }
+
+    // The old per-call resampler let a 12 kHz tone through at a fifth of its level as a
+    // 4 kHz ghost in the speech band; the new one removes it
+    #[test]
+    fn live_resampler_removes_band_above_8khz() {
+        let input = tone(12_000.0, 48_000, 1.0);
+        let out = stream(&input, 48_000, 28_800);
+        assert!(rms(&out[1_600..14_400]) < 0.01 * rms(&input), "aliasing {}", rms(&out[1_600..14_400]));
+        let p = ContinuousVadProcessor::new(48_000, 500).expect("processor");
+        let old = p.resample_to_16k(&input).unwrap();
+        assert!(rms(&old[1_600..14_400]) > 0.1 * rms(&input), "the old resampler is the cause");
+        let speech_band = stream(&tone(3_000.0, 48_000, 1.0), 48_000, 28_800);
+        assert!((rms(&speech_band[1_600..14_400]) / rms(&input) - 1.0).abs() < 0.02, "speech band level kept");
+    }
+
+    // Live processor at 48 kHz: the pieces cover the whole input in time, nothing is lost at flush
+    #[test]
+    fn live_processor_at_48k_keeps_timeline() {
+        let mut p = ContinuousVadProcessor::new(48_000, 500).expect("processor");
+        let input = tone(440.0, 48_000, 2.0);
+        let mut n = 0;
+        for b in input.chunks(28_800) {
+            p.process_audio(b).unwrap();
+        }
+        p.flush().unwrap();
+        n += p.processed_samples;
+        assert_eq!(n, 32_000, "every 16 kHz sample of 2 s passed through Silero");
+        // Clipped full-scale input (the mixer clamps to ±1) makes the filter ring past ±1;
+        // Silero must still accept every window
+        let mut p = ContinuousVadProcessor::new(48_000, 500).expect("processor");
+        let square: Vec<f32> = (0..96_000).map(|i| if (i / 60) % 2 == 0 { 1.0 } else { -1.0 }).collect();
+        for b in square.chunks(28_800) {
+            p.process_audio(b).expect("full-scale window accepted");
+        }
+        p.flush().expect("flush");
     }
 }

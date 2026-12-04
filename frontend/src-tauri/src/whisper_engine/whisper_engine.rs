@@ -8,7 +8,8 @@ use tokio::sync::{watch, Mutex, RwLock};
 use tokio_util::sync::CancellationToken;
 use whisper_rs::{WhisperContext, WhisperContextParameters, FullParams, SamplingStrategy};
 use crate::audio::transcript_quality::WhisperLang;
-use super::ru_en::{self, detect_ru_en};
+use super::ru_en::{self, detect_ru_en, PlanRun};
+use crate::audio::transcript_quality::{keep_short_english, needs_russian_opinion, part_fate, word_count, EnglishContext, PartFate};
 use serde::{Serialize, Deserialize};
 use anyhow::{Result, anyhow};
 use reqwest::Client;
@@ -131,6 +132,62 @@ pub(crate) fn vad_hears_speech(audio: &[f32]) -> bool {
             true
         }
     }
+}
+
+/// Речь в куске по VAD (Silero), мс, с полями вокруг речи, как VAD режет живую запись. Ошибка VAD:
+/// `None` (при сомнении кусок считается речью, `choose_ru_en`).
+pub(crate) fn vad_speech_ms(audio: &[f32]) -> Option<usize> {
+    match crate::audio::vad::get_speech_chunks(audio, 400) {
+        Ok(segments) => Some(segments.iter().map(|s| s.samples.len()).sum::<usize>() / 16),
+        Err(e) => {
+            log::warn!("[shade] ru-en: VAD failed ({e}), speech not measured");
+            None
+        }
+    }
+}
+
+/// Опора английского для «Русского и английского» (`transcript_quality::EnglishContext`): общая на
+/// движок, куски идут по очереди (живая запись, импорт, «Распознать заново»).
+static ENGLISH_CONTEXT: std::sync::Mutex<EnglishContext> = std::sync::Mutex::new(EnglishContext::EMPTY);
+
+/// Новый кусок «Русского и английского»: свежа ли опора английского.
+pub(crate) fn english_context_next_piece() -> bool {
+    ENGLISH_CONTEXT.lock().unwrap_or_else(|e| e.into_inner()).next_piece(std::time::Instant::now())
+}
+
+/// Отрезок оставлен в тексте: английская фраза от 7 слов становится опорой.
+pub(crate) fn english_context_note(lang: &str, text: &str) {
+    ENGLISH_CONTEXT.lock().unwrap_or_else(|e| e.into_inner()).note_run(lang, text, std::time::Instant::now());
+}
+
+/// Только замер: начать без опоры.
+#[cfg(test)]
+pub(crate) fn reset_english_context() {
+    *ENGLISH_CONTEXT.lock().unwrap_or_else(|e| e.into_inner()) = EnglishContext::EMPTY;
+}
+
+/// Кусок разобран одним отрезком целиком: его уже признал речью VAD нарезки, тишиной он не судится.
+pub(crate) fn whole_piece(runs: &[PlanRun], len: usize) -> bool {
+    matches!(runs, [run] if run.range.start == 0 && run.range.end == len)
+}
+
+/// Один проход Whisper по куску (Shade): текст и средняя вероятность слов текста (по токенам без
+/// служебных меток). `avg_p` `None`: токенов нет или модель их не отдала.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PieceResult {
+    pub text: String,
+    pub confidence: f32,
+    pub is_partial: bool,
+    pub avg_p: Option<f32>,
+}
+
+/// Отрезок «Русского и английского» после распознавания: язык, сигналы, текст и решение (замеры, журнал).
+#[derive(Debug, Clone)]
+pub struct RunReport {
+    pub run: PlanRun,
+    pub piece: PieceResult,
+    pub fate: PartFate,
+    pub speech_ms: Option<usize>,
 }
 
 pub(crate) fn is_download_cancelled(error: &anyhow::Error) -> bool {
@@ -661,34 +718,92 @@ impl WhisperEngine {
         if WhisperLang::from_pref(language.as_deref()) != WhisperLang::RuEn {
             return self.transcribe_once(audio_data, language, prompt_for(None)).await;
         }
-        // «Русский и английский»: части куска по паузам, язык каждой из ru и en (whisper_engine/ru_en.rs)
-        let plan = {
+        let is_partial = (audio_data.len() as f64 / 16000.0) < 15.0;
+        let reports = self.transcribe_ru_en_report(&audio_data, prompt_for).await?;
+        let n = reports.len().max(1) as f32;
+        let confidence = reports.iter().map(|r| r.piece.confidence).sum::<f32>() / n;
+        let texts: Vec<String> = reports
+            .iter()
+            .filter(|r| r.fate == PartFate::Keep)
+            .map(|r| r.piece.text.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect();
+        Ok((texts.join(" "), confidence, is_partial))
+    }
+
+    /// «Русский и английский» (whisper_engine/ru_en.rs): части куска по паузам, язык каждой из ru и en
+    /// с запасом, соседние с одним языком вместе. Короткая английская реплика распознаётся ещё и
+    /// по-русски и остаётся английской, если Whisper и по-русски пишет её латиницей
+    /// (`transcript_quality::keep_short_english`). Тишину и неуверенный текст в текст встречи не
+    /// пускаем (`part_fate`). В журнал только язык, числа и решение, без текста. Один путь для живой
+    /// записи, импорта и «Распознать заново».
+    pub(crate) async fn transcribe_ru_en_report<F>(&self, audio_data: &[f32], prompt_for: F) -> Result<Vec<RunReport>>
+    where
+        F: Fn(Option<&'static str>) -> Option<String>,
+    {
+        let english_around = english_context_next_piece();
+        let runs = {
             let ctx_lock = self.current_context.read().await;
             let ctx = ctx_lock.as_ref().ok_or_else(|| anyhow!("No model loaded. Please load a model first."))?;
-            let mut state = ctx.create_state()?;
-            ru_en::plan(&mut state, &audio_data)
+            ru_en::plan(ctx, audio_data, english_around)?
         };
-        if let [(_, lang)] = plan.as_slice() {
-            return self.transcribe_once(audio_data, Some((*lang).to_string()), prompt_for(Some(lang))).await;
+        if runs.len() > 1 {
+            log::info!("[shade] ru-en: piece has {} language runs, recognized separately", runs.len());
         }
-        log::info!("[shade] ru-en: piece has {} language runs, recognized separately", plan.len());
-        let is_partial = (audio_data.len() as f64 / 16000.0) < 15.0;
-        let mut texts: Vec<String> = Vec::new();
-        let mut confidence = 0.0;
-        for (range, lang) in &plan {
-            let (text, c, _) = self
-                .transcribe_once(audio_data[range.clone()].to_vec(), Some((*lang).to_string()), prompt_for(Some(lang)))
-                .await?;
-            confidence += c;
-            if !text.trim().is_empty() {
-                texts.push(text.trim().to_string());
+        let whole = whole_piece(&runs, audio_data.len());
+        let mut out = Vec::with_capacity(runs.len());
+        for mut run in runs {
+            let slice = audio_data[run.range.clone()].to_vec();
+            let mut piece = self.transcribe_once_full(slice.clone(), Some(run.lang.to_string()), prompt_for(Some(run.lang))).await?;
+            // Рядом уверенный английский (урок): короткая английская фраза остаётся без второго мнения
+            if run.lang == "en" && !english_around && needs_russian_opinion(&piece.text) {
+                // Второе мнение: тот же кусок по-русски. Не вышло: остаётся английский
+                let ru = self.transcribe_once_full(slice.clone(), Some("ru".into()), prompt_for(Some("ru"))).await.ok();
+                if !keep_short_english(&piece.text, ru.as_ref().map(|r| r.text.as_str())) {
+                    if let Some(ru) = ru {
+                        log::info!(
+                            "[shade] ru-en: short English run {:.1}s taken as Russian: words en {}, ru {}",
+                            run.range.len() as f32 / 16000.0,
+                            word_count(&piece.text),
+                            word_count(&ru.text)
+                        );
+                        run.lang = "ru";
+                        piece = ru;
+                    }
+                }
             }
+            // Целый кусок VAD уже признал речью (живая нарезка, импорт); повторный VAD на коротком
+            // вырезанном куске речи часто не слышит (запись 04.12: 9 целых кусков
+            // с короткими ответами). Тишину судим только у части внутри большего куска
+            let speech = if whole { None } else { vad_speech_ms(&slice) };
+            let fate = part_fate(speech, piece.avg_p, &piece.text);
+            if fate != PartFate::Keep {
+                log::info!(
+                    "[shade] ru-en: run {:.1}s {} left out ({:?}): speech {:?} ms, avg_p {:?}, words {}",
+                    run.range.len() as f32 / 16000.0,
+                    run.lang,
+                    fate,
+                    speech,
+                    piece.avg_p,
+                    word_count(&piece.text)
+                );
+            }
+            if fate == PartFate::Keep {
+                english_context_note(run.lang, &piece.text);
+            }
+            out.push(RunReport { run, piece, fate, speech_ms: speech });
         }
-        Ok((texts.join(" "), confidence / plan.len() as f32, is_partial))
+        Ok(out)
     }
 
     /// Один проход Whisper с готовым языком и подсказкой (код оригинала).
     async fn transcribe_once(&self, audio_data: Vec<f32>, language: Option<String>, initial_prompt: Option<String>) -> Result<(String, f32, bool)> {
+        let r = self.transcribe_once_full(audio_data, language, initial_prompt).await?;
+        Ok((r.text, r.confidence, r.is_partial))
+    }
+
+    /// То же, что `transcribe_once`, плюс средняя вероятность слов (Shade).
+    pub(crate) async fn transcribe_once_full(&self, audio_data: Vec<f32>, language: Option<String>, initial_prompt: Option<String>) -> Result<PieceResult> {
         let audio_data = pad_short_piece(audio_data);
         let ctx_lock = self.current_context.read().await;
         let ctx = ctx_lock.as_ref()
@@ -713,7 +828,7 @@ impl WhisperEngine {
         let mut state = ctx.create_state()?;
         let whisper_lang = WhisperLang::from_pref(language.as_deref());
         let chunk_lang = match whisper_lang {
-            WhisperLang::RuEn => Some(detect_ru_en(&mut state, &audio_data)),
+            WhisperLang::RuEn => Some(detect_ru_en(&mut state, &audio_data).0),
             _ => None,
         };
         let (language_code, should_translate) = whisper_lang_params(&whisper_lang, chunk_lang);
@@ -773,6 +888,10 @@ impl WhisperEngine {
         let mut result = String::new();
         let mut total_confidence = 0.0;
         let mut segment_count = 0;
+        // Shade: вероятности токенов текста (без служебных меток: их номера от `eot` и выше)
+        let eot = ctx.token_eot();
+        let mut token_p_sum = 0.0f64;
+        let mut token_n = 0usize;
 
         let num_segments = num_segments?;
         for i in 0..num_segments {
@@ -790,6 +909,14 @@ impl WhisperEngine {
             };
             total_confidence += segment_confidence;
             segment_count += 1;
+            for t in 0..state.full_n_tokens(i).unwrap_or(0) {
+                if let Ok(data) = state.full_get_token_data(i, t) {
+                    if data.id < eot && data.p.is_finite() {
+                        token_p_sum += data.p as f64;
+                        token_n += 1;
+                    }
+                }
+            }
 
             let cleaned_text = segment_text.trim();
             if !cleaned_text.is_empty() {
@@ -809,15 +936,39 @@ impl WhisperEngine {
             0.0
         };
 
-        Ok((cleaned_result, avg_confidence, is_partial))
+        let avg_p = (token_n > 0).then(|| (token_p_sum / token_n as f64) as f32);
+        Ok(PieceResult { text: cleaned_result, confidence: avg_confidence, is_partial, avg_p })
     }
 
     /// Shade: план куска для «Русского и английского» без распознавания (части и их язык; тесты, замеры).
     pub async fn ru_en_plan(&self, audio_data: &[f32]) -> Result<Vec<(std::ops::Range<usize>, &'static str)>> {
         let ctx_lock = self.current_context.read().await;
         let ctx = ctx_lock.as_ref().ok_or_else(|| anyhow!("No model loaded. Please load a model first."))?;
+        Ok(ru_en::plan(ctx, audio_data, false)?.into_iter().map(|r| (r.range, r.lang)).collect())
+    }
+
+    /// Shade: отрезки «Русского и английского» с языком и сигналами, без распознавания (замеры).
+    pub(crate) async fn ru_en_runs(&self, audio_data: &[f32], english_around: bool) -> Result<Vec<PlanRun>> {
+        let ctx_lock = self.current_context.read().await;
+        let ctx = ctx_lock.as_ref().ok_or_else(|| anyhow!("No model loaded. Please load a model first."))?;
+        Ok(ru_en::plan(ctx, audio_data, english_around)?)
+    }
+
+    /// Shade: то же при полном окне кодировщика 30 с (замер: влияет ли укороченное окно на язык).
+    pub(crate) async fn ru_en_signal_full_window(&self, audio_data: &[f32]) -> Result<Option<ru_en::PartSignal>> {
+        let ctx_lock = self.current_context.read().await;
+        let ctx = ctx_lock.as_ref().ok_or_else(|| anyhow!("No model loaded. Please load a model first."))?;
         let mut state = ctx.create_state()?;
-        Ok(ru_en::plan(&mut state, audio_data))
+        Ok(ru_en::ru_en_signal(&mut state, audio_data))
+    }
+
+    /// Shade: сигналы Whisper для куска целиком (язык, тишина), без распознавания (замеры).
+    pub(crate) async fn ru_en_signal_of(&self, audio_data: &[f32]) -> Result<Option<ru_en::PartSignal>> {
+        let ctx_lock = self.current_context.read().await;
+        let ctx = ctx_lock.as_ref().ok_or_else(|| anyhow!("No model loaded. Please load a model first."))?;
+        let mut state = ctx.create_state()?;
+        ru_en::shrink_encoder(&mut state, ru_en::detect_ctx(&[0..audio_data.len()]));
+        Ok(ru_en::ru_en_signal(&mut state, audio_data))
     }
 
     pub async fn transcribe_audio(&self, audio_data: Vec<f32>, language: Option<String>) -> Result<String> {
@@ -844,7 +995,7 @@ impl WhisperEngine {
         let mut state = ctx.create_state()?;
         let whisper_lang = WhisperLang::from_pref(language.as_deref());
         let chunk_lang = match whisper_lang {
-            WhisperLang::RuEn => Some(detect_ru_en(&mut state, &audio_data)),
+            WhisperLang::RuEn => Some(detect_ru_en(&mut state, &audio_data).0),
             _ => None,
         };
         let (language_code, should_translate) = whisper_lang_params(&whisper_lang, chunk_lang);
@@ -1434,6 +1585,16 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    // PR Б: тишиной судится только часть внутри большего куска, целый кусок нет
+    #[test]
+    fn silence_is_judged_only_inside_a_larger_piece() {
+        let run = |a: usize, b: usize| PlanRun { range: a..b, lang: "ru", signal: None };
+        assert!(whole_piece(&[run(0, 16_000)], 16_000));
+        assert!(!whole_piece(&[run(0, 8_000), run(8_000, 16_000)], 16_000));
+        assert!(!whole_piece(&[run(4_000, 16_000)], 16_000));
+        assert!(!whole_piece(&[], 16_000));
+    }
     use tokio::sync::oneshot;
     use tokio::time::{timeout, Duration};
 

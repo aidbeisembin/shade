@@ -106,14 +106,171 @@ impl WhisperLang {
     }
 }
 
-/// Язык куска для «Русского и английского»: больший из двух. Равенство и нечисла дают `ru`:
-/// при сомнении русский, как у основной речи встречи.
+/// Прежнее правило «Русского и английского» (до PR Б): больший из двух. Равенство и нечисла дают
+/// `ru`. Осталось для замера «до и после» (`RuEnRules::Before`).
 pub fn pick_ru_en(p_ru: f32, p_en: f32) -> &'static str {
     if p_en > p_ru {
         "en"
     } else {
         "ru"
     }
+}
+
+/// Доля `en` в сумме `ru` и `en`, с которой часть считается английской. Ниже: русская (при сомнении
+/// русский). Подобрана замером на записи 04.12 и FLEURS (описание PR Б).
+pub const EN_PICK_SHARE: f32 = 0.8;
+/// И сама вероятность `en` не ниже этого: на неясной речи Whisper размазывает вероятность по многим
+/// языкам, и доля `en` среди двух бывает высокой при `en` 0,3 (запись 04.12: выдуманная английская
+/// фраза из 12 слов, `en` 0,30). Настоящий английский FLEURS: от 0,96 у 95 % кусков.
+pub const EN_MIN_P: f32 = 0.5;
+/// Часть короче этого (мс) английской не считается: на короткой части Whisper угадывает язык плохо и
+/// на `en` переводит русскую речь. Длина, а не речь по VAD: повторный VAD на вырезанной части часто
+/// не слышит речи (FLEURS: 24 английских куска с вероятностью `en` 1,0 ушли бы в `ru`).
+pub const EN_MIN_PART_MS: usize = 1_000;
+
+/// Язык части «Русского и английского» (Shade, PR Б). Без опоры английского: `en` только при доле
+/// `en` от `EN_PICK_SHARE`, вероятности `en` от `EN_MIN_P` и части от `EN_MIN_PART_MS`, иначе `ru`.
+/// `english_around`: свежая опора английского (`EnglishContext`, урок): как до PR Б, больший из двух.
+/// Нечисла: `ru`.
+pub fn choose_ru_en(p_ru: f32, p_en: f32, english_around: bool, part_ms: usize) -> &'static str {
+    if rules() == RuEnRules::Before || english_around {
+        return pick_ru_en(p_ru, p_en);
+    }
+    let sum = p_ru + p_en;
+    if sum > 0.0 && sum.is_finite() && p_en / sum >= EN_PICK_SHARE && p_en >= EN_MIN_P && part_ms >= EN_MIN_PART_MS {
+        "en"
+    } else {
+        "ru"
+    }
+}
+
+/// Английский отрезок короче этого числа слов получает второе мнение: тот же кусок по-русски. На
+/// записи 04.12 все английские кандидаты были до 6 слов; английская фраза от 7 слов остаётся как есть.
+pub const EN_OPINION_MIN_WORDS: usize = 7;
+
+/// Нужно ли второе мнение по-русски для английского отрезка.
+pub fn needs_russian_opinion(text: &str) -> bool {
+    rules() != RuEnRules::Before && !text.trim().is_empty() && word_count(text) < EN_OPINION_MIN_WORDS
+}
+
+/// Опора английского: английский отрезок от `EN_OPINION_MIN_WORDS` слов, прошедший выбор языка
+/// (`choose_ru_en`). Пока опора свежая, короткая английская фраза остаётся английской без второго
+/// мнения: на уроке короткие ответы идут среди длинных английских фраз, а на русской встрече опор нет
+/// (записи 04.12: на встрече 0 опор; на уроке 20, и у 76 из 81 короткой английской фразы опора была в
+/// 20 предыдущих кусках). Второе мнение на уроке не годится: настоящую короткую английскую фразу
+/// Whisper по-русски тоже переводит кириллицей.
+pub const EN_CONTEXT_PIECES: u32 = 20;
+/// Опора старше этого не действует: следующая встреча начинается без неё.
+pub const EN_CONTEXT_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Свежесть опоры английского: кусков и времени с последней опоры.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EnglishContext {
+    last: Option<(u32, std::time::Instant)>,
+    pieces: u32,
+}
+
+impl EnglishContext {
+    pub const EMPTY: Self = Self { last: None, pieces: 0 };
+
+    /// Новый кусок; `true`, если опора свежая (не дальше `EN_CONTEXT_PIECES` кусков назад и не
+    /// старше `EN_CONTEXT_MAX_AGE`).
+    pub fn next_piece(&mut self, now: std::time::Instant) -> bool {
+        self.pieces = self.pieces.saturating_add(1);
+        matches!(self.last, Some((at, t)) if self.pieces - at <= EN_CONTEXT_PIECES && now.saturating_duration_since(t) <= EN_CONTEXT_MAX_AGE)
+    }
+
+    /// Отрезок распознан; английский от `EN_OPINION_MIN_WORDS` слов становится опорой.
+    pub fn note_run(&mut self, lang: &str, text: &str, now: std::time::Instant) {
+        if lang == "en" && word_count(text) >= EN_OPINION_MIN_WORDS {
+            self.last = Some((self.pieces, now));
+        }
+    }
+}
+
+/// Доля латиницы среди букв текста; `None`, если букв нет.
+pub fn latin_share(text: &str) -> Option<f32> {
+    let latin = text.chars().filter(|c| c.is_alphabetic() && is_latin(*c)).count();
+    let cyrillic = text.chars().filter(|c| is_cyrillic(*c)).count();
+    (latin + cyrillic > 0).then(|| latin as f32 / (latin + cyrillic) as f32)
+}
+
+/// Короткий английский отрезок: оставить английский текст (`true`) или взять русский того же куска.
+/// Судья: письменность русского варианта. Русскую речь Whisper с `ru` пишет кириллицей, а с `en`
+/// уверенно переводит на английский (запись 04.12: у 111 из 115 английских кандидатов русский
+/// вариант кириллицей). Английскую речь Whisper и с `ru` пишет латиницей («Hello.»). Уверенности
+/// двух текстов не сравниваются: перевод в обе стороны тоже уверенный (английская фраза из 8 слов
+/// 0,9986, её русский перевод 0,9999; описание PR Б).
+/// Одно слово английским не остаётся: на записи 04.12 все такие были русскими словами и
+/// междометиями. Русский вариант не распознался или без букв: английский (при сомнении текст остаётся).
+pub fn keep_short_english(en_text: &str, ru_text: Option<&str>) -> bool {
+    if rules() == RuEnRules::Before {
+        return true;
+    }
+    if word_count(en_text) < 2 {
+        return false;
+    }
+    match ru_text.and_then(latin_share) {
+        Some(latin) => latin > 0.5,
+        None => true,
+    }
+}
+
+/// Речь в отрезке по VAD (мс, с полями), меньше которой отрезок считается тишиной: столько же VAD
+/// требует от отрезка речи (`min_speech_time` в audio/vad.rs, `PAD_MIN_SPEECH_MS`).
+pub const SILENCE_SPEECH_MS: usize = 250;
+/// Текст, в котором Whisper совсем не уверен (средняя вероятность токенов ниже), не текст встречи.
+pub const UNSURE_P: f32 = 0.3;
+
+/// Что делать с распознанным отрезком «Русского и английского» до записи в базу.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartFate {
+    Keep,
+    /// VAD не слышит речи в отрезке, а текст короткий: выдумка на паузе («Thank you», «Продолжение следует»).
+    Silence,
+    /// Whisper не уверен в тексте.
+    Unsure,
+}
+
+/// Решение по отрезку (чистая функция). Сигнал неизвестен (`None`): по нему не отбрасываем, при
+/// сомнении текст сохраняется. Решение по всему отрезку, английские слова внутри русского не трогаются.
+/// Вероятность тишины Whisper здесь не используется: у Turbo метка «нет речи» не обучена (1e-10 и на
+/// шуме, и на речи; замер, описание PR Б).
+pub fn part_fate(speech_ms: Option<usize>, avg_p: Option<f32>, text: &str) -> PartFate {
+    if rules() == RuEnRules::Before || text.trim().is_empty() {
+        return PartFate::Keep;
+    }
+    if matches!(speech_ms, Some(ms) if ms < SILENCE_SPEECH_MS) && word_count(text) < EN_KEEP_MIN_WORDS {
+        return PartFate::Silence;
+    }
+    if matches!(avg_p, Some(p) if p < UNSURE_P) {
+        return PartFate::Unsure;
+    }
+    PartFate::Keep
+}
+
+/// Правила «Русского и английского»: нынешние или прежние (только для замера «до и после»).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuEnRules {
+    Current,
+    Before,
+}
+
+/// Только для замера: 0 нынешние, 1 прежние (до PR Б).
+#[cfg(test)]
+pub(crate) static RU_EN_RULES_OVERRIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Действуют прежние правила (только в замере «до»).
+pub fn ru_en_rules_before() -> bool {
+    rules() == RuEnRules::Before
+}
+
+fn rules() -> RuEnRules {
+    #[cfg(test)]
+    if RU_EN_RULES_OVERRIDE.load(std::sync::atomic::Ordering::SeqCst) == 1 {
+        return RuEnRules::Before;
+    }
+    RuEnRules::Current
 }
 
 /// Сколько слов должно быть в английской реплике, чтобы остаться в русской встрече.
@@ -776,6 +933,96 @@ mod tests {
         assert_eq!(pick_ru_en(f32::NAN, 0.5), "ru");
         assert_eq!(pick_ru_en(0.5, f32::NAN), "ru");
         assert_eq!(pick_ru_en(f32::NAN, f32::NAN), "ru");
+    }
+
+    // PR Б, случай 1: язык части. Без опоры английский только с запасом и на части от секунды; при
+    // сомнении русский. С опорой (урок) как до PR Б
+    #[test]
+    fn ru_en_choice_needs_margin_and_length() {
+        // Уверенно английская часть
+        assert_eq!(choose_ru_en(0.05, 0.9, false, 2_000), "en");
+        // Доля en 0,79 (ниже запаса): русский, хотя en больше ru
+        assert_eq!(choose_ru_en(0.21, 0.79, false, 2_000), "ru");
+        // Часть короче секунды: русский
+        assert_eq!(choose_ru_en(0.05, 0.9, false, EN_MIN_PART_MS - 1), "ru");
+        // Доля en 0,9, но сама вероятность en 0,30 (вероятность размазана по другим языкам): русский
+        assert_eq!(choose_ru_en(0.034, 0.30, false, 2_000), "ru");
+        assert_eq!(choose_ru_en(0.01, EN_MIN_P, false, 2_000), "en");
+        // Свежая опора английского (урок): больший из двух, длина не важна
+        assert_eq!(choose_ru_en(0.30, 0.45, true, 2_000), "en");
+        assert_eq!(choose_ru_en(0.45, 0.30, true, 2_000), "ru");
+        assert_eq!(choose_ru_en(0.05, 0.9, true, 500), "en");
+        // Не числа и нули: русский
+        assert_eq!(choose_ru_en(f32::NAN, 0.9, false, 2_000), "ru");
+        assert_eq!(choose_ru_en(0.0, 0.0, false, 2_000), "ru");
+        assert_eq!(choose_ru_en(0.0, 0.0, true, 2_000), "ru");
+    }
+
+    // PR Б, случай 2: короткая английская реплика остаётся, если Whisper и по-русски пишет её
+    // латиницей; русский вариант кириллицей значит русскую речь (фразы придуманы)
+    #[test]
+    fn short_english_stays_when_russian_decode_is_latin() {
+        // Русский вариант кириллицей: русская речь, берётся русский текст
+        assert!(!keep_short_english("Open the second page", Some("Откройте вторую страницу")));
+        // Русский вариант латиницей: английская речь
+        assert!(keep_short_english("Open the second page", Some("Open the second page.")));
+        // Смесь: решает большинство букв
+        assert!(keep_short_english("Open the file please", Some("Open the file, пожалуйста")));
+        assert!(!keep_short_english("Open the page", Some("Открой page")));
+        // Одно слово английским не остаётся
+        assert!(!keep_short_english("Okay.", Some("Okay.")));
+        // Русский вариант не распознался, пустой или без букв: английский остаётся
+        assert!(keep_short_english("good morning everyone", None));
+        assert!(keep_short_english("good morning everyone", Some("")));
+        assert!(keep_short_english("good morning everyone", Some("10, 20.")));
+        assert_eq!(latin_share("Ёж and"), Some(0.6));
+    }
+
+    // PR Б, случай 3а: опора английского (фраза от 7 слов) держится 20 кусков и 5 минут
+    #[test]
+    fn english_context_lasts_twenty_pieces_and_five_minutes() {
+        let t0 = std::time::Instant::now();
+        let mut c = EnglishContext::default();
+        assert!(!c.next_piece(t0), "без опоры");
+        c.note_run("en", "Open the second page", t0);
+        assert!(!c.next_piece(t0), "короткая фраза не опора");
+        c.note_run("ru", "Откройте, пожалуйста, вторую страницу учебника сейчас", t0);
+        assert!(!c.next_piece(t0), "русская фраза не опора");
+        c.note_run("en", "I have been living here for ten years", t0);
+        for i in 1..=EN_CONTEXT_PIECES {
+            assert!(c.next_piece(t0 + std::time::Duration::from_secs(i as u64)), "кусок {i} после опоры");
+        }
+        assert!(!c.next_piece(t0), "21-й кусок после опоры");
+        let mut c = EnglishContext::default();
+        c.next_piece(t0);
+        c.note_run("en", "I have been living here for ten years", t0);
+        assert!(!c.next_piece(t0 + EN_CONTEXT_MAX_AGE + std::time::Duration::from_secs(1)), "опора старше 5 минут");
+    }
+
+    // PR Б, случай 3: второе мнение только у английского отрезка короче 7 слов
+    #[test]
+    fn russian_opinion_for_short_english() {
+        assert!(needs_russian_opinion("Open the second page"));
+        assert!(needs_russian_opinion("we will open the second page"));
+        assert!(!needs_russian_opinion("I have been living here for ten years"));
+        assert!(!needs_russian_opinion("  "));
+    }
+
+    // PR Б, случай 4: тишина и неуверенный текст до записи в базу; при сомнении текст остаётся
+    #[test]
+    fn silence_and_unsure_text_are_left_out_doubt_keeps_text() {
+        // VAD не слышит речи, текст короткий: выдумка на паузе
+        assert_eq!(part_fate(Some(0), Some(0.99), "Thank you."), PartFate::Silence);
+        // VAD не слышит, но фраза длинная: остаётся (тихая речь)
+        assert_eq!(part_fate(Some(100), Some(0.9), "давай вернёмся к плану и посмотрим сроки ещё раз"), PartFate::Keep);
+        // VAD не сработал: не отбрасываем
+        assert_eq!(part_fate(None, Some(0.9), "Thank you."), PartFate::Keep);
+        // Whisper не уверен: не текст встречи
+        assert_eq!(part_fate(Some(2_000), Some(UNSURE_P - 0.01), "что-то невнятное"), PartFate::Unsure);
+        // Уверенность неизвестна: остаётся
+        assert_eq!(part_fate(Some(2_000), None, "нормальная фраза"), PartFate::Keep);
+        // Пусто: решать нечего
+        assert_eq!(part_fate(Some(0), Some(0.1), ""), PartFate::Keep);
     }
 
     // Чистка в «Русском и английском» включена для обоих языков
