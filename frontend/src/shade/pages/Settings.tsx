@@ -1,22 +1,18 @@
-// Настройки Shade. Свой экран: наши токены, вкладки и тексты, без «Назад»
-// (в сайдбаре уже есть навигация). Раздел «Общие» и «О программе» свои,
-// на данных ConfigContext. Сложные секции оригинала (устройства, модели
-// распознавания и итогов, бета) подключены как есть: их логику не дублируем,
-// а цвета и тексты приводит к Shade временный мост (.shade-legacy, LegacyBridge).
+// Настройки Shade: пять вкладок, один вид строк на всех (чистка настроек 04.12.2026, docs/ui/settings.md).
+// Все вкладки свои, секций оригинала больше нет: «Запись» и «Итоги» собраны заново поверх тех же
+// команд ядра (components/settings/RecordingTab.tsx, SummaryTab.tsx), «Бета» убрана (импорт и
+// «Распознать заново» вышли из беты, lib/beta-graduation.ts).
 //
-// Как главная: вся страница одной плиткой (Page, раскладка tile), плоская шапка с
-// вкладками липкая, при прокрутке стекло и мягкое затухание под ней (.shade-edge-fade).
-// Разделы открытыми группами внутри плитки (без своих подложек, как строки списка на
-// главной): заголовок 22/28, строки разделены отступом, переключатели и кнопки справа
-// в одной колонке фиксированной ширины. Вкладки как фильтры главной (.shade-chip-on).
+// Как главная: вся страница одной плиткой (Page, раскладка tile). Разделы открытыми группами
+// (components/settings/kit.tsx): заголовок 22/28, строка «название слева, управление справа»,
+// подпись не длиннее двух строк. Вкладки как фильтры главной (.shade-chip-on).
 
 'use client';
 
 import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { invoke } from '@tauri-apps/api/core';
 import { getVersion } from '@tauri-apps/api/app';
-import { BookOpen, Flask, FolderOpen, Scroll, Sparkle, Trash } from '@phosphor-icons/react';
+import { BookOpen, Scroll, Sparkle } from '@phosphor-icons/react';
 import { Button } from '@/shade/components/ui/button';
 import { Page } from '@/shade/components/Page';
 import { BackButton } from '@/shade/components/BackButton';
@@ -24,14 +20,13 @@ import { Skeleton } from '@/shade/components/ui/skeleton';
 import { Switch } from '@/shade/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shade/components/ui/tabs';
 import { shadeToast } from '@/shade/lib/toasts';
-import { cn } from '@/shade/lib/utils';
 import { t, type StringKey } from '@/shade/strings';
 import { useConfig, type NotificationSettings } from '@/contexts/ConfigContext';
-import { RecordingSettings } from '@/components/RecordingSettings';
-import { SummaryModelSettings } from '@/components/SummaryModelSettings';
-import { BetaSettings } from '@/components/BetaSettings';
 import { LANGS, setLang, useLang, type Lang } from '@/shade/lib/lang';
 import { MEETING_LANGUAGE_ID, MeetingLanguage, ModelChoice } from '@/shade/components/SpeechChoice';
+import { Row, Section, SelectField } from '@/shade/components/settings/kit';
+import { RecordingTab } from '@/shade/components/settings/RecordingTab';
+import { SummaryTab } from '@/shade/components/settings/SummaryTab';
 import { SpeechWords } from '@/shade/components/SpeechWords';
 import { FeedbackMorph } from '@/shade/components/feedback/FeedbackMorph';
 import { LicensesDialog } from '@/shade/components/LicensesDialog';
@@ -44,37 +39,12 @@ const TABS = [
   { value: 'recording', label: 'settingsRecording', icon: Microphone },
   { value: 'transcription', label: 'settingsTranscription', icon: Waveform },
   { value: 'summary', label: 'settingsSummary', icon: Sparkle },
-  { value: 'beta', label: 'settingsBeta', icon: Flask },
   { value: 'about', label: 'settingsAbout', icon: BookOpen },
 ] as const satisfies readonly { value: string; label: StringKey; icon: unknown }[];
 type TabValue = (typeof TABS)[number]['value'];
 
 // Разделы вкладки один под другим: 32 px между группами
 const TAB = 'mt-0 flex-col gap-8 data-[state=active]:flex';
-
-/** Раздел настроек: открытая группа внутри плитки страницы, заголовок 22/28. */
-function Section({ title, children, className }: { title?: string; children: ReactNode; className?: string }) {
-  return (
-    <section className={className} aria-label={title}>
-      {title && <h2 className="text-[22px] font-bold leading-7 tracking-tight">{title}</h2>}
-      <div className={cn('flex flex-col gap-1', title && 'mt-3')}>{children}</div>
-    </section>
-  );
-}
-
-/** Строка: подпись слева, управление справа в колонке 200 px (переключатели на одной линии). */
-function Row({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-3 py-3">
-      <div className="min-w-0 flex-1 basis-64">
-        <p className="text-base font-medium">{title}</p>
-        {hint && <div className="mt-1 text-sm text-muted-foreground">{hint}</div>}
-      </div>
-      {/* Кнопки на всю ширину колонки, переключатель у её правого края */}
-      {children !== null && <div className="flex w-[200px] shrink-0 justify-end [&>button:not([role=switch])]:w-full">{children}</div>}
-    </div>
-  );
-}
 
 /** Переключатель показывает то же, что проверяет ядро перед уведомлением: show_recording_started и _stopped. */
 function NotificationsRow() {
@@ -130,53 +100,14 @@ function NotificationsRow() {
   );
 }
 
-function StorageRow() {
-  useLang();
-  const { storageLocations, loadPreferences } = useConfig();
-
-  useEffect(() => {
-    void loadPreferences();
-  }, [loadPreferences]);
-
-  const open = async () => {
-    try {
-      await invoke('open_recordings_folder');
-    } catch (error) {
-      shadeToast.error(t('openFolderFailed'), { description: String(error) });
-    }
-  };
-
-  return (
-    <Row
-      title={t('recordingsFolder')}
-      hint={
-        storageLocations?.recordings ? (
-          <span className="break-all font-mono text-[13px]">{storageLocations.recordings}</span>
-        ) : (
-          <Skeleton className="mt-1 h-4 w-64 rounded-lg" />
-        )
-      }
-    >
-      <Button variant="outline" onClick={() => void open()}>
-        <FolderOpen />
-        {t('openFolder')}
-      </Button>
-    </Row>
-  );
-}
-
 const LANG_NAME: Record<Lang, StringKey> = { ru: 'langRu', en: 'langEn' };
-
-const LANG_SELECT =
-  'h-12 w-full appearance-none rounded-full bg-muted px-5 text-[15px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 /** Язык интерфейса: выбор запоминается и применяется сразу, без перезапуска (lib/lang.ts). */
 function InterfaceLanguageRow() {
   const lang = useLang();
   return (
     <Row title={t('interfaceLanguageRow')} hint={t('interfaceLanguageHint')}>
-      <select
-        className={LANG_SELECT}
+      <SelectField
         aria-label={t('interfaceLanguageRow')}
         value={lang}
         onChange={(e) => setLang(e.target.value as Lang)}
@@ -186,7 +117,7 @@ function InterfaceLanguageRow() {
             {t(LANG_NAME[code])}
           </option>
         ))}
-      </select>
+      </SelectField>
     </Row>
   );
 }
@@ -194,26 +125,16 @@ function InterfaceLanguageRow() {
 function GeneralTab() {
   useLang();
   return (
-    // Бенто: разделы отдельными плитками, 8 px между плитками
-    <div className="flex flex-col gap-8">
+    <>
       <Section title={t('interfaceLanguage')}>
         <InterfaceLanguageRow />
-      </Section>
-      {/* Язык встреч: один выбор, модель по нему подбирает «Авто» во вкладке «Распознавание» */}
-      <Section title={t('meetingLangsTitle')}>
-        <p className="-mt-1 mb-2 text-sm text-muted-foreground">{t('meetingLangHint')}</p>
+        {/* Язык встреч: одна строка, модель по нему подбирает «Авто» во вкладке «Распознавание» */}
         <MeetingLanguage />
       </Section>
       <Section title={t('settingsSectionNotifications')}>
         <NotificationsRow />
       </Section>
-      <Section title={t('settingsSectionStorage')}>
-        <StorageRow />
-      </Section>
-      <Section title={t('feedbackSection')}>
-        <FeedbackRows />
-      </Section>
-    </div>
+    </>
   );
 }
 
@@ -248,14 +169,14 @@ function FeedbackRows() {
 function SpeechTab({ onChangeLanguage }: { onChangeLanguage: () => void }) {
   useLang();
   return (
-    <div className="flex flex-col gap-8">
+    <>
       <Section title={t('modelSection')}>
         <ModelChoice onChangeLanguage={onChangeLanguage} />
       </Section>
       <Section title={t('speechWordsTitle')}>
         <SpeechWords />
       </Section>
-    </div>
+    </>
   );
 }
 
@@ -269,46 +190,21 @@ function AboutTab() {
   }, []);
 
   return (
-    <Section title={t('settingsAbout')}>
-      <Row title={t('appName')} hint={version ? `${t('version')} ${version}` : undefined}>
-        {null}
-      </Row>
-      <Row title={t('licensesTitle')} hint={t('licensesHint')}>
-        <Button variant="outline" onClick={() => setLicensesOpen(true)}>
-          <Scroll />
-          {t('licensesShow')}
-        </Button>
-      </Row>
-      <LicensesDialog open={licensesOpen} onOpenChange={setLicensesOpen} />
-    </Section>
-  );
-}
-
-/**
- * Секция оригинала в мосте: наши цвета и тексты поверх оригинальной разметки.
- * Монтируется только на клиенте: мост переводит текст после гидратации.
- */
-function Legacy({ children, className }: { children: ReactNode; className?: string }) {
-  // key={lang}: при смене языка секция оригинала собирается заново, иначе мост оставил бы
-  // в уже переведённых узлах прежний язык (LegacyBridge подменяет только новые узлы)
-  const lang = useLang();
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-  return (
-    <div key={lang} className={`shade-legacy ${className ?? ''}`}>
-      {mounted ? children : <Skeleton className="h-40 w-full rounded-nested" />}
-    </div>
-  );
-}
-
-/** Вкладка из секций оригинала: одна плитка, внутри вложенная ступень тона (.shade-nest). */
-function LegacyTile({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
-  return (
-    <Section title={title}>
-      <div className="shade-nest">
-        <Legacy className={className}>{children}</Legacy>
-      </div>
-    </Section>
+    <>
+      <Section title={t('settingsAbout')}>
+        <Row title={t('appName')} hint={version ? `${t('version')} ${version}` : undefined} />
+        <Row title={t('licensesTitle')} hint={t('licensesHint')}>
+          <Button variant="outline" onClick={() => setLicensesOpen(true)}>
+            <Scroll />
+            {t('licensesShow')}
+          </Button>
+        </Row>
+        <LicensesDialog open={licensesOpen} onOpenChange={setLicensesOpen} />
+      </Section>
+      <Section title={t('feedbackSection')}>
+        <FeedbackRows />
+      </Section>
+    </>
   );
 }
 
@@ -361,9 +257,7 @@ function SettingsContent() {
         <GeneralTab />
       </TabsContent>
       <TabsContent value="recording" className={TAB}>
-        <LegacyTile title={t('settingsRecording')}>
-          <RecordingSettings />
-        </LegacyTile>
+        <RecordingTab />
       </TabsContent>
       <TabsContent value="transcription" className={TAB}>
         <SpeechTab
@@ -379,15 +273,7 @@ function SettingsContent() {
         />
       </TabsContent>
       <TabsContent value="summary" className={TAB}>
-        {/* shade-no-autosummary: переключатель «Итоги автоматически» скрыт, Shade делает итоги только по кнопке */}
-        <LegacyTile title={t('settingsSummary')} className="shade-no-autosummary">
-          <SummaryModelSettings />
-        </LegacyTile>
-      </TabsContent>
-      <TabsContent value="beta" className={TAB}>
-        <LegacyTile title={t('settingsBeta')}>
-          <BetaSettings />
-        </LegacyTile>
+        <SummaryTab />
       </TabsContent>
       <TabsContent value="about" className={TAB}>
         <AboutTab />

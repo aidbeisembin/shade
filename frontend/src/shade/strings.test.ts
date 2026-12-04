@@ -292,3 +292,41 @@ describe('подпись карточек в одну строку, окон н�
     });
   }
 });
+
+// Настройки (чистка 04.12.2026, docs/ui/settings.md): подпись строки не длиннее двух строк в окне по
+// умолчанию. Замер в окне 1100 × 700: колонка подписи 690 px, ru ~7,3 px на знак, en ~6,8, то есть
+// ~95 знаков в строке; бюджет 150 с запасом на перенос по словам. У строки списка (модели) колонка
+// уже на кнопку справа: ~560 px, бюджет 120. Подстановки заполнены типичными значениями; {error}
+// (текст ядра) не меряем: он может быть любым и показан как есть.
+describe('Настройки: подпись не длиннее двух строк', () => {
+  const ROW = [
+    'interfaceLanguageHint', 'langOptRuHint', 'langCapEn', 'langOptRuEnHint', 'langCapOther', 'notificationsHint', 'notificationsNoPermission',
+    'micRowHint', 'systemAudioRowHint', 'devicesLoadFailed', 'autoSaveOffHint', 'settingsDevicesLocked',
+    'speechWordsHint', 'modelNowName',
+    'summaryHintBuiltin', 'summaryHintOllama', 'summaryHintOllamaRemote', 'summaryHintCloud', 'summaryHintServer', 'summaryHintPending', 'summaryHintUnset',
+    'summaryKeyHint', 'summaryOllamaHint', 'summaryOllamaMissing', 'summaryServerHint', 'summaryServerKeyHint', 'summaryLangHint',
+    'feedbackRowHint', 'feedbackAskHint', 'statsHint', 'licensesHint',
+  ];
+  const LIST = [
+    'modelGigaamAbout', 'modelTurboAbout', 'modelParakeetAbout', 'modelLargeAbout', 'modelMediumAbout', 'modelSmallAbout', 'modelBaseAbout', 'modelTinyAbout',
+    'modelUnfitNoEnglish', 'modelUnfitOnlyRussian', 'modelUnfitNoLanguage',
+    'summaryGemma1About', 'summaryGemma4About', 'summaryQwen2About', 'summaryQwen4About',
+  ];
+  const fill = (s: string, lang: 'ru' | 'en') =>
+    s
+      .replace('{name}', 'OpenRouter')
+      .replace('{host}', 'ollama.example.com')
+      .replace('{need}', lang === 'ru' ? 'введите ключ' : 'enter a key');
+  const check = (list: string[], max: number) => {
+    for (const k of list) {
+      expect([k, typeof ruD[k]]).toEqual([k, 'string']);
+      expect([k, 'ru', fill(ruD[k] as string, 'ru').length <= max]).toEqual([k, 'ru', true]);
+      expect([k, 'en', fill(enD[k] as string, 'en').length <= max]).toEqual([k, 'en', true]);
+    }
+  };
+  test('подпись строки: до 150 знаков', () => check(ROW, 150));
+  test('описание в строке списка: до 120 знаков', () => check(LIST, 120));
+  test('метка у модели одним словом', () => {
+    for (const d of [ruD, enD]) expect((d.modelBadge as string).trim().split(/\s+/)).toHaveLength(1);
+  });
+});

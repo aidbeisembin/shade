@@ -378,3 +378,77 @@ describe('«Услышан английский» как раньше: толь�
     expect(shouldSwitch(tally, variantOf(PARAKEET.provider, PARAKEET.model, 'ru'))).toBe(false);
   });
 });
+
+// ─── Чистка настроек 04.12.2026: таблица случаев PR #79, «Язык встреч» и «Модель» ───
+
+describe('язык встреч: таблетки и одна подпись, меняется с выбором', () => {
+  const { LANG_CAPTION, LANG_SEGMENT, LANG_KINDS } = choice;
+  it('четыре таблетки по порядку: Русский, English, Оба, Другой…', () => {
+    expect(LANG_KINDS.map((k) => LANG_SEGMENT[k])).toEqual(['langOptRu', 'langOptEn', 'langOptBoth', 'langOptOther']);
+  });
+  it('у каждого пункта своя подпись', () => {
+    expect(LANG_KINDS.map((k) => LANG_CAPTION[k])).toEqual(['langOptRuHint', 'langCapEn', 'langOptRuEnHint', 'langCapOther']);
+    expect(new Set(LANG_KINDS.map((k) => LANG_CAPTION[k])).size).toBe(4);
+  });
+  it('заданный раньше немецкий: таблетка «Другой…», «Другой…» сохраняет язык', () => {
+    expect(langKind('de')).toBe('other');
+    expect(codeOfKind('other', 'de')).toBe('de');
+    expect(codeOfKind('other', 'ru')).toBe('auto');
+  });
+});
+
+describe('модель: переключатель «Выбирать модель автоматически»', () => {
+  const { autoSwitch, onAutoToggle } = choice;
+  it('модель «Авто»: включён, списка нет', () => {
+    expect(autoSwitch('auto', false)).toEqual({ on: true, listVisible: false });
+  });
+  it('своя модель: выключен, список виден', () => {
+    expect(autoSwitch('parakeet', false)).toEqual({ on: false, listVisible: true });
+  });
+  it('модель не из списка (облако оригинала): выключен, список виден', () => {
+    expect(autoSwitch('unknown', false)).toEqual({ on: false, listVisible: true });
+  });
+  it('выключили при «Авто»: список открыт, в ядро ничего не уходит', () => {
+    expect(onAutoToggle(false, 'auto')).toEqual({ listOpen: true, chooseAuto: false });
+    expect(autoSwitch('auto', true)).toEqual({ on: false, listVisible: true });
+  });
+  it('выключили и ничего не выбрали: после перезапуска (listOpen сброшен) снова включён', () => {
+    expect(autoSwitch(modelChoiceOf(GIGAAM.provider, GIGAAM.model, 'ru'), false).on).toBe(true);
+  });
+  it('включили при своей модели: модель «Авто»; при «Авто» ничего не меняется', () => {
+    expect(onAutoToggle(true, 'whisper-small')).toEqual({ listOpen: false, chooseAuto: true });
+    expect(onAutoToggle(true, 'auto')).toEqual({ listOpen: false, chooseAuto: false });
+  });
+  it('включили: выбор «Авто» по языку тот же, что раньше (English → Whisper Turbo)', async () => {
+    const w = world({ ...SMALL, language: 'en' }, ['large-v3-turbo-q5_0']);
+    await app.chooseModel('auto', w.state.current, w.deps);
+    expect(w.state.pending?.variant).toBe('en');
+    expect(w.view().model).toBe('auto');
+    expect(choice.autoSwitch(w.view().model, false).on).toBe(true);
+  });
+});
+
+describe('модель: справа в строке одно', () => {
+  const { modelSide } = choice;
+  const base = { selected: false, unfit: false, checked: true, ready: false, active: false, percent: 0, canDelete: false, mb: 547 };
+  it('не скачана: размер', () => expect(modelSide(base)).toEqual({ kind: 'size', mb: 547 }));
+  it('ещё не проверена: ничего (размер не мигает)', () => expect(modelSide({ ...base, checked: false })).toEqual({ kind: 'none' }));
+  it('качается: проценты, округлённые и в пределах 0-100', () => {
+    expect(modelSide({ ...base, active: true, percent: 41.6 })).toEqual({ kind: 'progress', percent: 42 });
+    expect(modelSide({ ...base, active: true, percent: 130 })).toEqual({ kind: 'progress', percent: 100 });
+  });
+  it('скачана и не нужна: «Удалить»; нужна: ничего', () => {
+    expect(modelSide({ ...base, ready: true, canDelete: true })).toEqual({ kind: 'delete' });
+    expect(modelSide({ ...base, ready: true })).toEqual({ kind: 'none' });
+  });
+  it('выбрана: ничего (ход загрузки и ошибки под описанием)', () => {
+    expect(modelSide({ ...base, selected: true, active: true, percent: 10 })).toEqual({ kind: 'none' });
+  });
+  it('не подходит языку: размера нет, скачанную можно удалить', () => {
+    expect(modelSide({ ...base, unfit: true })).toEqual({ kind: 'none' });
+    expect(modelSide({ ...base, unfit: true, ready: true, canDelete: true })).toEqual({ kind: 'delete' });
+  });
+  it('в списке все восемь моделей, основные первыми', () => {
+    expect(choice.ALL_MODELS).toEqual(['gigaam', 'whisper-turbo', 'parakeet', 'whisper-large', 'whisper-medium', 'whisper-small', 'whisper-base', 'whisper-tiny']);
+  });
+});

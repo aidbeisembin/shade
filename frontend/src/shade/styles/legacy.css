@@ -3059,12 +3059,6 @@
   margin-left: 2px;
 }
 
-/* Итоги: первая карточка SummaryModelSettings («Итоги автоматически»).
-   В Shade итоги создаются только по кнопке, поэтому переключатель не показываем. */
-.shade-no-autosummary > .flex.flex-col.gap-4 > div:first-child {
-  display: none;
-}
-
 /* Лоадеры оригинала: тот же стиль, что у Spinner и Skeleton в Shade (токены
    --loader, --skeleton, --loader-speed в globals.css). Цвет спиннера нейтральный,
    в кнопке берётся цвет текста кнопки; размеры 16 и 20 px; без подложек. */

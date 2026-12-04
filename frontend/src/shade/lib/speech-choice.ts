@@ -13,6 +13,7 @@
 //
 // Здесь только чистые функции: что показать и что сделать. Исполняет speech-choice-app.ts.
 
+import type { StringKey } from '../strings';
 import { GUARD_SPEC } from './english-heard';
 import {
   GIGAAM_PROVIDER,
@@ -31,6 +32,11 @@ import {
 /** Язык встреч одним выбором. `other`: любой код, кроме ru, en и ru-en («Определять сам», немецкий…). */
 export type LangKind = 'ru' | 'en' | 'ru-en' | 'other';
 export const LANG_KINDS: readonly LangKind[] = ['ru', 'en', 'ru-en', 'other'];
+
+/** Таблетки языка встреч в «Общих» (чистка настроек 04.12.2026): «Русский», «English», «Оба», «Другой…». */
+export const LANG_SEGMENT = { ru: 'langOptRu', en: 'langOptEn', 'ru-en': 'langOptBoth', other: 'langOptOther' } as const satisfies Record<LangKind, StringKey>;
+/** Подпись под языком встреч: одна, меняется с выбором. */
+export const LANG_CAPTION = { ru: 'langOptRuHint', en: 'langCapEn', 'ru-en': 'langOptRuEnHint', other: 'langCapOther' } as const satisfies Record<LangKind, StringKey>;
 
 /** Код «Другого…» по умолчанию, пока человек не выбрал язык в списке: Whisper определяет сам. */
 export const OTHER_DEFAULT_CODE = 'auto';
@@ -265,4 +271,51 @@ export function planModel(choice: 'auto' | ModelId, shown: Speech): Plan {
   const spec = specOf(choice, shown.provider, shown.model);
   if (shown.provider === spec.provider && shown.model === spec.model) return { kind: 'nothing' };
   return { kind: 'manual', spec };
+}
+
+// ─── Вид раздела «Модель распознавания» (чистка настроек 04.12.2026) ───
+
+/** Все модели списка: две основные, дальше остальные. */
+export const ALL_MODELS: readonly ModelId[] = [...MAIN_MODELS, ...OTHER_MODELS];
+
+/**
+ * Переключатель «Выбирать модель автоматически» и список моделей. Ключа у переключателя нет:
+ * включён, если модель совпадает с выбором «Авто» и человек не открыл список сам (`listOpen`,
+ * состояние экрана). Выключил и ничего не выбрал: в хранилище ничего не изменилось, после
+ * перезапуска переключатель снова включён. Список виден, только когда переключатель выключен.
+ */
+export function autoSwitch(choice: ModelChoice, listOpen: boolean): { on: boolean; listVisible: boolean } {
+  const on = choice === 'auto' && !listOpen;
+  return { on, listVisible: !on };
+}
+
+/** Что делает переключатель: включили - модель «Авто» (если стоит своя); выключили - только открыть список. */
+export function onAutoToggle(next: boolean, choice: ModelChoice): { listOpen: boolean; chooseAuto: boolean } {
+  if (next) return { listOpen: false, chooseAuto: choice !== 'auto' };
+  return { listOpen: true, chooseAuto: false };
+}
+
+/** Справа в строке модели одно: размер нескачанной, ход загрузки, «Удалить» ненужной или ничего. */
+export type ModelSide = { kind: 'none' } | { kind: 'size'; mb: number } | { kind: 'progress'; percent: number } | { kind: 'delete' };
+
+export function modelSide(o: {
+  /** Выбрана: её ход загрузки и ошибки под описанием, справа пусто. */
+  selected: boolean;
+  /** Не подходит языку: строка выключена, справа пусто (кроме «Удалить» у скачанной). */
+  unfit: boolean;
+  /** Проверено, скачана ли. Пока не проверено, размер не показываем. */
+  checked: boolean;
+  ready: boolean;
+  /** Качается сейчас (её ждёт «Авто» или ручной выбор). */
+  active: boolean;
+  percent: number;
+  /** deletable(): не распознаёт, не ждёт загрузки, не нужна «Авто», не идёт запись. */
+  canDelete: boolean;
+  mb: number;
+}): ModelSide {
+  if (o.selected) return { kind: 'none' };
+  if (o.active) return { kind: 'progress', percent: Math.max(0, Math.min(100, Math.round(o.percent))) };
+  if (o.ready) return o.canDelete ? { kind: 'delete' } : { kind: 'none' };
+  if (!o.checked || o.unfit) return { kind: 'none' };
+  return { kind: 'size', mb: o.mb };
 }
