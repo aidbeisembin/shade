@@ -13,6 +13,7 @@
 //
 // Здесь только чистые функции: что показать и что сделать. Исполняет speech-choice-app.ts.
 
+import { GUARD_SPEC } from './english-heard';
 import {
   GIGAAM_PROVIDER,
   GIGAAM_SPEC,
@@ -102,12 +103,21 @@ export function specOf(id: ModelId, currentProvider?: string | null, currentMode
   if (id === 'gigaam') return GIGAAM_SPEC;
   if (id === 'whisper-turbo') return currentModel === WHISPER_TURBO_FULL_SPEC.model ? WHISPER_TURBO_FULL_SPEC : WHISPER_TURBO_SPEC;
   const family = FAMILIES[id];
-  if (currentModel && modelIdOf(currentProvider, currentModel) === id) {
-    const mb = id === 'parakeet' && currentModel !== family.spec.model ? 661 : family.spec.mb;
-    return { ...family.spec, model: currentModel, mb };
+  if (currentModel && currentModel !== family.spec.model && modelIdOf(currentProvider, currentModel) === id) {
+    // Один объект на модель: экран держит spec в зависимостях эффектов (проверка модели), новый
+    // объект на каждый вызов зацикливал проверку и перерисовку
+    const cacheKey = `${id}/${currentModel}`;
+    let spec = SPEC_CACHE.get(cacheKey);
+    if (!spec) {
+      spec = { ...family.spec, model: currentModel, mb: id === 'parakeet' ? 661 : family.spec.mb };
+      SPEC_CACHE.set(cacheKey, spec);
+    }
+    return spec;
   }
   return family.spec;
 }
+
+const SPEC_CACHE = new Map<string, SpeechModelSpec>();
 
 /** Что выбрало бы «Авто» для языка. */
 export function autoModelId(language: string | null | undefined): ModelId {
@@ -216,6 +226,33 @@ export function planLanguage(shown: Speech, next: string): Plan {
   if (choice === 'whisper-turbo') return variantPlan(turboVariant(next), next);
   if (choice === 'gigaam') return variantPlan('ru', next);
   return { kind: 'language', language: next };
+}
+
+/**
+ * Язык встреч записать сразу, не дожидаясь модели «Авто»: текущая модель понимает новый язык
+ * (разбор штаба 04.12). English + Turbo → «Русский», GigaAM не скачана: Turbo сразу распознаёт
+ * по-русски, GigaAM включится, когда скачается. Не понимает (GigaAM → English) - язык ждёт модель.
+ */
+export function languageNow(current: Speech, next: string): boolean {
+  if (current.language === next) return false;
+  const id = modelIdOf(current.provider, current.model);
+  return id !== null && unfitReason(id, next) === null;
+}
+
+/**
+ * Можно ли предложить «Удалить» у скачанной модели (разбор штаба 04.12): она не распознаёт сейчас,
+ * не ждёт загрузки (`shown`), не нужна «Авто» для языка встреч. Whisper tiny не удаляется, пока
+ * распознаёт GigaAM: это определитель «Услышан английский», SpeechKeeper сразу скачал бы её снова.
+ * Во время записи не удаляется ничего. Скачана ли модель, проверяет экран.
+ */
+export function deletable(id: ModelId, spec: SpeechModelSpec, ctx: { current: Speech; shown: Speech; recording: boolean }): boolean {
+  if (ctx.recording) return false;
+  const same = (s: Speech) => s.provider === spec.provider && s.model === spec.model;
+  if (same(ctx.current) || same(ctx.shown)) return false;
+  if (id === autoModelId(ctx.shown.language ?? OTHER_DEFAULT_CODE)) return false;
+  const onGigaam = ctx.current.provider === GIGAAM_PROVIDER || ctx.shown.provider === GIGAAM_PROVIDER;
+  if (spec.model === GUARD_SPEC.model && spec.provider === GUARD_SPEC.provider && onGigaam) return false;
+  return true;
 }
 
 /** Выбор в «Модели распознавания». Неподходящая языку модель не выбирается (карточка выключена). */

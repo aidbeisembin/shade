@@ -3,15 +3,16 @@
 // Язык встреч и модель распознавания (решение владельца 04.12.2026, docs/ui/settings.md):
 //  - MeetingLanguage: один выбор «Русский», «English», «Русский и английский», «Другой…» (Настройки →
 //    Общие). LangOptions: те же три первых пункта на первом запуске и в «Распознать заново».
-//  - ModelChoice: «Авто» и карточки моделей (Настройки → Распознавание). Правила: lib/speech-choice.ts,
+//  - ModelChoice: «Авто» и карточки моделей (Настройки → Распознавание), «Удалить» у скачанной ненужной. Правила: lib/speech-choice.ts,
 //    исполнение: lib/speech-choice-app.ts.
 
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
-import { CaretDown } from '@phosphor-icons/react';
+import { CaretDown, Trash } from '@phosphor-icons/react';
 import { useConfig } from '@/contexts/ConfigContext';
 import type { TranscriptModelProps } from '@/components/TranscriptSettings';
 import { LANGUAGES } from '@/constants/languages';
 import { Button } from '@/shade/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/shade/components/ui/dialog';
 import { Spinner } from '@/shade/components/ui/spinner';
 import { corner } from '@/shade/lib/corner';
 import { locale, useLang } from '@/shade/lib/lang';
@@ -19,6 +20,7 @@ import { useRecordingControls } from '@/shade/lib/recording-controls';
 import {
   autoModelId,
   codeOfKind,
+  deletable,
   langKind,
   MAIN_MODELS,
   modelChoiceOf,
@@ -32,7 +34,7 @@ import {
   type Unfit,
 } from '@/shade/lib/speech-choice';
 import { chooseLanguage, chooseModel, pendingView, useManualPending, type ChoiceDeps, type ConflictCard } from '@/shade/lib/speech-choice-app';
-import { cancelSpeechModel, checkSpeechModel, ensureSpeechModel, saveSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
+import { cancelSpeechModel, checkSpeechModel, deleteSpeechModel, ensureSpeechModel, saveSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
 import { engineName, MODEL_NAME } from '@/shade/lib/speech-names';
 import { chooseVariant, clearPending, pendingModel, readPending, usePendingVariant } from '@/shade/lib/speech-switch';
 import type { SpeechModelSpec, SpeechTarget } from '@/shade/lib/speech-variant';
@@ -164,6 +166,7 @@ function Option({
   badge,
   children,
   compact,
+  className,
 }: {
   checked: boolean;
   disabled?: boolean;
@@ -172,6 +175,7 @@ function Option({
   badge?: ReactNode;
   children?: ReactNode;
   compact?: boolean;
+  className?: string;
 }) {
   const id = useId();
   return (
@@ -195,6 +199,7 @@ function Option({
         checked ? 'border-[hsl(var(--primary-edge))] bg-card' : 'border-transparent bg-muted',
         !checked && !disabled && 'cursor-pointer hover:bg-input',
         disabled && 'cursor-default',
+        className,
       )}
     >
       <span
@@ -338,31 +343,125 @@ function DownloadStatus({ spec, waiting }: { spec: SpeechModelSpec; waiting: boo
   );
 }
 
-/** Размер только у нескачанной модели. */
+/** Размер только у нескачанной модели, которая не качается. */
 function DownloadSize({ spec }: { spec: SpeechModelSpec }) {
   useLang();
-  const { state, checked } = useSpeechModel(spec);
+  const { state, checked, active } = useSpeechModel(spec);
   useEffect(() => {
     void checkSpeechModel(spec);
   }, [spec]);
-  if (!checked || state.ready) return null;
+  // Качается (её ждёт «Авто»): ход загрузки уже под выбранным пунктом, размер здесь лишний
+  if (!checked || state.ready || active) return null;
   return <span className="block">{tf('modelDownload', { mb: spec.mb })}</span>;
 }
 
-function ModelCard({ id, selected, recommended, language, shown, waiting, onSelect }: { id: ModelId; selected: boolean; recommended: boolean; language: string; shown: Speech; waiting: boolean; onSelect: () => void }) {
+/** Подтверждение удаления модели: размер, что будет, ошибка ядра в том же окне. */
+function DeleteModelDialog({ id, spec, onClose }: { id: ModelId; spec: SpeechModelSpec; onClose: () => void }) {
+  useLang();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const confirm = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteSpeechModel(spec);
+      onClose();
+    } catch (err) {
+      // Ядро отказало: модель остаётся скачанной, причина в окне и в журнале
+      log(`${spec.model}: не удалилась`, err);
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open onOpenChange={(v) => !v && !busy && onClose()}>
+      <DialogContent>
+        <DialogTitle>{tf('modelDeleteTitle', { name: MODEL_NAME[id] })}</DialogTitle>
+        <DialogDescription>{tf('modelDeleteHint', { mb: spec.mb })}</DialogDescription>
+        {error && (
+          <p role="alert" className="text-sm font-medium text-foreground">
+            {tf('modelDeleteFailed', { error })}
+          </p>
+        )}
+        <DialogFooter>
+          <Button variant="outline" size="main" onClick={onClose} disabled={busy}>
+            {t('cancel')}
+          </Button>
+          <Button variant="destructive" size="main" onClick={() => void confirm()} disabled={busy}>
+            {busy ? <Spinner tone="inherit" /> : <Trash />}
+            {t('delete')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ModelCard({
+  id,
+  selected,
+  recommended,
+  language,
+  current,
+  shown,
+  waiting,
+  recording,
+  onSelect,
+}: {
+  id: ModelId;
+  selected: boolean;
+  recommended: boolean;
+  language: string;
+  current: Speech;
+  shown: Speech;
+  waiting: boolean;
+  recording: boolean;
+  onSelect: () => void;
+}) {
   useLang();
   const reason = unfitReason(id, language);
   const spec = specOf(id, shown.provider, shown.model);
   const [what, when, cost] = ABOUT[id];
+  const canDelete = !selected && deletable(id, spec, { current, shown, recording });
+  const { state } = useSpeechModel(spec);
+  useEffect(() => {
+    if (canDelete) void checkSpeechModel(spec);
+  }, [canDelete, spec]);
+  const [confirming, setConfirming] = useState(false);
+  const showDelete = canDelete && state.ready;
   return (
-    <Option checked={selected} disabled={Boolean(reason) && !selected} onSelect={onSelect} title={MODEL_NAME[id]} badge={recommended ? t('modelForYourLang') : undefined}>
-      {reason && <span className="block font-medium text-foreground">{t(UNFIT[reason])}</span>}
-      <span className="block">{t(what)}</span>
-      <span className="block">{t(when)}</span>
-      <span className="block">{t(cost)}</span>
-      {!reason && !selected && <DownloadSize spec={spec} />}
-      {selected && <DownloadStatus spec={spec} waiting={waiting} />}
-    </Option>
+    // «Удалить» рядом с пунктом, а не внутри: кнопка в role="radio" была бы вложенным управлением
+    <div className="relative">
+      <Option
+        checked={selected}
+        disabled={Boolean(reason) && !selected}
+        onSelect={onSelect}
+        title={MODEL_NAME[id]}
+        badge={recommended ? t('modelForYourLang') : undefined}
+        className={showDelete ? 'pr-32' : undefined}
+      >
+        {reason && <span className="block font-medium text-foreground">{t(UNFIT[reason])}</span>}
+        <span className="block">{t(what)}</span>
+        <span className="block">{t(when)}</span>
+        <span className="block">{t(cost)}</span>
+        {!reason && !selected && <DownloadSize spec={spec} />}
+        {selected && <DownloadStatus spec={spec} waiting={waiting} />}
+      </Option>
+      {showDelete && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="absolute right-2 top-2 hover:bg-input"
+          aria-label={tf('modelDeleteLabel', { name: MODEL_NAME[id] })}
+          onClick={() => setConfirming(true)}
+        >
+          <Trash />
+          {t('delete')}
+        </Button>
+      )}
+      {confirming && <DeleteModelDialog id={id} spec={spec} onClose={() => setConfirming(false)} />}
+    </div>
   );
 }
 
@@ -381,7 +480,18 @@ export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void
 
   const pick = (next: 'auto' | ModelId) => void chooseModel(next, current, deps).catch((error) => log('выбор модели не записался', error));
   const card = (id: ModelId) => (
-    <ModelCard key={id} id={id} selected={choice === id} recommended={id === auto} language={language} shown={shown} waiting={waiting} onSelect={() => pick(id)} />
+    <ModelCard
+      key={id}
+      id={id}
+      selected={choice === id}
+      recommended={id === auto}
+      language={language}
+      current={current}
+      shown={shown}
+      waiting={waiting}
+      recording={isRecording}
+      onSelect={() => pick(id)}
+    />
   );
 
   return (
@@ -394,7 +504,7 @@ export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void
         </button>
       </p>
       <div role="radiogroup" aria-label={t('modelSection')} className="flex flex-col gap-1.5">
-        <Option checked={choice === 'auto'} onSelect={() => pick('auto')} title={t('modelAuto')} badge={t('modelAutoBadge')}>
+        <Option checked={choice === 'auto'} onSelect={() => pick('auto')} title={t('modelAuto')}>
           {/* Выбрано «Авто»: «Сейчас: …»; выбрана своя модель: что выбрало бы «Авто» */}
           <span className="block">{tf(choice === 'auto' ? 'modelNow' : 'modelWould', { why: whyLine(language) })}</span>
           {choice === 'auto' && <DownloadStatus spec={specOf(auto, shown.provider, shown.model)} waiting={waiting} />}

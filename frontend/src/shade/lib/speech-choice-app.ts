@@ -8,6 +8,8 @@
 //    вызывает settleManual). Окно закрыли посередине: выбор не сохранится (новый ключ задача
 //    запрещает), скачанная часть останется на диске, повторный выбор продолжит загрузку с места.
 //    Так же было у секции оригинала «Ручной выбор модели».
+//  - Смена языка, когда модель «Авто» ещё качается: текущая модель понимает новый язык - язык
+//    записывается сразу, модель меняется после загрузки; не понимает - язык ждёт вместе с моделью.
 //  - Смена языка, при которой ручная модель не подходит: «Авто» и одна карточка в углу с причиной и
 //    «Вернуть» (прежние язык и модель), docs/ui/notifications.md, №23.
 //
@@ -16,6 +18,7 @@
 import { useSyncExternalStore } from 'react';
 import {
   autoModelId,
+  languageNow,
   planLanguage,
   planModel,
   shownSpeech,
@@ -113,10 +116,11 @@ function dropPending(deps: ChoiceDeps) {
   deps.clearPending();
 }
 
-function runVariant(variant: SpeechVariant, language: string | undefined, current: Speech, deps: ChoiceDeps) {
+function runVariant(variant: SpeechVariant, language: string | undefined, current: Speech, deps: ChoiceDeps): ChoicePlan {
   dropManual(deps);
   const plan = deps.chooseVariant(variant, current, language);
   if (plan.kind === 'language') deps.setLanguage(plan.language);
+  return plan;
 }
 
 async function runManual(spec: SpeechModelSpec, current: Speech, deps: ChoiceDeps): Promise<void> {
@@ -153,9 +157,15 @@ export function chooseLanguage(next: string, current: Speech, deps: ChoiceDeps):
   switch (plan.kind) {
     case 'nothing':
       return;
-    case 'variant':
-      runVariant(plan.variant, plan.language, current, deps);
+    case 'variant': {
+      const run = runVariant(plan.variant, plan.language, current, deps);
+      // Модель «Авто» ждёт загрузки, а текущая понимает новый язык: язык сразу, модель потом
+      if (run.kind === 'wait' && languageNow(current, next)) {
+        deps.setLanguage(next);
+        log(deps, `язык ${next} сразу на ${key(current.provider, current.model)}, модель «Авто» после загрузки`);
+      }
       return;
+    }
     case 'language':
       deps.setLanguage(plan.language);
       return;

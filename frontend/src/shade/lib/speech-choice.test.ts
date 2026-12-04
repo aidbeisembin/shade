@@ -99,13 +99,19 @@ describe('сохранённые значения → новый экран (б�
     expect(modelChoiceOf('localWhisper', 'large-v3-q5_0', 'en')).toBe('whisper-large');
     expect(modelChoiceOf('localWhisper', 'tiny', 'en')).toBe('whisper-tiny');
   });
+  it('карточка модели - один и тот же объект при каждом вызове (экран держит его в зависимостях эффектов)', () => {
+    expect(specOf('parakeet', 'parakeet', 'parakeet-tdt-0.6b-v2-int8')).toBe(specOf('parakeet', 'parakeet', 'parakeet-tdt-0.6b-v2-int8'));
+    expect(specOf('parakeet', PARAKEET.provider, PARAKEET.model)).toBe(specOf('parakeet'));
+    expect(specOf('whisper-small', 'localWhisper', 'small-q5_1')).toBe(specOf('whisper-small', 'localWhisper', 'small-q5_1'));
+    expect(specOf('whisper-turbo', TURBO_FULL.provider, TURBO_FULL.model)).toBe(specOf('whisper-turbo', TURBO_FULL.provider, TURBO_FULL.model));
+  });
   it('провайдер не из списка (облако оригинала) → «unknown», не теряется', () => {
     expect(modelChoiceOf('deepgram', 'nova-2-phonecall', 'en')).toBe('unknown');
   });
   it('ожидающий вариант показывается выбранным, пока качается модель', () => {
     const w = world({ ...TURBO, language: 'en' });
     app.chooseLanguage('ru', w.state.current, w.deps);
-    expect(w.state.current).toEqual({ ...TURBO, language: 'en' }); // распознаёт прежняя
+    expect(w.state.current).toEqual({ ...TURBO, language: 'ru' }); // распознаёт прежняя, уже по-русски
     expect(w.view()).toEqual({ lang: 'ru', code: 'ru', model: 'auto' });
   });
 });
@@ -156,20 +162,61 @@ describe('смена языка', () => {
     expect(w.state.pending).toBeNull();
     expect(w.state.cards).toEqual([]);
   });
-  it('«Авто», другая модель не скачана (English → Русский): до конца загрузки распознаёт прежняя', () => {
+  it('«Авто», GigaAM не скачана (English + Turbo → Русский): Turbo сразу по-русски, GigaAM после загрузки', () => {
     const w = world({ ...TURBO, language: 'en' });
     app.chooseLanguage('ru', w.state.current, w.deps);
     expect(w.state.pending?.variant).toBe('ru');
-    expect(w.state.current).toEqual({ ...TURBO, language: 'en' });
+    expect(w.state.current).toEqual({ ...TURBO, language: 'ru' }); // язык сразу, модель прежняя
+    expect(sw.isStale(w.state.pending!, w.state.current)).toBe(false); // смена языка ожидание не снимает
+    expect(w.state.cards).toEqual([]);
     // Загрузка кончилась: SpeechKeeper пишет цель ожидания
     expect(sw.targetForPending(w.state.pending!, w.state.current)).toEqual({ ...GIGAAM, language: 'ru' });
   });
-  it('«Авто», Русский → English: Whisper Turbo, GigaAM не мешает', () => {
+  it('«Авто», Русский и английский или немецкий на Turbo → Русский: язык тоже сразу', () => {
+    for (const from of ['ru-en', 'de', 'auto']) {
+      sw.resetPendingForTest();
+      const w = world({ ...TURBO, language: from });
+      app.chooseLanguage('ru', w.state.current, w.deps);
+      expect(w.state.current).toEqual({ ...TURBO, language: 'ru' });
+      expect(w.state.pending?.variant).toBe('ru');
+    }
+  });
+  it('ожидание GigaAM пропало (не записалось после загрузки): остаётся Turbo на русском, ручной выбор', () => {
+    const w = world({ ...TURBO, language: 'en' });
+    app.chooseLanguage('ru', w.state.current, w.deps);
+    w.state.pending = null; // SpeechKeeper снимает ожидание при отказе записи, тост «не переключилось»
+    expect(w.view()).toEqual({ lang: 'ru', code: 'ru', model: 'whisper-turbo' });
+  });
+  it('передумали, пока качается GigaAM (→ Русский → English): язык сразу назад, ожидание снято', () => {
+    const w = world({ ...TURBO, language: 'en' });
+    app.chooseLanguage('ru', w.state.current, w.deps);
+    app.chooseLanguage('en', { ...w.state.current }, w.deps);
+    expect(w.state.current).toEqual({ ...TURBO, language: 'en' });
+    expect(w.state.pending).toBeNull();
+    expect(w.view()).toEqual({ lang: 'en', code: 'en', model: 'auto' });
+  });
+  it('«Авто», Русский → English: GigaAM английский не понимает, язык ждёт вместе с Turbo', () => {
     const w = world({ ...GIGAAM, language: 'ru' });
     app.chooseLanguage('en', w.state.current, w.deps);
     expect(w.state.pending?.variant).toBe('en');
+    expect(w.state.current).toEqual({ ...GIGAAM, language: 'ru' }); // GigaAM распознаёт по-русски до загрузки
     expect(w.view()).toEqual({ lang: 'en', code: 'en', model: 'auto' });
     expect(w.state.cards).toEqual([]);
+  });
+  it('«Авто», Русский → немецкий: GigaAM не понимает, язык ждёт вместе с Turbo', () => {
+    const w = world({ ...GIGAAM, language: 'ru' });
+    app.chooseLanguage('de', w.state.current, w.deps);
+    expect(w.state.current).toEqual({ ...GIGAAM, language: 'ru' });
+    expect(w.view()).toEqual({ lang: 'other', code: 'de', model: 'auto' });
+  });
+  it('languageNow: только когда текущая модель понимает новый язык', () => {
+    const { languageNow } = choice;
+    expect(languageNow({ ...TURBO, language: 'en' }, 'ru')).toBe(true);
+    expect(languageNow({ ...GIGAAM, language: 'ru' }, 'en')).toBe(false);
+    expect(languageNow({ ...PARAKEET, language: 'ru' }, 'de')).toBe(false);
+    expect(languageNow({ ...PARAKEET, language: 'ru' }, 'en')).toBe(true);
+    expect(languageNow({ provider: 'deepgram', model: 'nova-2', language: 'en' }, 'ru')).toBe(false);
+    expect(languageNow({ ...TURBO, language: 'ru' }, 'ru')).toBe(false);
   });
   it('ручная модель подходит (Parakeet, Русский → English): остаётся, меняется язык', () => {
     const w = world({ ...PARAKEET, language: 'ru' });
@@ -275,10 +322,47 @@ describe('выбор модели', () => {
     await app.chooseModel('parakeet', w.state.current, w.deps);
     expect(w.state.pending).toBeNull();
     expect(w.state.cancelled).toContain('gigaam-v3-e2e-rnnt');
-    expect(w.view()).toEqual({ lang: 'en', code: 'en', model: 'parakeet' });
+    expect(w.view()).toEqual({ lang: 'ru', code: 'ru', model: 'parakeet' }); // язык записан сразу
   });
   it('выбрали ту же модель, что стоит: ничего', () => {
     expect(planModel('parakeet', { ...PARAKEET, language: 'ru' })).toEqual({ kind: 'nothing' });
+  });
+});
+
+describe('«Удалить» у скачанной модели: не распознаёт, не ждёт загрузки, не нужна «Авто»', () => {
+  const ctx = (current: Speech, shown: Speech = current, recording = false) => ({ current, shown, recording });
+  const can = (id: Parameters<typeof choice.deletable>[0], c: ReturnType<typeof ctx>) => choice.deletable(id, specOf(id, c.shown.provider, c.shown.model), c);
+  it('English + Turbo: GigaAM, Parakeet, Small удаляются; Turbo нет (распознаёт и нужна «Авто»)', () => {
+    const c = ctx({ ...TURBO, language: 'en' });
+    expect(can('gigaam', c)).toBe(true); // выключена языком, но удалить можно
+    expect(can('parakeet', c)).toBe(true);
+    expect(can('whisper-small', c)).toBe(true);
+    expect(can('whisper-turbo', c)).toBe(false);
+  });
+  it('Русский + ручная Parakeet: Parakeet распознаёт, GigaAM нужна «Авто» - обе нет; Turbo да', () => {
+    const c = ctx({ ...PARAKEET, language: 'ru' });
+    expect(can('parakeet', c)).toBe(false);
+    expect(can('gigaam', c)).toBe(false);
+    expect(can('whisper-turbo', c)).toBe(true);
+  });
+  it('модель ждёт загрузки (показана выбранной): не удаляется, прежняя тоже (распознаёт)', () => {
+    const current = { ...TURBO, language: 'ru' };
+    const shown = { ...GIGAAM, language: 'ru' };
+    expect(can('gigaam', ctx(current, shown))).toBe(false);
+    expect(can('whisper-turbo', ctx(current, shown))).toBe(false);
+  });
+  it('Whisper tiny при GigaAM: нет (определитель «Услышан английский»); при Turbo English: да', () => {
+    expect(can('whisper-tiny', ctx({ ...GIGAAM, language: 'ru' }))).toBe(false);
+    expect(can('whisper-tiny', ctx({ ...TURBO, language: 'en' }, { ...GIGAAM, language: 'ru' }))).toBe(false);
+    expect(can('whisper-tiny', ctx({ ...TURBO, language: 'en' }))).toBe(true);
+  });
+  it('во время записи не удаляется ничего', () => {
+    expect(can('parakeet', ctx({ ...TURBO, language: 'en' }, { ...TURBO, language: 'en' }, true))).toBe(false);
+  });
+  it('облачный провайдер оригинала: удаляются все, кроме модели «Авто»', () => {
+    const c = ctx({ provider: 'deepgram', model: 'nova-2', language: 'ru' });
+    expect(can('gigaam', c)).toBe(false);
+    expect(can('whisper-turbo', c)).toBe(true);
   });
 });
 

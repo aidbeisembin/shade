@@ -13,6 +13,9 @@
 //    model-download-progress / -complete / -error;
 //  - GigaAM: gigaam_init, gigaam_get_available_models, gigaam_download_model; события
 //    gigaam-model-download-progress (status cancelled при отмене) / -complete / -error.
+//  - Удаление скачанной модели («Удалить» в карточке): *_delete_corrupted_model, те же команды, что
+//    у секции оригинала; ядро удаляет и исправную модель. Модель не данные человека (копия с
+//    Hugging Face), корзины для неё нет, только подтверждение.
 // Ядро complete_onboarding пишет Parakeet, поэтому saveSpeechModel() вызывать ПОСЛЕ него.
 'use client';
 
@@ -61,6 +64,8 @@ const COMMANDS = {
     list: 'whisper_get_available_models',
     download: 'whisper_download_model',
     cancel: 'whisper_cancel_download',
+    // Удаляет и исправную скачанную модель (статус Available), не только повреждённую
+    remove: 'whisper_delete_corrupted_model',
     events: 'model-download',
   },
   gigaam: {
@@ -68,6 +73,8 @@ const COMMANDS = {
     list: 'gigaam_get_available_models',
     download: 'gigaam_download_model',
     cancel: 'gigaam_cancel_download',
+    // Удаляет и исправную скачанную модель (статус Available), не только повреждённую
+    remove: 'gigaam_delete_corrupted_model',
     events: 'gigaam-model-download',
   },
   // Ручной выбор Parakeet в «Другие модели» (lib/speech-choice.ts); события того же вида
@@ -76,6 +83,8 @@ const COMMANDS = {
     list: 'parakeet_get_available_models',
     download: 'parakeet_download_model',
     cancel: 'parakeet_cancel_download',
+    // Удаляет и исправную скачанную модель (статус Available), не только повреждённую
+    remove: 'parakeet_delete_corrupted_model',
     events: 'parakeet-model-download',
   },
 } as const;
@@ -311,6 +320,18 @@ const EMPTY: Entry = blank();
 export async function saveSpeechModel(spec: { provider: string; model: string }): Promise<void> {
   await invoke('api_save_transcript_config', { provider: spec.provider, model: spec.model, apiKey: null });
   log(`выбрана ${spec.model} (${spec.provider})`);
+}
+
+/**
+ * Удалить скачанную модель с диска (подтверждение спрашивает вызывающий). Ошибку ядра не скрываем:
+ * вызывающий показывает её, модель остаётся скачанной.
+ */
+export async function deleteSpeechModel(spec: SpeechModelSpec): Promise<void> {
+  ensureListening();
+  await invoke(COMMANDS[spec.engine].init);
+  await invoke(COMMANDS[spec.engine].remove, { modelName: spec.model });
+  update(spec.model, { ready: false, percent: 0, active: false, error: false, retrying: false, checked: true });
+  log(`${spec.model} удалена`);
 }
 
 /** Только для тестов: забыть состояние загрузок. */
