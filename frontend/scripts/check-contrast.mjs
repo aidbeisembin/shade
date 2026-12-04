@@ -84,6 +84,38 @@ for (const [theme, tokens] of Object.entries(themes)) {
   }
 }
 
+// Настройки (components/settings/kit.tsx, чистка 04.12.2026): подписи, выключенные пункты, метки и
+// рамки выбранного на плитке страницы (--card) и на вложенной поверхности (--muted). Пороги: текст
+// подписи 14 px не ниже Lc 60, выключенный текст 45 (его и не должно быть видно как обычный),
+// метка 12 px 500 не ниже 75, рамка выбранного 2 px и точка кружка 45, рамка невыбранного кружка 30.
+const SETTINGS_PAIRS = [
+  ['muted-foreground', 'card', 60, 'подпись строки'],
+  ['muted-foreground', 'muted', 60, 'невыбранная таблетка, подпись при наведении'],
+  ['text-off', 'card', 45, 'выключенный пункт'],
+  ['badge-ink', 'badge', 75, 'метка «Рекомендуем»'],
+  ['primary-edge', 'card', 45, 'рамка выбранной таблетки, кружок выбора'],
+  ['control-edge', 'card', 30, 'рамка невыбранного кружка'],
+];
+for (const [theme, tokens] of Object.entries(themes)) {
+  for (const [fg, bg, min, what] of SETTINGS_PAIRS) {
+    if (!tokens[fg] || !tokens[bg]) {
+      lines.push(`FAIL ${theme.padEnd(5)} --${fg} / --${bg}: токена нет`);
+      failed++;
+      continue;
+    }
+    const lc = Math.abs(apca(tokens[fg], tokens[bg]));
+    const ok = lc >= min;
+    if (!ok) failed++;
+    lines.push(`${ok ? 'ok  ' : 'FAIL'} ${theme.padEnd(5)} ${hex(tokens[fg])} на ${hex(tokens[bg])}  Lc ${lc.toFixed(1).padStart(5)} (от ${min})  ${what} --${fg} / --${bg}`);
+  }
+  // Выключенный пункт тусклее подписи, иначе его не отличить от доступного
+  const off = Math.abs(apca(tokens['text-off'], tokens.card));
+  const hint = Math.abs(apca(tokens['muted-foreground'], tokens.card));
+  const dimmer = hint - off >= 10;
+  if (!dimmer) failed++;
+  lines.push(`${dimmer ? 'ok  ' : 'FAIL'} ${theme.padEnd(5)} выключенный пункт тусклее подписи: Lc ${off.toFixed(1)} против ${hint.toFixed(1)} (разница от 10)`);
+}
+
 // Знаки уведомлений (ui/notice.tsx): иконка 20 px на круге-подложке «тон текста на --glass-btn»
 // поверх подложки карточки (--popover), и крестик рядом (X 14 px, тон подписи на 70 %). Круг должен
 // отличаться от карточки (в тёмной раньше совпадал: bg-muted = --popover), знак читаться (не ниже Lc 45: крупный значок, не текст).
