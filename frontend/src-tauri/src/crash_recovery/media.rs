@@ -1,4 +1,4 @@
-//! Звук после сбоя: список кусков, проверка каждого, склейка без перекодирования.
+//! Звук после сбоя: список кусков, проверка каждого, склейка без сдвига времени.
 //!
 //! ffmpeg зовётся как внешняя программа (тот же `find_ffmpeg_path`, что и при обычной
 //! остановке). Путь к нему приходит параметром, чтобы тесты могли подставить свой.
@@ -95,38 +95,17 @@ pub fn probe(ffmpeg: &Path, file: &Path) -> Result<f64, String> {
     last_time(&stderr).filter(|d| *d > 0.0).ok_or_else(|| "длительность не определена".to_string())
 }
 
-/// Склеить куски в один файл без перекодирования (тот же `concat` с `-c copy`, что и при
-/// обычной остановке). Результат пишется в `out` как есть: подмену имени делает вызывающий.
-pub fn concat_copy(ffmpeg: &Path, files: &[PathBuf], list_file: &Path, out: &Path) -> Result<(), String> {
-    let mut list = String::new();
-    for f in files {
-        let abs = f.canonicalize().map_err(|e| format!("{}: {e}", f.display()))?;
-        list.push_str(&format!("file '{}'\n", abs.display().to_string().replace('\'', "'\\''")));
-    }
-    std::fs::write(list_file, list).map_err(|e| format!("список для склейки: {e}"))?;
-    let args: Vec<&std::ffi::OsStr> = vec![
-        "-nostdin".as_ref(),
-        "-hide_banner".as_ref(),
-        "-v".as_ref(),
-        "error".as_ref(),
-        "-f".as_ref(),
-        "concat".as_ref(),
-        "-safe".as_ref(),
-        "0".as_ref(),
-        "-i".as_ref(),
-        list_file.as_os_str(),
-        "-c".as_ref(),
-        "copy".as_ref(),
-        "-y".as_ref(),
-        "-f".as_ref(),
-        "mp4".as_ref(),
-        out.as_os_str(),
-    ];
-    let (ok, stderr) = run(ffmpeg, &args)?;
-    if !ok {
-        return Err(error_lines(&stderr).into_iter().next().unwrap_or_else(|| "ffmpeg завершился с ошибкой".into()));
-    }
-    Ok(())
+/// Склеить куски в один файл без сдвига времени (`audio::checkpoint_merge`, тот же путь, что
+/// и при обычной остановке). Результат пишется в `out` как есть: подмену имени делает вызывающий.
+pub fn merge(ffmpeg: &Path, files: &[PathBuf], out: &Path) -> Result<(), String> {
+    crate::audio::checkpoint_merge::merge(ffmpeg, files, 48_000, out)
+        .map(|_| ())
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// Длина звука в куске без служебных отсчётов AAC (по edit list). None, если edit list нет.
+pub fn exact_seconds(file: &Path) -> Option<f64> {
+    crate::audio::checkpoint_merge::edit_list_seconds(file)
 }
 
 #[cfg(test)]
