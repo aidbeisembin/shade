@@ -28,12 +28,12 @@
 - **Nothing joins your call.** Shade records your microphone and the system audio of any app: Zoom, Google Meet, Teams, Slack huddles, a browser tab. Nobody sees a bot.
 - **Your meetings stay on your Mac.** Speech is transcribed on the device; recordings, transcripts and summaries are plain files on your disk.
 - **A summary when you want one.** Key points, decisions and action items from a built-in local model, or from a provider you pick yourself.
-- **Speaks your language.** Russian and English interface; transcription in dozens of languages.
+- **Accurate Russian, offline.** Russian meetings go to GigaAM, a model built for Russian speech: more accurate and about three times faster than Whisper. English and dozens of other languages go to Whisper, and calls that mix Russian and English are handled too.
 
 ## What it does
 
 - Records the microphone and system audio at the same time.
-- Transcribes live with Whisper or Parakeet models, Metal-accelerated on Apple Silicon.
+- Transcribes live on the device with GigaAM, Whisper or Parakeet, picking the model from your meeting language. Metal-accelerated on Apple Silicon.
 - Shows the conversation as it happens: a live transcript and a pulse of who is talking.
 - Names the meeting after its content and writes a summary on request.
 - Searches across all your meetings, keeps deleted ones in a trash, imports audio files.
