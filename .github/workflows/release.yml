@@ -47,6 +47,11 @@ jobs:
             bash scripts/release/check-version.sh
           fi
 
+      # Обновление без «Что нового» не выходит: тексты выпуска сливаются вместе с подъёмом версии
+      - name: Release notes for this version (scripts/release/check-release-notes.sh)
+        if: env.PUBLISH == 'true'
+        run: bash scripts/release/check-release-notes.sh "${{ steps.version.outputs.version }}"
+
       - uses: pnpm/action-setup@v4
         with:
           version: 9.15.9

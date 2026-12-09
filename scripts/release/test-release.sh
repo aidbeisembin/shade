@@ -64,6 +64,30 @@ run env SHADE_ROOT="$WORK/root" bash "$HERE/check-version.sh"
 check "версия: tauri.conf.json и Cargo.toml разошлись" test "$CODE" != 0
 check "версия: сказано, что расходятся" has "Версии расходятся"
 
+# --- «Что нового» к версии ---
+notes_root() {
+  rm -rf "$WORK/notes"; mkdir -p "$WORK/notes/release-notes"
+  echo '{"releases":[{"version":"1.2.3","date":"2026-12-10","published":true}]}' > "$WORK/notes/release-notes/index.json"
+  for l in ru en; do echo '{"version":"1.2.3","changes":["Правка"]}' > "$WORK/notes/release-notes/1.2.3.$l.json"; done
+}
+notes_root
+run env SHADE_ROOT="$WORK/notes" bash "$HERE/check-release-notes.sh" 1.2.3
+check "выпуск: всё на месте" test "$CODE" = 0
+run env SHADE_ROOT="$WORK/notes" bash "$HERE/check-release-notes.sh" 1.2.4
+check "выпуск: версии нет в index.json" test "$CODE" != 0
+check "выпуск: сказано, чего нет" has "нет версии 1.2.4"
+rm "$WORK/notes/release-notes/1.2.3.en.json"
+run env SHADE_ROOT="$WORK/notes" bash "$HERE/check-release-notes.sh" 1.2.3
+check "выпуск: без английского текста падает" test "$CODE" != 0
+notes_root; echo '{"releases":[{"version":"1.2.3","date":"2026-12-10","published":false}]}' > "$WORK/notes/release-notes/index.json"
+run env SHADE_ROOT="$WORK/notes" bash "$HERE/check-release-notes.sh" 1.2.3
+check "выпуск: черновик падает" test "$CODE" != 0
+notes_root; echo '{"version":"1.2.3","changes":[]}' > "$WORK/notes/release-notes/1.2.3.ru.json"
+run env SHADE_ROOT="$WORK/notes" bash "$HERE/check-release-notes.sh" 1.2.3
+check "выпуск: пустой список изменений падает" test "$CODE" != 0
+run env SHADE_ROOT="$ROOT" bash "$HERE/check-release-notes.sh" "$V"
+check "выпуск: у текущей версии $V текст есть" test "$CODE" = 0
+
 # --- секреты ---
 all_secrets=(MACOS_CERTIFICATE=x MACOS_CERTIFICATE_PASSWORD=x "MACOS_SIGNING_IDENTITY=Shade Beta Signing" TAURI_SIGNING_PRIVATE_KEY=x TAURI_SIGNING_PRIVATE_KEY_PASSWORD=x)
 run env -i PATH="$PATH" "${all_secrets[@]}" bash "$HERE/require-secrets.sh"
