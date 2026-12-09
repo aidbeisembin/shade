@@ -25,6 +25,10 @@ for lang in ru en; do
   [ -f "$f" ] || fail "Нет release-notes/${v}.${lang}.json: «Что нового» без этого языка."
   jq -e --arg v "$v" '.version == $v and (.changes | type == "array" and length > 0)' "$f" >/dev/null \
     || fail "release-notes/${v}.${lang}.json: версия не ${v} или пустой список changes."
+  # Заголовки не длиннее двух строк на телефоне 390 px (замер лендинга): выпуск до 48 знаков, новинка до 56
+  long=$(jq -r '[(.title // empty | select(length > 48) | "заголовок \(length) знаков, нужно до 48"),
+                 (.features[]?.title | select(length > 56) | "новинка \(length) знаков, нужно до 56")] | join("; ")' "$f")
+  [ -z "$long" ] || fail "release-notes/${v}.${lang}.json: ${long}. На телефоне это больше двух строк."
 done
 
 echo "release-notes ok: ${v}"
