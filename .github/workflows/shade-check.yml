@@ -104,6 +104,18 @@ jobs:
           CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
         run: cargo test -p shade --lib parakeet_engine
 
+      # Склейка кусков записи в audio.mp4 без сдвига (дрейф 0,39 %): длина и метки в ffmpeg и в стеке
+      # Apple, edit list, запасной кодировщик, битый кусок, восстановление после сбоя. ffmpeg тот же
+      # закреплённый, что в сборке (build.rs скачал его на первом шаге). Решение: docs/case/decisions.md, 2026-12-05.
+      - name: Recording merge and crash recovery (cargo test -p shade --lib -- audio::checkpoint_merge audio::incremental_saver crash_recovery)
+        env:
+          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
+        run: |
+          mkdir -p "$RUNNER_TEMP/ffmpeg-bin"
+          ln -sf "$PWD/frontend/src-tauri/binaries/ffmpeg-aarch64-apple-darwin" "$RUNNER_TEMP/ffmpeg-bin/ffmpeg"
+          "$RUNNER_TEMP/ffmpeg-bin/ffmpeg" -hide_banner -version | head -1
+          PATH="$RUNNER_TEMP/ffmpeg-bin:$PATH" cargo test -p shade --lib -- audio::checkpoint_merge audio::incremental_saver crash_recovery
+
       # Нарезка живой записи на куски (VAD): речь с паузами как раньше, речь без пауз не длиннее
       # жёсткого порога, тишина и шум без кусков, последний кусок при остановке, таймкоды.
       # Silero идёт через тот же onnxruntime, что Parakeet. Таблица случаев: docs/isolation.md, раздел 12.
