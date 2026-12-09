@@ -12,6 +12,8 @@ mod ru_en_tests;
 mod lang_guard_tests;
 #[cfg(test)]
 mod pad_tests;
+#[cfg(test)]
+mod ru_en_bench;
 // pub mod stderr_suppressor;
 
 pub use whisper_engine::*;
