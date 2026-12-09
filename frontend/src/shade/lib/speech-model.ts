@@ -1,4 +1,5 @@
-// Загрузка модели распознавания: Whisper Turbo (по умолчанию) и GigaAM (вариант «Русский»).
+// Загрузка модели распознавания: Whisper (Turbo и другие размеры), GigaAM (вариант «Русский»),
+// Parakeet (ручной выбор в «Другие модели»).
 //
 // Почему не Parakeet по умолчанию: он не принимает язык и на каждом куске речи сам решает,
 // какой это язык; на фоне музыки уходит в английский и португальский. Whisper получает язык
@@ -12,6 +13,9 @@
 //    model-download-progress / -complete / -error;
 //  - GigaAM: gigaam_init, gigaam_get_available_models, gigaam_download_model; события
 //    gigaam-model-download-progress (status cancelled при отмене) / -complete / -error.
+//  - Удаление скачанной модели («Удалить» в карточке): *_delete_corrupted_model, те же команды, что
+//    у секции оригинала; ядро удаляет и исправную модель. Модель не данные человека (копия с
+//    Hugging Face), корзины для неё нет, только подтверждение.
 // Ядро complete_onboarding пишет Parakeet, поэтому saveSpeechModel() вызывать ПОСЛЕ него.
 'use client';
 
@@ -60,6 +64,8 @@ const COMMANDS = {
     list: 'whisper_get_available_models',
     download: 'whisper_download_model',
     cancel: 'whisper_cancel_download',
+    // Удаляет и исправную скачанную модель (статус Available), не только повреждённую
+    remove: 'whisper_delete_corrupted_model',
     events: 'model-download',
   },
   gigaam: {
@@ -67,7 +73,19 @@ const COMMANDS = {
     list: 'gigaam_get_available_models',
     download: 'gigaam_download_model',
     cancel: 'gigaam_cancel_download',
+    // Удаляет и исправную скачанную модель (статус Available), не только повреждённую
+    remove: 'gigaam_delete_corrupted_model',
     events: 'gigaam-model-download',
+  },
+  // Ручной выбор Parakeet в «Другие модели» (lib/speech-choice.ts); события того же вида
+  parakeet: {
+    init: 'parakeet_init',
+    list: 'parakeet_get_available_models',
+    download: 'parakeet_download_model',
+    cancel: 'parakeet_cancel_download',
+    // Удаляет и исправную скачанную модель (статус Available), не только повреждённую
+    remove: 'parakeet_delete_corrupted_model',
+    events: 'parakeet-model-download',
   },
 } as const;
 
@@ -116,7 +134,7 @@ function touch(): Partial<Entry> {
 function ensureListening() {
   if (listening || typeof window === 'undefined') return;
   listening = true;
-  for (const engine of ['whisper', 'gigaam'] as const) {
+  for (const engine of ['whisper', 'gigaam', 'parakeet'] as const) {
     const prefix = COMMANDS[engine].events;
     void listen<{ modelName: string; progress: number; status?: string }>(`${prefix}-progress`, (event) => {
       const { modelName, progress, status } = event.payload;
@@ -155,8 +173,10 @@ export async function checkSpeechModel(spec: SpeechModelSpec): Promise<boolean> 
   try {
     await invoke(COMMANDS[spec.engine].init);
     const current = statusOf(await invoke<ModelStatusInfo[]>(COMMANDS[spec.engine].list), spec.model);
-    update(spec.model, { checked: true, ready: current.ready, percent: current.percent, active: current.downloading || entry(spec.model).active });
-    return current.ready;
+    // Событие «скачана» в этом запуске главнее списка, если список ещё не обновился
+    const ready = current.ready || entry(spec.model).ready;
+    update(spec.model, { checked: true, ready, percent: ready ? 100 : current.percent, active: current.downloading || entry(spec.model).active });
+    return ready;
   } catch (err) {
     log(`${spec.model}: не удалось проверить`, err);
     update(spec.model, { checked: true });
@@ -300,6 +320,18 @@ const EMPTY: Entry = blank();
 export async function saveSpeechModel(spec: { provider: string; model: string }): Promise<void> {
   await invoke('api_save_transcript_config', { provider: spec.provider, model: spec.model, apiKey: null });
   log(`выбрана ${spec.model} (${spec.provider})`);
+}
+
+/**
+ * Удалить скачанную модель с диска (подтверждение спрашивает вызывающий). Ошибку ядра не скрываем:
+ * вызывающий показывает её, модель остаётся скачанной.
+ */
+export async function deleteSpeechModel(spec: SpeechModelSpec): Promise<void> {
+  ensureListening();
+  await invoke(COMMANDS[spec.engine].init);
+  await invoke(COMMANDS[spec.engine].remove, { modelName: spec.model });
+  update(spec.model, { ready: false, percent: 0, active: false, error: false, retrying: false, checked: true });
+  log(`${spec.model} удалена`);
 }
 
 /** Только для тестов: забыть состояние загрузок. */

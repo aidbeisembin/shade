@@ -2,7 +2,7 @@
 
 // «Частые слова» (Настройки → Распознавание): имена, термины и названия продуктов через
 // запятую. Сохраняется при уходе из поля (и через секунду после последней правки),
-// ядру уходит командой `set_vocabulary_hint`. По умолчанию пусто; в подсказке поля примеры
+// ядру уходит командой `set_vocabulary_hint`. По умолчанию пусто (без подписи под полем); в подсказке поля примеры
 // вымышленные. Whisper получает слова подсказкой, любому движку слова задают написание
 // («figma» → «Figma»). Правка во время записи работает со следующей встречи.
 
@@ -65,11 +65,12 @@ export function SpeechWords() {
 
   const count = parseWords(value).length;
   return (
-    <div className="py-3">
-      <label htmlFor="speech-words" className="block text-base font-medium">
+    <div className="pb-3">
+      {/* Заголовок раздела «Частые слова» рисует Settings (Section), здесь подпись поля для чтения с экрана */}
+      <label htmlFor="speech-words" className="sr-only">
         {t('speechWordsTitle')}
       </label>
-      <p className="mt-1 text-sm text-muted-foreground">{t('speechWordsHint')}</p>
+      <p className="text-sm text-muted-foreground">{t('speechWordsHint')}</p>
       <textarea
         id="speech-words"
         className={`${FIELD} mt-3`}
@@ -80,9 +81,9 @@ export function SpeechWords() {
         onBlur={(e) => flush(e.target.value)}
       />
       <p className="mt-2 text-sm text-muted-foreground" aria-live="polite">
-        {count > 0 ? tf('speechWordsCount', { n: count }) : t('speechWordsEmpty')}
-        {state === 'saved' && ` · ${t('speechWordsSaved')}`}
-        {isRecording && state === 'saved' && ` · ${t('speechNextMeeting')}`}
+        {[count > 0 && tf('speechWordsCount', { n: count }), state === 'saved' && t('speechWordsSaved'), isRecording && state === 'saved' && t('speechNextMeeting')]
+          .filter(Boolean)
+          .join(' · ')}
       </p>
     </div>
   );
