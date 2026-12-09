@@ -1,0 +1,42 @@
+{
+  "version": "0.5.0-beta.5",
+  "title": "More accurate Russian, and Shade hears English in a meeting on its own",
+  "intro": "Russian meetings now have their own speech recognition model, more accurate and faster than before. Instead of picking from a list of options, you tick your meeting languages and Shade chooses the model. If English comes up in a Russian meeting, Shade notices and recognizes that meeting again, and one button undoes it.",
+  "features": [
+    {
+      "title": "GigaAM recognizes Russian meetings",
+      "body": "GigaAM is a speech recognition model that understands only Russian. On Russian speech it is more accurate than Whisper and about three times faster. It is weaker at English names inside a Russian phrase, so Shade has a safety net for mixed meetings, see below.\n\nWith a Russian interface, GigaAM is chosen automatically. If it is not downloaded yet or fails to start, the recording is not lost: a fallback model recognizes it, and a card in the corner tells you what happened."
+    },
+    {
+      "title": "Meeting languages: just tick yours",
+      "body": "In Settings, under “Language and words”, there is now “Meeting languages”. Tick Russian, English or both, and Shade picks the model: GigaAM for Russian, Whisper Turbo for English and for meetings in both languages.\n\nIf you picked a model by hand before, nothing is lost: the manual choice is in “Advanced” and overrides the choice by languages."
+    },
+    {
+      "title": "Shade hears English in a Russian meeting on its own",
+      "body": "While GigaAM records a Russian meeting, a small model runs alongside it and tells Russian speech from English. If it hears English, after the recording stops Shade downloads Whisper Turbo if needed and recognizes just that meeting again, in both languages.\n\nWhen the text is updated, an “English detected” card appears with an “Undo” button that brings the previous text back. The model for future meetings and your ticked languages stay as they were."
+    }
+  ],
+  "more": [
+    "A phrase no longer breaks into several lines: neighbouring pieces with a pause under 1.5 seconds show as one line, up to 35 seconds long.",
+    "Phrases the model “heard” in silence no longer show on the meeting page or in copied text.",
+    "If you used Parakeet since the first launch, you are moved to the choice by meeting languages. The “Recognition updated” card has an “Undo” button that brings Parakeet back."
+  ],
+  "limitations": [
+    "Shade does not tell speakers apart yet.",
+    "With a strong accent, English may not be detected, and the meeting keeps the GigaAM text.",
+    "A meeting in two languages takes noticeably longer to recognize than one in a single language.",
+    "Imported audio and “Transcribe again” do not detect English on their own: tick both languages beforehand for such meetings.",
+    "Phrases from silence are hidden only on the meeting page; they may still end up in summaries."
+  ],
+  "changes": [
+    "Russian meetings are recognized by GigaAM: more accurate on Russian speech and about three times faster.",
+    "Settings → “Language and words” now has “Meeting languages”: tick Russian, English or both, and Shade picks the model.",
+    "Manual model choice moved to “Advanced” and overrides the choice by languages.",
+    "If GigaAM is not downloaded or fails to start, a fallback model recognizes the recording, and a card in the corner explains why.",
+    "If English comes up in a Russian meeting, Shade recognizes it again in both languages after the recording stops, with an “English detected” card and an “Undo” button.",
+    "Recognizing again waits for the end of a recording if a new meeting is being recorded at that time.",
+    "Neighbouring pieces of speech with a short pause show as one line, up to 35 seconds long.",
+    "Phrases “heard” in silence do not show on the meeting page or in copied text.",
+    "If you used Parakeet since the first launch, you are moved to the choice by meeting languages, with an “Undo” button."
+  ]
+}
