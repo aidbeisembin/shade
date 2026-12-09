@@ -85,6 +85,10 @@ check "выпуск: черновик падает" test "$CODE" != 0
 notes_root; echo '{"version":"1.2.3","changes":[]}' > "$WORK/notes/release-notes/1.2.3.ru.json"
 run env SHADE_ROOT="$WORK/notes" bash "$HERE/check-release-notes.sh" 1.2.3
 check "выпуск: пустой список изменений падает" test "$CODE" != 0
+notes_root; echo '{"version":"1.2.3","title":"Очень длинный заголовок выпуска, который на телефоне займёт три строки","changes":["Правка"]}' > "$WORK/notes/release-notes/1.2.3.ru.json"
+run env SHADE_ROOT="$WORK/notes" bash "$HERE/check-release-notes.sh" 1.2.3
+check "выпуск: длинный заголовок падает" test "$CODE" != 0
+check "выпуск: сказано, сколько знаков" has "нужно до 48"
 run env SHADE_ROOT="$ROOT" bash "$HERE/check-release-notes.sh" "$V"
 check "выпуск: у текущей версии $V текст есть" test "$CODE" = 0
 

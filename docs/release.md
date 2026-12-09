@@ -94,7 +94,7 @@ Workflow не меняется, меняются секреты и одна ст
 
 ## Выпуск
 
-1. Поднять версию в `tauri.conf.json`, `frontend/src-tauri/Cargo.toml` (и `Cargo.lock`, `frontend/package.json`) и в том же PR добавить выпуск в `release-notes/`: строку в `index.json` (`published: true`), `<версия>.ru.json` и `<версия>.en.json`. Слить в `shade`. Без выпуска сборка по тегу падает на шаге «Release notes for this version» (`scripts/release/check-release-notes.sh`). На лендинге текст появится сам, когда выйдет релиз: сайт прячет выпуски новее `latest.json`.
+1. Поднять версию в `tauri.conf.json`, `frontend/src-tauri/Cargo.toml` (и `Cargo.lock`, `frontend/package.json`) и в том же PR добавить выпуск в `release-notes/`: строку в `index.json` (`published: true`), `<версия>.ru.json` и `<версия>.en.json`. Слить в `shade`. Заголовок выпуска до 48 знаков, заголовки новинок до 56: на телефоне это две строки. Без выпуска сборка по тегу падает на шаге «Release notes for this version» (`scripts/release/check-release-notes.sh`). На лендинге текст появится сам, когда выйдет релиз: сайт прячет выпуски новее `latest.json`.
 2. `git tag v<версия> && git push origin v<версия>`.
 3. Через 40-60 минут релиз на странице Releases. Проверить: `latest.json` открывается по постоянному адресу, `install.sh` ставит.
 

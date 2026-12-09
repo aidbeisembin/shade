@@ -1,6 +1,6 @@
 {
   "version": "0.5.0-beta.5",
-  "title": "More accurate Russian, and Shade hears English in a meeting on its own",
+  "title": "Sharper Russian, English heard on its own",
   "intro": "Russian meetings now have their own speech recognition model, more accurate and faster than before. Instead of picking from a list of options, you tick your meeting languages and Shade chooses the model. If English comes up in a Russian meeting, Shade notices and recognizes that meeting again, and one button undoes it.",
   "features": [
     {
