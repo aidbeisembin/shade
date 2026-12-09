@@ -75,7 +75,9 @@ Shade checks for updates at launch and once a day, without any data about you in
 ## Feedback
 
 - Rate Shade and leave a note right in the app: the «How was Shade?» card after a recording.
+<!-- beta-chat -->
 - Talk to other beta testers in Telegram: [t.me/shadebeta](https://t.me/shadebeta).
+<!-- /beta-chat -->
 - Bugs and ideas: [Issues](https://github.com/aidbeisembin/shade/issues).
 
 ## Build from source
