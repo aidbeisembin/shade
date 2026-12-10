@@ -9,8 +9,9 @@
 //   не было» и «Проверить звук», «Речь не распознана», «Мало содержания» и «Вернуть») → снова кнопка;
 // - проблема, мешающая записи («Нет доступа к микрофону», «Нет микрофона»): карточка на месте
 //   кнопки сразу, как только проблема известна, и держится, пока она есть (MicNotices.tsx).
-// Всё, что не про текущую запись («Доступна версия», «Как вам Shade?», корзина, восстановление),
-// живёт в правом нижнем углу (CornerStack, lib/corner.ts): док ставит туда отзыв и обновление.
+// Всё, что не про текущую запись («Как вам Shade?», корзина, восстановление), живёт в правом
+// нижнем углу (CornerStack, lib/corner.ts): док ставит туда отзыв. Обновление («Доступна версия»)
+// сверху по центру окна (TopNotice, решение владельца 10.12.2026).
 // Смена состояния появляется из размытия (.shade-dock-in, 240 мс), уходит без размытия (.shade-dock-out, 160 мс),
 // только transform, opacity и filter; prefers-reduced-motion оставляет одну прозрачность.
 // Страницы оставляют снизу запас --dock-space, капсула не закрывает последние строки.
@@ -52,6 +53,7 @@ import { trackLaunch } from '@/shade/lib/stats';
 import { previewFeedback, previewMotion } from '@/shade/lib/feedback/preview';
 import type { Flow } from '@/shade/lib/feedback/flow';
 import { UpdateCard, isShownUpdate } from '@/shade/components/UpdateCard';
+import { TopNotice } from '@/shade/components/TopNotice';
 import { previewUpdate, scheduleChecks, updateController, useUpdatePhase, type UpdatePhase } from '@/shade/lib/updates';
 import { shadeToast } from '@/shade/lib/toasts';
 import { MicrophoneSlash } from '@/shade/components/icons';
@@ -388,7 +390,7 @@ export function RecordDock() {
   }, [showFeedback, feedbackKey]);
 
   // Обновления: проверка при запуске и раз в сутки; во время записи не проверяем, не ставим и не
-  // показываем. Карточка в правом нижнем углу, без таймера (UpdateCard)
+  // показываем. Карточка сверху по центру окна (TopNotice, решение владельца 10.12.2026), без таймера
   const updates = updateController();
   const update = useUpdatePhase(updates);
   const [updatePreview, setUpdatePreview] = useState<UpdatePhase | null>(null);
@@ -407,25 +409,10 @@ export function RecordDock() {
   }, [updates]);
   const updateShown = updatePreview ?? (update.visible ? update.phase : null);
   const shownUpdate = updateShown !== null && isShownUpdate(updateShown) && !c.isRecording ? updateShown : null;
-  useEffect(() => {
-    if (!shownUpdate) {
-      corner.dismiss('update');
-      return;
-    }
-    const closePreview = updatePreview !== null;
-    corner.show({
-      id: 'update',
-      timeout: null,
-      view: {
-        title: t('updateAction'),
-        render: () => (
-          <UpdateCard phase={shownUpdate} onUpdate={() => void updates.install()} onClose={() => (closePreview ? setUpdatePreview(null) : updates.dismiss())} />
-        ),
-      },
-    });
-    // вид карточки задают шаг и версия
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shownUpdate?.kind, shownUpdate?.version, updates]);
+  const closePreview = updatePreview !== null;
+  const updateCard = shownUpdate ? (
+    <UpdateCard phase={shownUpdate} onUpdate={() => void updates.install()} onClose={() => (closePreview ? setUpdatePreview(null) : updates.dismiss())} />
+  ) : null;
 
   // Угол в правом нижнем углу, над доком, если сбоку не помещается (lib/notice-stack.ts)
   const sectionRef = useRef<HTMLElement>(null);
@@ -437,6 +424,8 @@ export function RecordDock() {
       aria-label={t('recordingTile')}
       className="pointer-events-none absolute inset-x-0 bottom-7 z-30 flex flex-col items-center gap-2 px-4"
     >
+      <TopNotice>{updateCard}</TopNotice>
+
       <DockLeave show={showMicHint && micHint !== null}>
         {micHint && (
           <div key={`mic-${micHint}`} className="shade-dock-in pointer-events-auto flex max-w-full justify-center">
