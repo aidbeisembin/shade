@@ -1,6 +1,6 @@
 // Название встречи по сути разговора: чистая часть (без Tauri, без интерфейса), один файл
-// на всё, что решает «годится ли ответ модели»: запрос, чистка, отказ от пустого и общего
-// названия, язык, обрезка до 3 слов. Тесты: meeting-title.test.ts. Решения, кому и когда
+// на всё, что решает «годится ли ответ модели»: запрос, чистка, отказ от пустого, общего,
+// длинного и многострочного ответа, язык. Тесты: meeting-title.test.ts. Решения, кому и когда
 // можно отправлять текст, лежат в title-service.ts; тексты запроса и образцы отбраковки
 // (русские слова) в meeting-title-text.ts.
 //
@@ -12,6 +12,8 @@ import {
   FUNCTION_WORDS,
   GENERIC_STEMS,
   LABEL_RE,
+  LEADING_GENRE_RE,
+  MAX_TITLE_CHARS,
   MAX_TITLE_WORDS_IN_NAME,
   MIN_TITLE_WORDS_IN_NAME,
   MONEY_RE,
@@ -21,15 +23,12 @@ import {
 } from './meeting-title-text';
 
 export type { TitleLang } from './meeting-title-text';
+export { MAX_TITLE_CHARS } from './meeting-title-text';
 
-/** Короче этого (в секундах) встреча названия не получает: в минуте нет темы, только проба микрофона. */
-export const MIN_TITLE_SECONDS = 60;
-/** Меньше слов в тексте встречи не из чего придумывать (после чистки галлюцинаций). */
-export const MIN_TITLE_TEXT_WORDS = 20;
-/** Сколько знаков расшифровки уходит в запрос: влезает в окно маленькой встроенной модели. */
-export const PROMPT_TEXT_CHARS = 3000;
-/** Название не длиннее этого (знаков): запасной предел после 3 слов (было 60, вдвое короче по просьбе владельца). */
-export const MAX_TITLE_CHARS = 30;
+/** Сколько знаков расшифровки уходит в запрос: вместе с итогами влезает в окно маленькой встроенной модели. */
+export const PROMPT_TEXT_CHARS = 2000;
+/** Сколько знаков итогов уходит в запрос: начало итогов, там суть. */
+export const PROMPT_SUMMARY_CHARS = 1500;
 
 // --- название по умолчанию ----------------------------------------------------
 
@@ -87,25 +86,49 @@ export interface TitlePrompt {
   user: string;
 }
 
-/** Запрос на языке встречи: требования к названию и фрагменты расшифровки. */
-export function buildTitlePrompt(sample: string, lang: TitleLang): TitlePrompt {
+/** Начало итогов для запроса: без разметки Markdown, по границе слова. */
+export function summaryExcerpt(summary: string | null | undefined, maxChars = PROMPT_SUMMARY_CHARS): string {
+  const text = (summary ?? '')
+    .replace(/^[\s#>*\-•]+/gmu, '')
+    .replace(/[*_`]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (text.length <= maxChars) return text;
+  const cut = text.lastIndexOf(' ', maxChars);
+  return text.slice(0, cut > 0 ? cut : maxChars).trim();
+}
+
+/** Запрос на языке итогов: требования к названию, начало итогов и фрагменты расшифровки. */
+export function buildTitlePrompt(sample: string, lang: TitleLang, summary = ''): TitlePrompt {
   const p = PROMPTS[lang];
+  const brief = summary.trim();
   return {
     system: p.system,
-    user: [...p.rules, '', p.transcriptLabel, '<<<', sample.trim(), '>>>', '', p.answerLabel].join('\n'),
+    user: [
+      ...p.rules,
+      ...(brief ? ['', p.summaryLabel, '<<<', brief, '>>>'] : []),
+      '',
+      p.transcriptLabel,
+      '<<<',
+      sample.trim(),
+      '>>>',
+      '',
+      p.answerLabel,
+    ].join('\n'),
   };
 }
 
 // --- ответ модели ------------------------------------------------------------------
 
-export type TitleReject = 'empty' | 'refusal' | 'too-short' | 'generic' | 'wrong-language' | 'money';
+export type TitleReject = 'empty' | 'multiline' | 'refusal' | 'too-short' | 'too-long' | 'genre' | 'generic' | 'wrong-language' | 'money';
 
 export type TitleCheck = { ok: true; title: string } | { ok: false; reason: TitleReject };
 
 const QUOTES = /[«»"“”„‟″]/gu;
 const EDGE_QUOTES = /^['‘’`]+|['‘’`]+$/gu;
 const TRAILING_PUNCT = /[\s.,;:!?…–—\-]+$/u;
-const LEADING_MARKS = /^[\s#>*\-–—•\d.)]+/u;
+// Разметка списка и заголовка перед названием: «# », «- », «1. », «2) ». Цифры названия («2025 …») остаются.
+const LEADING_MARKS = /^(?:[\s#>*\-–—•]+|\d{1,2}[.)]\s+)+/u;
 const THINK = /<think>[\s\S]*?<\/think>/giu;
 
 function wordsOf(text: string): string[] {
@@ -132,20 +155,23 @@ function inLanguage(title: string, lang: TitleLang): boolean {
 }
 
 /**
- * Ответ модели → название или причина отказа. Порядок: первая строка без разметки, меток и
- * кавычек; обрезка до 3 слов по границе слова (и до 60 знаков); хвостовые предлоги и знаки
- * убираются; заглавная буква; отказ от пустого, «не могу», слишком короткого, общего,
- * не на языке встречи и с суммой денег. Имена людей по ответу не распознать: их держит запрос.
+ * Ответ модели → название или причина отказа (задача 10.12.2026: мусор не чиним, остаётся дата).
+ * Порядок: размышления <think> убираются; больше одной непустой строки - отказ; метки, разметка,
+ * кавычки и точка в конце убираются; хвостовые предлоги тоже; заглавная буква. Отказ: пусто,
+ * «не могу», меньше 3 или больше 6 слов, длиннее 48 знаков, начинается с «Встреча», «Созвон»,
+ * «Обсуждение», общее, не на языке итогов, с суммой денег. Имена людей по ответу не распознать:
+ * их держит запрос.
  */
 export function checkTitleAnswer(raw: string | null | undefined, lang: TitleLang): TitleCheck {
   const withoutThink = (raw ?? '').replace(THINK, ' ');
-  const line = withoutThink
+  const lines = withoutThink
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .find((l) => l && !/^```/.test(l));
-  if (!line) return { ok: false, reason: 'empty' };
+    .filter(Boolean);
+  if (lines.length === 0) return { ok: false, reason: 'empty' };
+  if (lines.length > 1) return { ok: false, reason: 'multiline' };
 
-  let text = line.replace(LEADING_MARKS, '').replace(LABEL_RE, '');
+  let text = lines[0].replace(LEADING_MARKS, '').replace(LABEL_RE, '');
   if (REFUSAL_RE.test(text)) return { ok: false, reason: 'refusal' };
   text = text
     .replace(QUOTES, '')
@@ -155,25 +181,18 @@ export function checkTitleAnswer(raw: string | null | undefined, lang: TitleLang
     .replace(TRAILING_PUNCT, '')
     .trim();
   if (!text) return { ok: false, reason: 'empty' };
-
-  // деньги проверяем до обрезки: цифра суммы могла уйти в хвост, но модель её назвала
   if (MONEY_RE.test(text)) return { ok: false, reason: 'money' };
 
-  let words = wordsOf(text).slice(0, MAX_TITLE_WORDS_IN_NAME);
+  const words = wordsOf(text);
   const functional = FUNCTION_WORDS[lang];
-  const trim = () => {
-    while (words.length > 0 && functional.includes(norm(words[words.length - 1]))) words.pop();
-    if (words.length > 0) words[words.length - 1] = words[words.length - 1].replace(TRAILING_PUNCT, '');
-  };
-  trim();
-  while (words.length > 1 && words.join(' ').length > MAX_TITLE_CHARS) {
-    words.pop();
-    trim();
-  }
-  words = words.filter(Boolean);
-  if (words.length < MIN_TITLE_WORDS_IN_NAME) return { ok: false, reason: 'too-short' };
+  while (words.length > 0 && functional.includes(norm(words[words.length - 1]))) words.pop();
+  if (words.length > 0) words[words.length - 1] = words[words.length - 1].replace(TRAILING_PUNCT, '');
+  const title = words.filter(Boolean).join(' ');
+  const wordCount = wordsOf(title).length;
 
-  const title = words.join(' ');
+  if (wordCount > MAX_TITLE_WORDS_IN_NAME || title.length > MAX_TITLE_CHARS) return { ok: false, reason: 'too-long' };
+  if (wordCount < MIN_TITLE_WORDS_IN_NAME) return { ok: false, reason: 'too-short' };
+  if (LEADING_GENRE_RE.test(title)) return { ok: false, reason: 'genre' };
   if (isGenericTitle(title, lang)) return { ok: false, reason: 'generic' };
   if (!inLanguage(title, lang)) return { ok: false, reason: 'wrong-language' };
   return { ok: true, title: title.charAt(0).toUpperCase() + title.slice(1) };
@@ -183,20 +202,19 @@ export function checkTitleAnswer(raw: string | null | undefined, lang: TitleLang
 
 export interface TitleFacts {
   title: string;
-  /** Секунды записи (длина звука или конец последней реплики); null, если неизвестно. */
-  durationSec: number | null;
-  /** Слова в тексте встречи без галлюцинаций. */
-  words: number;
+  /** Текст готовых итогов (Markdown) или null: итогов нет. */
+  summary: string | null;
 }
 
-export type Ineligible = 'not-default' | 'too-short' | 'no-text';
+export type Ineligible = 'not-default' | 'no-summary';
 
 /**
- * Автоматике положено только название по умолчанию у встречи от минуты с текстом.
+ * Автоматике положено только название по умолчанию (дата) у встречи с готовыми итогами
+ * (задача 10.12.2026: название приходит вместе с итогами; итогов нет - остаётся дата).
+ * Название по содержанию («Обновить итоги», второй проход) не перезаписывается: оно уже не дата.
  */
 export function ineligibleReason(f: TitleFacts): Ineligible | null {
   if (!isDefaultTitle(f.title)) return 'not-default';
-  if (f.words < MIN_TITLE_TEXT_WORDS) return 'no-text';
-  if (!(typeof f.durationSec === 'number' && f.durationSec >= MIN_TITLE_SECONDS)) return 'too-short';
+  if (!(f.summary ?? '').trim()) return 'no-summary';
   return null;
 }
