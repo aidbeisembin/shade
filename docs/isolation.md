@@ -249,3 +249,22 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 
 Замеры на модели идут локально: `docs/dev.md`.
 
+## 16. Правки ядра: надёжность записи
+
+Разрешение владельца 2026-12-10: правки `src-tauri` для задачи «надёжность записи». Форматы данных, миграции и ключи не менялись. Прежние команды и события работают как раньше; добавлены одна команда и семь событий.
+
+| Файл | Что | Зачем |
+|---|---|---|
+| `src-tauri/src/audio/session_watch.rs` (новый) | Чистая логика сторожа записи и счётчика тишины с тестами: кадры источника пропали на 5 с (`SOURCE_STALL_SECS`) - открыть заново, не больше двух раз подряд (`MAX_RECOVERY_ATTEMPTS`); не вышло - «источник потерян»; ни одного кадра ни с одного источника 15 с (`ALL_STALL_SECS`) - остановка; речи нет 10 минут (`IDLE_ASK_SECS`) - вопрос, ещё 5 минут (`IDLE_STOP_AFTER_ASK_SECS`) - остановка. На паузе и во сне Mac счёт стоит | Ни одного состояния «таймер идёт, звук не пишется»; забытая запись не идёт бесконечно |
+| `src-tauri/src/audio/recording_commands.rs` | Один путь старта (`start_session`) вместо двух копий: `recording-starting` уходит сразу, модель грузится параллельно с подготовкой звука, предел старта 30 с (`START_LIMIT`); сторож (`spawn_session_watch`), честная остановка (`request_auto_stop`), повторное открытие микрофона и звука компьютера; `stop_recording` не запускается второй раз, пока идёт первая остановка; журнал времени стадий `[START]` и `[STOP]`; команда `recording_keep_going` | Шаги 2-4 и 6 задачи |
+| `src-tauri/src/audio/recording_state.rs` | Счётчики кадров микрофона и звука компьютера и сегментов речи; `report_error` больше не гасит состояние молча (раньше после ошибки флаг записи оставался поднятым, а звук не шёл), решение об остановке принимает сторож | Причина «запись числилась идущей» |
+| `src-tauri/src/audio/pipeline.rs` | Отметка каждого кадра источника и каждого сегмента речи, отданного на распознавание | Данные для сторожа |
+| `src-tauri/src/audio/incremental_saver.rs` | Счётчик отказов записи куска на диск (`SAVE_FAILURES`); сторож шлёт `recording-save-failing` один раз за запись | Раньше отказ был только в журнале |
+| `src-tauri/src/audio/stream.rs`, `recording_manager.rs` | Вынуть и поставить поток звука компьютера (как уже было у микрофона) | Повторное открытие источника |
+| `src-tauri/src/audio/start_stop_bench.rs` (новый, только замеры, `#[ignore]`) | Загрузка и выгрузка моделей, кадры звука компьютера в тишине, час записи на тишине | Цифры диагноза в PR |
+| `src-tauri/src/audio/mod.rs`, `lib.rs` | Модули и команда в списке | Подключение |
+| `.github/workflows/shade-check.yml` | Шаг `cargo test -p shade --lib -- audio::session_watch` | Таблица случаев в CI |
+
+Новые события ядра: `recording-idle-ask`, `recording-idle-cleared`, `recording-source-lost`, `recording-source-back`, `recording-save-failing`, `recording-auto-stopping`, `recording-auto-stopped`. `recording-error` теперь слушает интерфейс (`frontend/src/shade/lib/use-recording-watch.ts`). После автоостановки ядро шлёт `recording-stop-complete`, как после остановки из трея: встречу сохраняет тот же код.
+
+Замеры идут локально: `docs/dev.md`.

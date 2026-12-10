@@ -265,6 +265,7 @@ describe('подпись карточек в одну строку, окон н�
         'deletedHint', 'lowContentHint', 'recordsDeleteFailed', 'recordsCount', 'recoveredManyHint', 'restoredManyHint', 'updateHint', 'updateFailedHint',
         'fallbackMissing', 'fallbackDownloading', 'fallbackDamaged', 'fallbackLoadFailed', 'offerHint',
         'enHeardDownloading', 'enHeardWaiting', 'enHeardRerecognizing', 'enHeardDoneHint', 'enHeardOffline', 'enHeardError', 'migratedRevertedHint',
+        'silenceMinutes', 'autoStopNoAudio', 'autoStopNeverStarted', 'autoStopStreamError', 'autoStopModelFailed',
       ],
     },
     dock: {
@@ -272,6 +273,7 @@ describe('подпись карточек в одну строку, окон н�
       keys: [
         'micSilentHint', 'micLostHint', 'systemOnlyHint', 'micBlindHint', 'silenceCauseGeneric', 'silenceCauseNoAccess', 'discardedNotSaved',
         'discardedUnrecognizedHint', 'micDeniedHint', 'micMissingHint', 'micRestartNote', 'micNotSaved', 'micAccessBackHint', 'micAccessUnknownBackHint',
+        'idleAskHint', 'sourceLostSystemHint', 'saveFailingHint', 'startFailedShort', 'startTimedOut',
       ],
     },
     dialog: {
@@ -279,7 +281,8 @@ describe('подпись карточек в одну строку, окон н�
       keys: ['deleteHint', 'deleteForeverHint', 'emptyTrashHint', 'emptyCleanupHintOne', 'emptyCleanupHintMany', 'soundCheckHint', 'importHint', 'importRunningHint', 'importFailedHint', 'licensesIntro', 'licensesEmpty'],
     },
   } as const;
-  const fill = (s: string, lang: 'ru' | 'en') => s.replace('{days}', lang === 'ru' ? '30 дней' : '30 days').replace('{n}', '12');
+  const fill = (s: string, lang: 'ru' | 'en') =>
+    s.replace('{days}', lang === 'ru' ? '30 дней' : '30 days').replace('{n}', '12').replace('{silence}', '10').replace('{stop}', '5');
   const forms = (v: unknown): string[] => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v as Record<string, string>) : []);
   for (const [where, { max, keys: list }] of Object.entries(BUDGET)) {
     test(`${where}: не длиннее ${max} знаков`, () => {
