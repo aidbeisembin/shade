@@ -13,7 +13,6 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   CaretDown,
-  DotsThree,
   FolderOpen,
   Sparkle,
   Trash,
@@ -64,7 +63,7 @@ import { recoveredLabel, useRecoveredMark } from '@/shade/lib/crash-recovery';
 import { autoStopLine, readAutoStop } from '@/shade/lib/recording-watch';
 import { useFeedbackOffer } from '@/shade/lib/feedback/store';
 import { TRANSCRIPT_REPLACED_EVENT } from '@/shade/lib/english-heard-app';
-import { ArrowClockwise, ArrowCounterClockwise, CheckIcon, MicrophoneSlash } from '@/shade/components/icons';
+import { ArrowClockwise, ArrowCounterClockwise, CheckIcon, DotsThreeIcon, MicrophoneSlash } from '@/shade/components/icons';
 
 // Колонка текста: строки реплик не длиннее 760 px, дальше читать тяжело
 const MEASURE = 'max-w-[760px]';
@@ -681,8 +680,8 @@ function MeetingDetailsContent() {
           <Tooltip>
             <TooltipTrigger asChild>
               <DropdownMenuTrigger asChild>
-                <Button variant="secondary" size="icon" className="size-14 [&_svg]:size-6" aria-label={t('rerecMenu')}>
-                  <DotsThree />
+                <Button variant="secondary" size="icon" className="size-14 [&_svg]:size-5" aria-label={t('rerecMenu')}>
+                  <DotsThreeIcon />
                 </Button>
               </DropdownMenuTrigger>
             </TooltipTrigger>
