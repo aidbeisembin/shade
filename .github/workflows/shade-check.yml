@@ -112,6 +112,13 @@ jobs:
           CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
         run: cargo test -p shade --lib -- audio::vad audio::pipeline::tests
 
+      # Сторож записи и счётчик тишины: источник пропал и вернулся, оба молчат, речь на 9-й минуте,
+      # речь между вопросом и остановкой, пауза, только звук компьютера. Таблица: docs/isolation.md, раздел 16.
+      - name: Recording watch (cargo test -p shade --lib -- audio::session_watch)
+        env:
+          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
+        run: cargo test -p shade --lib -- audio::session_watch
+
       # GigaAM (русский): каталог, отказ модели (нет, повреждена, ядро не загрузило), разбор куска
       # длиннее 25 с, жадный RNN-T, признаки звука против эталона onnx-asr, и сверка текста с
       # onnx-asr на открытых записях (tests/fixtures/gigaam). Модель (226 МБ) качает штатный

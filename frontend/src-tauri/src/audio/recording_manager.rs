@@ -598,6 +598,16 @@ impl RecordingManager {
         self.state.set_microphone_device(device);
     }
 
+    /// Вынуть поток звука компьютера, чтобы открыть его заново (сторож записи).
+    pub fn take_system_stream_for_swap(&mut self) -> Option<super::stream::AudioStream> {
+        self.stream_manager.take_system_stream()
+    }
+
+    pub fn set_system_stream_after_swap(&mut self, stream: super::stream::AudioStream, device: Arc<AudioDevice>) {
+        self.stream_manager.set_system_stream(stream);
+        self.state.set_system_device(device);
+    }
+
     /// Get reference to recording state for external access
     pub fn get_state(&self) -> &Arc<RecordingState> {
         &self.state

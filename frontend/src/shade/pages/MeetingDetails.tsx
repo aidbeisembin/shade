@@ -61,6 +61,7 @@ import { RerecognizeDialog } from '@/shade/components/RerecognizeDialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/shade/components/ui/dropdown-menu';
 import { useLang } from '@/shade/lib/lang';
 import { recoveredLabel, useRecoveredMark } from '@/shade/lib/crash-recovery';
+import { autoStopLine, readAutoStop } from '@/shade/lib/recording-watch';
 import { useFeedbackOffer } from '@/shade/lib/feedback/store';
 import { TRANSCRIPT_REPLACED_EVENT } from '@/shade/lib/english-heard-app';
 import { ArrowClockwise, ArrowCounterClockwise, CheckIcon, MicrophoneSlash } from '@/shade/components/icons';
@@ -603,11 +604,14 @@ function MeetingDetailsContent() {
   // Дата всегда в мете: у названия-темы её иначе нет, а когда название придумывается позже, мета не прыгает
   const date = formatDateTime(meta.created_at);
   const duration = formatDuration(m.duration);
+  const autoStopped = readAutoStop(meta.folder_path);
   // Мета подписью и значением: дата, длительность, реплики
   const facts = [
     date && { label: t('metaDate'), value: date },
     duration && { label: t('metaDuration'), value: duration },
     recovered && { label: t('metaRecording'), value: recoveredLabel(recovered) },
+    // Запись остановил сторож (15 минут тишины, пропал звук): recording-watch.ts
+    autoStopped && { label: t('metaRecording'), value: autoStopLine(autoStopped) },
     { label: t('metaReplies'), value: formatNumber(m.hasMore ? m.total : visible.length) },
   ].filter(Boolean) as Array<{ label: string; value: string }>;
   const summaryReady = m.summary.kind === 'ready' ? m.summary.markdown : null;

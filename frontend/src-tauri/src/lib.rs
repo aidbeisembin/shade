@@ -734,6 +734,7 @@ pub fn run() {
             is_audio_level_monitoring,
             // Recording pause/resume commands
             audio::recording_commands::pause_recording,
+            audio::recording_commands::recording_keep_going,
             audio::recording_commands::resume_recording,
             audio::recording_commands::is_recording_paused,
             audio::recording_commands::get_recording_state,

@@ -468,6 +468,15 @@ impl AudioStreamManager {
         self.microphone_stream = Some(stream);
     }
 
+    /// Вынуть поток звука компьютера, чтобы открыть его заново (сторож записи).
+    pub fn take_system_stream(&mut self) -> Option<AudioStream> {
+        self.system_stream.take()
+    }
+
+    pub fn set_system_stream(&mut self, stream: AudioStream) {
+        self.system_stream = Some(stream);
+    }
+
     /// Get stream count
     pub fn active_stream_count(&self) -> usize {
         let mut count = 0;
