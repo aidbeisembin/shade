@@ -244,9 +244,11 @@
   transition: transform var(--notice-move) var(--ease-standard);
 }
 
-/* Прокрутка обрезала бы тени карточек: у списка поле 24 px под тень, внешним полем назад */
+/* Прокрутка обрезала бы тени карточек: у списка поле 24 px под тень, внешним полем назад.
+   Сверху место карточки обновления (--shade-top-reserve, TopNotice): угол не поднимается выше
+   неё даже раскрытым, обе видны и друг друга не закрывают. */
 .shade-corner-list {
-  max-height: calc(100vh - var(--shade-stack-bottom, 28px) - var(--shade-stack-lift, 0px) + 32px);
+  max-height: calc(100vh - var(--shade-stack-bottom, 28px) - var(--shade-stack-lift, 0px) + 32px - var(--shade-top-reserve, 0px));
   margin: -24px;
   padding: 24px;
   overflow-y: auto;
@@ -260,9 +262,10 @@
 
 /* Узкий угол (сбоку от кнопки записи меньше 500 px, lib/notice-stack.ts): заголовок и подпись
    в одну строку на всю ширину, действие второй строкой под текстом, крестик справа сверху.
-   Порог - CORNER_WIDTH: шире все строки с кнопкой помещаются в одну. */
+   Порог - CORNER_WIDTH: шире все строки с кнопкой помещаются в одну. Так же карточка сверху
+   (.shade-top, тот же контейнер): в окне 640 она 464 px. */
 @container shade-corner (max-width: 499px) {
-  .shade-corner [data-shade-notice]:has(> .shade-notice-actions) {
+  :is(.shade-corner, .shade-top) [data-shade-notice]:has(> .shade-notice-actions) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
@@ -270,23 +273,23 @@
       '. actions actions';
     row-gap: 12px;
   }
-  .shade-corner [data-shade-notice] > .shade-notice-mark {
+  :is(.shade-corner, .shade-top) [data-shade-notice] > .shade-notice-mark {
     grid-area: mark;
   }
-  .shade-corner [data-shade-notice] > .shade-notice-text {
+  :is(.shade-corner, .shade-top) [data-shade-notice] > .shade-notice-text {
     grid-area: text;
   }
-  .shade-corner [data-shade-notice] > .shade-notice-actions {
+  :is(.shade-corner, .shade-top) [data-shade-notice] > .shade-notice-actions {
     grid-area: actions;
     justify-self: start;
   }
-  .shade-corner [data-shade-notice] > .shade-notice-close {
+  :is(.shade-corner, .shade-top) [data-shade-notice] > .shade-notice-close {
     grid-area: close;
   }
 }
 
-/* Пока открыт диалог, угол ждёт под его затемнением, а не ложится поверх окна */
-body:has(.shade-dialog-overlay) .shade-corner {
+/* Пока открыт диалог, угол и карточка сверху ждут под его затемнением, а не ложатся поверх окна */
+body:has(.shade-dialog-overlay) :is(.shade-corner, .shade-top) {
   z-index: 40;
 }
 
@@ -375,6 +378,55 @@ body:has(.shade-dialog-overlay) .shade-corner {
   }
   .shade-corner-item[data-leaving] {
     filter: none;
+    transform: none;
+  }
+}
+
+/* Карточка обновления сверху по центру окна (components/TopNotice.tsx, решение владельца
+   10.12.2026, docs/ui/notifications.md). Ширина как topNoticeLayout в lib/notice-stack.ts: не
+   шире 500 px и по бокам не ближе 88 px к краю окна (колонка 72 px со светофором + 16). Выезжает
+   сверху вниз 220 мс с замедлением в конце, уходит вверх 200 мс с ускорением; без размытия
+   (подложка стекла не мигает). Тот же контейнер, что у угла: уже 500 px действие под текстом. */
+.shade-top {
+  container: shade-corner / inline-size;
+  top: 12px;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: min(500px, calc(100vw - 176px));
+}
+
+.shade-top-item {
+  animation: shade-top-in 220ms var(--ease-in-notice);
+  transition:
+    opacity 200ms var(--ease-out-notice),
+    transform 200ms var(--ease-out-notice);
+}
+
+.shade-top-item[data-leaving] {
+  opacity: 0;
+  transform: translateY(calc(-100% - 12px));
+  animation: none;
+}
+
+@keyframes shade-top-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-100% - 12px));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Меньше движения: без сдвига, только прозрачность */
+@media (prefers-reduced-motion: reduce) {
+  .shade-top-item {
+    animation: shade-fade-in 0.15s ease-out;
+    transition: opacity 0.15s ease-out;
+  }
+  .shade-top-item[data-leaving] {
     transform: none;
   }
 }

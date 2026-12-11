@@ -130,8 +130,10 @@ export function formatFileSize(bytes: number): string {
 const AUTO_TITLE = /^Meeting (\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})$/;
 
 /**
- * Название для показа: автоматическое «Meeting 02_11_26_21_34_11» становится
- * «Встреча 2 ноября, 21:34». В базе название не меняется.
+ * Название для показа: автоматическое «Meeting 10_12_26_14_30_05» становится коротким
+ * «Встреча 10 дек, 14:30» / «Meeting, Dec 10, 2:30 PM» (задача 10.12.2026: в списке встречи
+ * различаются по времени, месяц сокращён без точки). В базе название не меняется: его пишет
+ * хук записи оригинала, и правило «название по умолчанию» (meeting-title-text.ts) его узнаёт.
  */
 export function displayTitle(title: string | null | undefined, now = new Date()): string {
   const raw = (title ?? '').trim();
@@ -141,7 +143,8 @@ export function displayTitle(title: string | null | undefined, now = new Date())
   const d = new Date(2000 + Number(yy), Number(mm) - 1, Number(dd), Number(hh), Number(mi));
   if (Number.isNaN(d.getTime())) return raw;
   const sameYear = d.getFullYear() === now.getFullYear();
-  const date = noYearSuffix(d.toLocaleDateString(locale(), { day: 'numeric', month: 'long', ...(sameYear ? {} : { year: 'numeric' }) }));
+  // «дек.», «нояб.», «сент.» → без точки: точка внутри названия читается как конец фразы
+  const date = noYearSuffix(d.toLocaleDateString(locale(), { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) })).replace(/(\p{L})\./gu, '$1');
   return tf('autoMeetingTitle', { date, time: clock(d) });
 }
 

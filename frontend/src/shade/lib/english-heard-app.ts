@@ -6,6 +6,7 @@ import { obtainSpeechModel } from './speech-model';
 import { subscribe } from './tauri-events';
 import { ENGLISH_CARD_ID, isAutoRerecognizing, type EnglishCard, type EnglishDeps } from './english-heard';
 import { startSummary, summaryToMarkdown } from './meeting';
+import { titler } from './title-service';
 import { summaryKindOf, type SummaryReply } from './summary-kind';
 import { isTrashed, onTrashChange } from './meeting-trash';
 import { shadeToast } from './toasts';
@@ -124,6 +125,9 @@ function watchStale(meetingId: string, onStale: (why: 'rerecognized' | 'trashed'
 
 async function rebuildSummary(meetingId: string) {
   await startSummary(meetingId);
+  // Итоги пересобраны: название-дата получает название по сути вместе с ними; название по
+  // содержанию или своё не перезаписывается (title-core.ts, тот же путь, что «Подвести итоги»)
+  void titler.watchSummary(meetingId);
 }
 
 export const englishDeps: EnglishDeps = {

@@ -5,37 +5,37 @@
 // src-tauri/src/summary/title.rs. Здесь связка: createTitler(deps) с подставляемыми
 // зависимостями (тесты title-core.test.ts идут на подставных), titler на настоящих.
 //
+// Название приходит только вместе с готовыми итогами (задача 10.12.2026): итогов нет - дата.
 // Режимы запуска (mode):
-// - auto: сама, после «Остановить» и после «Распознать заново». Только локальная модель
-//   (privacy.ts: builtin-ai, Ollama на этом компьютере). Облачному провайдеру ничего не уходит.
-// - after-summary: человек нажал «Подвести итоги», текст уже уходит этому провайдеру,
-//   название создаётся вместе с итогами (watchSummary).
-// Названия для старых встреч и «Придумать заново» убраны по просьбе владельца (2026-11-17):
-// название придумывается только по двум путям выше.
+// - after-summary: человек нажал «Подвести итоги» (или «Обновить итоги»), текст уже уходит этому
+//   провайдеру, название создаётся, когда итоги готовы (watchSummary). Тот же провайдер, облако тоже.
+// - backfill: один проход по старым встречам с названием-датой и готовыми итогами
+//   (title-backfill.ts). Только локальная модель (privacy.ts: builtin-ai, Ollama на этом
+//   компьютере): человек ничего не нажимал, облаку ничего не уходит.
+// Прежний режим auto (сама после «Остановить», локальной моделью) убран той же задачей.
 // Любая неудача: название остаётся прежним (датой), без уведомлений, причина в журнале.
 
-import { countWords } from './speech';
 import {
   buildTitlePrompt,
   checkTitleAnswer,
   detectMeetingLang,
   ineligibleReason,
   sampleTranscript,
+  summaryExcerpt,
   type TitleLang,
 } from './meeting-title';
 
 /** Где обрабатывается модель итогов: как в privacy.ts. */
 export type PrivacyLevel = 'local' | 'cloud' | 'unknown';
 
-export type TitleMode = 'auto' | 'after-summary';
+export type TitleMode = 'after-summary' | 'backfill';
 
 export type SkipReason =
   | 'no-model'
   | 'cloud-not-allowed'
   | 'manual'
   | 'not-default'
-  | 'too-short'
-  | 'no-text'
+  | 'no-summary'
   | 'bad-answer'
   | 'error'
   | 'missing'
@@ -54,9 +54,10 @@ export interface ModelInfo {
 export interface MeetingForTitle {
   id: string;
   title: string;
-  durationSec: number | null;
   /** Реплики встречи после чистки галлюцинаций. */
   texts: string[];
+  /** Готовые итоги (Markdown) или null: итогов нет, название не положено. */
+  summary: string | null;
 }
 
 export type SetResult = 'set' | 'manual' | 'changed' | 'missing' | 'rejected';
@@ -123,12 +124,13 @@ export function createTitler(deps: TitleDeps) {
 
       const meeting = await deps.load(id).catch(() => null);
       if (!meeting) return skip(id, 'missing');
-      const why = ineligibleReason({ title: meeting.title, durationSec: meeting.durationSec, words: countWords(meeting.texts.join(' ')) });
+      const why = ineligibleReason({ title: meeting.title, summary: meeting.summary });
       if (why) return skip(id, why);
 
+      // Язык названия - язык итогов (по ним человек и ищет встречу); итоги без букв: язык разговора
       const text = meeting.texts.join(' ');
-      const lang = detectMeetingLang(text, deps.uiLang());
-      const prompt = buildTitlePrompt(sampleTranscript(meeting.texts), lang);
+      const lang = detectMeetingLang(meeting.summary ?? '', detectMeetingLang(text, deps.uiLang()));
+      const prompt = buildTitlePrompt(sampleTranscript(meeting.texts), lang, summaryExcerpt(meeting.summary));
       let answer: string;
       generating = true;
       deps.progress?.(id, true);
