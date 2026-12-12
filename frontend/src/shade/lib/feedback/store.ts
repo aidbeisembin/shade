@@ -23,7 +23,9 @@ import {
   type OfferVerdict,
   type PromptState,
 } from './policy';
-import { flushQueue, macosFromUserAgent, sendFeedback, type SendDeps, type SendResult } from './send';
+import { flushQueue, sendFeedback, type SendDeps, type SendResult } from './send';
+import { macosForReport } from '@/shade/lib/system-info';
+import { lastSummaryError } from '@/shade/lib/summary-report';
 
 export const PROMPT_KEY = 'shade.feedback.prompt.v1';
 export const ASK_KEY = 'shade.feedback.ask';
@@ -191,12 +193,14 @@ async function version(): Promise<string> {
 }
 
 export async function buildPayload(rating: number, text: string): Promise<FeedbackPayload> {
+  const summaryError = lastSummaryError();
   return {
     rating,
     text: clampText(text.trim()),
     appVersion: await version(),
-    macos: typeof navigator === 'undefined' ? 'unknown' : macosFromUserAgent(navigator.userAgent),
+    macos: inMock() ? 'unknown' : await macosForReport(),
     locale: getLang(),
+    ...(summaryError ? { summaryError } : {}),
   };
 }
 

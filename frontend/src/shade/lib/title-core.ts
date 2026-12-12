@@ -81,6 +81,8 @@ export interface TitleDeps {
   progress?(id: string, generating: boolean): void;
   /** Итоги, о которых попросили («Подвести итоги»), готовы: событие статистики (stats.ts). */
   summaryReady?(id: string): void;
+  /** Итоги, о которых попросили, не получились: класс ошибки в статистику и в отзыв (summary-report.ts). */
+  summaryFailed?(id: string): void;
 }
 
 /** Запись журнала: структура, а не текст (текст собирает console в настоящих зависимостях, тесты читают поля). */
@@ -173,8 +175,12 @@ export function createTitler(deps: TitleDeps) {
           return;
         }
         if (['processing', 'pending', 'started', 'running', 'summarizing', 'regenerating'].includes(status)) seenWork = true;
-        // Ошибка, отмена: итогов нет, и названия «вместе с ними» тоже
-        else if (['failed', 'error', 'cancelled'].includes(status) || (seenWork && status === 'idle')) return;
+        // Ошибка, отмена: итогов нет, и названия «вместе с ними» тоже. Следить начинают после
+        // запуска (ядро уже записало новый процесс), поэтому ошибка здесь своя, а не прошлая
+        else if (['failed', 'error'].includes(status)) {
+          deps.summaryFailed?.(id);
+          return;
+        } else if (status === 'cancelled' || (seenWork && status === 'idle')) return;
         if (!seenWork && waited >= WATCH_START_MS) return;
         await deps.sleep(WATCH_POLL_MS);
       }

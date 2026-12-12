@@ -24,7 +24,7 @@ function world(opts: {
   uiLang?: 'ru' | 'en';
 }) {
   const meetings = new Map(opts.meetings.map((m) => [m.id, { ...m }]));
-  const calls = { generate: [] as Array<{ system: string; user: string; allowCloud: boolean }>, setAuto: [] as Array<{ id: string; expected: string; title: string }>, load: [] as string[], announced: [] as string[], progress: [] as string[] };
+  const calls = { generate: [] as Array<{ system: string; user: string; allowCloud: boolean }>, setAuto: [] as Array<{ id: string; expected: string; title: string }>, load: [] as string[], announced: [] as string[], progress: [] as string[], failed: [] as string[], ready: [] as string[] };
   const logs: TitleLog[] = [];
   const answers = [...(opts.answers ?? [])];
   const summary = [...(opts.summary ?? [])];
@@ -62,6 +62,8 @@ function world(opts: {
     log: (e) => logs.push(e),
     announce: (id) => calls.announced.push(id),
     progress: (id, on) => calls.progress.push(`${id}:${on ? 'on' : 'off'}`),
+    summaryFailed: (id) => calls.failed.push(id),
+    summaryReady: (id) => calls.ready.push(id),
   };
   return { titler: createTitler(deps), meetings, calls, logs };
 }
@@ -153,6 +155,22 @@ describe('название: облачный провайдер', () => {
     await w.titler.watchSummary('m1');
     expect(w.calls.generate).toHaveLength(0);
     expect(w.meetings.get('m1')!.title).toBe(DEFAULT);
+  });
+  test('итоги не получились: отказ уходит в статистику один раз, готовые не считаются', async () => {
+    const w = world({ meetings: [meeting()], model: cloud, answers: ['Релиз мобильной версии'], summary: ['processing', 'failed'] });
+    await w.titler.watchSummary('m1');
+    expect(w.calls.failed).toEqual(['m1']);
+    expect(w.calls.ready).toEqual([]);
+  });
+  test('итоги упали сразу (облако без ключа): отказ тоже свой', async () => {
+    const w = world({ meetings: [meeting()], model: cloud, summary: ['failed'] });
+    await w.titler.watchSummary('m1');
+    expect(w.calls.failed).toEqual(['m1']);
+  });
+  test('итоги отменены: это не отказ', async () => {
+    const w = world({ meetings: [meeting()], model: cloud, summary: ['processing', 'cancelled'] });
+    await w.titler.watchSummary('m1');
+    expect(w.calls.failed).toEqual([]);
   });
   test('итоги отменены сразу: название не создаётся', async () => {
     const w = world({ meetings: [meeting()], model: cloud, answers: ['Релиз мобильной версии'], summary: ['cancelled'] });

@@ -1,9 +1,13 @@
-// Анонимная статистика (Aptabase, регион EU). Три события, больше ничего:
+// Анонимная статистика (Aptabase, регион EU). Четыре события, больше ничего:
 //   app_started             запуск приложения, один раз за запуск
 //   app_recording_started   началась запись
 //   app_summary_ready       итоги, о которых человек попросил, готовы
-// С каждым событием уходят версия Shade, macOS (по строке браузера окна; в WebKit она
-// часто «unknown»), язык интерфейса и случайный номер сессии, живущий до закрытия приложения.
+//   app_summary_failed      итоги, о которых попросили, не получились; с классом ошибки
+//                           (summary-error.ts: model_missing, offline, empty_answer...), без
+//                           сырой строки ядра и без текста встречи
+// С каждым событием уходят версия Shade, macOS (от ядра, system-info.ts; если ядро не ответило,
+// по строке браузера окна, тогда часто «unknown»), язык интерфейса и случайный номер сессии,
+// живущий до закрытия приложения.
 // Не уходят: звук, текст, названия и длительность встреч, имена файлов, идентификаторы
 // устройства или человека. Выключается в Настройках → «Обратная связь»; выключено - не
 // уходит ничего, в том числе запуск. Включено по умолчанию (решение владельца, 23.11.2026).
@@ -17,20 +21,31 @@
 import { useSyncExternalStore } from 'react';
 import { getLang } from './lang';
 import { macosFromUserAgent } from './feedback/send';
+import { isSummaryErrorClass, type SummaryErrorClass } from './summary-error';
+import { macosVersion } from './system-info';
 
 export const STATS_URL = 'https://aidbeisembin.com/shade/e';
 export const STATS_APP_KEY = 'A-EU-2286768688';
 export const STATS_KEY = 'shade.stats.enabled';
 export const STATS_TIMEOUT_MS = 8_000;
 
-export const STATS_EVENTS = ['app_started', 'app_recording_started', 'app_summary_ready'] as const;
+export const STATS_EVENTS = ['app_started', 'app_recording_started', 'app_summary_ready', 'app_summary_failed'] as const;
 export type StatsEvent = (typeof STATS_EVENTS)[number];
+
+/** Свойства события: только класс ошибки итогов из закрытого списка. */
+export interface StatsProps {
+  cls?: SummaryErrorClass;
+}
 
 export interface StatsDeps {
   fetch: (url: string, init: RequestInit) => Promise<unknown>;
   enabled: () => boolean;
   version: () => Promise<string>;
   userAgent: () => string;
+  /** Версия macOS от ядра (system-info.ts); нет ответа: null, тогда по строке браузера. */
+  macosVersion?: () => Promise<string | null>;
+  /** Уже известная версия (statsBody синхронный; sendStat подставляет ответ macosVersion). */
+  macos?: () => string | null;
   lang: () => string;
   now: () => Date;
   session: () => string;
@@ -38,23 +53,32 @@ export interface StatsDeps {
 }
 
 /** Тело запроса Aptabase (формат их SDK для веба, api/v0/event). */
-export function statsBody(name: StatsEvent, version: string, deps: Pick<StatsDeps, 'userAgent' | 'lang' | 'now' | 'session' | 'debug'>) {
+export function statsBody(
+  name: StatsEvent,
+  version: string,
+  deps: Pick<StatsDeps, 'userAgent' | 'macos' | 'lang' | 'now' | 'session' | 'debug'>,
+  props: StatsProps = {},
+) {
+  const extra: Record<string, string> = {};
+  // Класс ошибки только у app_summary_failed и только из списка: сырая строка ядра сюда не попадёт
+  if (name === 'app_summary_failed') extra.cls = isSummaryErrorClass(props.cls) ? props.cls : 'unknown';
   return {
     timestamp: deps.now().toISOString(),
     sessionId: deps.session(),
     eventName: name,
     systemProps: { locale: deps.lang(), isDebug: deps.debug(), appVersion: version, sdkVersion: 'shade-stats@1' },
-    props: { macos: macosFromUserAgent(deps.userAgent()) },
+    props: { macos: deps.macos?.() || macosFromUserAgent(deps.userAgent()), ...extra } as Record<string, string>,
   };
 }
 
 /** Отправить событие. Выключено или событие не из списка: ничего. Ошибки не выходят наружу. */
-export async function sendStat(name: StatsEvent, deps: StatsDeps): Promise<'sent' | 'off' | 'failed'> {
+export async function sendStat(name: StatsEvent, deps: StatsDeps, props: StatsProps = {}): Promise<'sent' | 'off' | 'failed'> {
   if (!STATS_EVENTS.includes(name) || !deps.enabled()) return 'off';
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), STATS_TIMEOUT_MS) : null;
   try {
-    const body = statsBody(name, await deps.version(), deps);
+    const mac = deps.macosVersion ? await deps.macosVersion().catch(() => null) : null;
+    const body = statsBody(name, await deps.version(), { ...deps, macos: () => mac ?? deps.macos?.() ?? null }, props);
     await deps.fetch(STATS_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'App-Key': STATS_APP_KEY },
@@ -121,6 +145,7 @@ function realDeps(): StatsDeps {
       return appVersion;
     },
     userAgent: () => (typeof navigator === 'undefined' ? '' : navigator.userAgent),
+    macosVersion: macosVersion,
     lang: () => getLang(),
     now: () => new Date(),
     session: () => session,
@@ -129,9 +154,9 @@ function realDeps(): StatsDeps {
 }
 
 /** Из окна: отправить событие в фоне. На заглушках и вне окна ничего. */
-export function track(name: StatsEvent) {
+export function track(name: StatsEvent, props: StatsProps = {}) {
   if (typeof window === 'undefined' || inMock()) return;
-  void sendStat(name, realDeps());
+  void sendStat(name, realDeps(), props);
 }
 
 let launched = false;
