@@ -1,0 +1,77 @@
+Maya Chen: Morning, everyone. Three things today: the onboarding numbers, the billing page, and whether we hold the March date.
+Daniel Okafor: Onboarding first. Completion went from 58 to 71 percent since we shortened the setup to three steps.
+Maya Chen: That is better than we hoped. Where do people still drop off?
+Daniel Okafor: Mostly on the team invite step. About a quarter of new workspaces never invite anyone.
+Priya Raman: In the interviews people said they were not ready to invite colleagues before they saw something useful. We could move the invite after the first summary.
+Maya Chen: I like that. Daniel, can you run it as an experiment for two weeks?
+Daniel Okafor: Yes, I will set it up behind a flag this week.
+Tom Becker: Billing page: design is done, engineering estimate is eight days. The risky part is tax handling for the EU.
+Maya Chen: Can we ship without the EU tax fields and add them in a follow-up?
+Tom Becker: We can. Invoices would show the net amount only for now.
+Sofia Alvarez: Support is fine with that if we put a note on the page. We get about five tax questions a week.
+Maya Chen: Then decision: billing ships without EU tax fields, with a note. March date holds if nothing else slips.
+Priya Raman: One more thing, I will share the interview summary by Thursday so we can plan the next round.
+Maya Chen: Great. Thanks, everyone, that was quick.
+Maya Chen: Let us pick what goes into the sprint. Capacity is about thirty points with Liam out on Friday.
+Liam Foster: I would start with the empty states. They are small and they unblock design review.
+Tom Becker: Agreed. After that the sample workspace, that is the biggest one, thirteen points.
+Maya Chen: Does the sample workspace need real content or can it be static?
+Priya Raman: Static is fine for now. People only need to see what a finished summary looks like.
+Tom Becker: Then it drops to eight points.
+Sofia Alvarez: Please put the fix for the duplicate welcome email in. Support gets two or three complaints a day.
+Liam Foster: That is a small fix, three points, I can take it on Monday.
+Maya Chen: So: empty states, static sample workspace, welcome email fix. That is nineteen points, leaving room for bugs.
+Tom Becker: I would add the keyboard shortcuts for the record button, five points, if we have time left.
+Maya Chen: Stretch goal, then. Done, let us start.
+Sofia Alvarez: Two things from the queue today. First, people cannot find where to change the summary language.
+Maya Chen: It lives under Settings, in the summary tab. We could link to it from the empty summary state.
+Sofia Alvarez: That would help. Second, a customer lost the microphone after updating macOS.
+Tom Becker: That is the permission reset after the system update. The app asks again on the next recording.
+Sofia Alvarez: I will add that to the help article, so I can answer in one line.
+Priya Raman: I will walk through the billing page. The plan card is on the left, the invoice list on the right.
+Maya Chen: The upgrade button is easy to miss. Can it be the only filled button on the page?
+Priya Raman: Yes, I will make everything else outlined.
+Tom Becker: The invoice list needs pagination. Some workspaces have over a hundred invoices.
+Priya Raman: Ten per page with a download all button, would that work?
+Tom Becker: Download all is a separate job on our side. Let us leave it out of the first version.
+Liam Foster: On small screens the plan card pushes the invoices below the fold. Should we collapse it?
+Priya Raman: Good point. I will collapse it into a single line under 900 pixels.
+Maya Chen: Okay. Final designs by Wednesday, then hand over to Tom.
+Priya Raman: Thanks for joining. We would like to hear how your team handles meeting notes today.
+Participant: Honestly, one person types in a shared doc and half of it is missing by the afternoon.
+Priya Raman: What happens to the decisions?
+Participant: They live in somebody’s memory until the next meeting, when we argue about what we agreed.
+Priya Raman: Would you trust a tool that records the call?
+Participant: Only if the audio stays on my computer. Our clients would not accept a cloud upload.
+Priya Raman: That is exactly how it works here, everything stays local.
+Participant: Then I would try it. I would want to share the summary in chat with one click.
+Priya Raman: Noted. Last question, who would set it up for the team?
+Participant: Me, I am the admin. But I do not want to read a manual, it should just work.
+Maya Chen: Thanks for making time. We would like to hear how the pilot went for your dispatch team.
+Customer: Mostly good. The summaries save us about an hour a day, but our shift leads want action items split by person.
+Maya Chen: That is already in the summary, as a table by owner. Did it show up for you?
+Customer: Not on the longer calls, the table was missing.
+Tom Becker: That is probably a model timeout on calls over two hours. We can split long calls into parts.
+Customer: Please do. Also, we need a way to export to our ticketing tool.
+Maya Chen: Export to markdown works today. A direct integration is not planned yet, but I will take it to the roadmap review.
+Customer: Fair enough. If the table works on long calls, we would extend the pilot to the second depot.
+Maya Chen: We will fix that this month and write to you when it is ready.
+Maya Chen: We have room for three bets this quarter. Let us rank the candidates.
+Daniel Okafor: Sharing summaries is the most requested thing in the interviews and in support.
+Tom Becker: Sharing is cheap if we only export, expensive if it needs accounts. I would start with export.
+Priya Raman: The second one for me is search across all meetings. People keep asking where they discussed something.
+Tom Becker: Search over text is mostly done already, the work is the interface.
+Sofia Alvarez: Third: templates for the summary. Customers want a standup format and a client call format.
+Maya Chen: Those exist, they just need a picker that is easier to find.
+Daniel Okafor: What about the team workspace? It keeps coming up.
+Maya Chen: It needs accounts and sync, which is a half-year project. Not this quarter.
+Maya Chen: So the bets are sharing by export, search across meetings, and a better template picker.
+Maya Chen: Let us look at release 4.2. What went well?
+Liam Foster: The feature flags. We turned off the new export in ten minutes when it broke on one machine.
+Sofia Alvarez: Support had the release notes a day early, that helped a lot.
+Tom Becker: What did not go well: we found two bugs after the build was already signed.
+Daniel Okafor: And the changelog was written the night before. Half of it was vague.
+Maya Chen: What can we change for 4.3?
+Tom Becker: A short test checklist before signing, thirty minutes at most.
+Liam Foster: And the changelog gets written as we merge, not at the end.
+Maya Chen: Both accepted. Tom owns the checklist, Liam owns the changelog habit.

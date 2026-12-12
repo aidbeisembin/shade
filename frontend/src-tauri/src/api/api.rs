@@ -936,8 +936,8 @@ pub async fn api_save_transcript<R: Runtime>(
     auth_token: Option<String>,
 ) -> Result<serde_json::Value, String> {
     log_info!(
-        "api_save_transcript called for meeting: {}, transcripts: {}, folder_path: {:?}, auth_token: {}",
-        meeting_title,
+        "api_save_transcript called: title {} chars, transcripts: {}, folder_path: {:?}, auth_token: {}",
+        meeting_title.chars().count(),
         transcripts.len(),
         folder_path,
         auth_token.is_some()
@@ -994,8 +994,7 @@ pub async fn api_save_transcript<R: Runtime>(
         }
         Err(e) => {
             log_error!(
-                "Error saving transcript for meeting '{}': {}",
-                meeting_title,
+                "Error saving transcript: {}",
                 e
             );
             Err(format!("Failed to save transcript: {}", e))
@@ -1356,7 +1355,7 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
                         }
 
                         // Response was 200 but doesn't match OpenAI format
-                        log_warn!("⚠️ Endpoint returned 200 but response doesn't match OpenAI format: {}", response_text);
+                        log_warn!("⚠️ Endpoint returned 200 but response doesn't match OpenAI format ({} bytes)", response_text.len());
                         Err("Endpoint is reachable but doesn't appear to be OpenAI-compatible. Response is missing 'choices' array or 'message.content' / 'message.reasoning_content' field.".to_string())
                     }
                     Err(e) => {
@@ -1365,7 +1364,7 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
                     }
                 }
             } else {
-                log_warn!("⚠️ Custom OpenAI connection test failed with status {}: {}", status, response_text);
+                log_warn!("⚠️ Custom OpenAI connection test failed with status {} ({} bytes)", status, response_text.len());
                 Err(format!("Connection failed with status {}: {}", status, response_text))
             }
         }
