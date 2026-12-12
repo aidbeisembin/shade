@@ -1,6 +1,6 @@
-// Только в разработке: карточки итогов в заданном состоянии без модели и ядра, для снимков:
+// Только в разработке и веб-демо на Vercel (NEXT_PUBLIC_DEMO=1, ссылки превью в PR): карточки итогов в заданном состоянии без модели и ядра, для снимков:
 // ?mock=full&id=…&summaryError=<класс> (summary-error.ts) и ?summaryModel=missing|downloading|failed.
-// Сырые строки вымышленные, такие же по виду, как у ядра. В сборке всегда null.
+// Сырые строки вымышленные, такие же по виду, как у ядра. В сборке приложения всегда null.
 'use client';
 
 import type { SummaryState } from './meeting';
@@ -17,7 +17,8 @@ const RAW: Partial<Record<SummaryErrorClass, string>> = {
 };
 
 export function summaryPreview(params: URLSearchParams | null): SummaryState | null {
-  if (process.env.NODE_ENV !== 'development' || !params) return null;
+  const allowed = process.env.NODE_ENV === 'development' || process.env.NEXT_PUBLIC_DEMO === '1';
+  if (!allowed || !params) return null;
   const cls = params.get('summaryError');
   if (isSummaryErrorClass(cls)) return { kind: 'failed', error: { cls, message: '', raw: RAW[cls] ?? 'something new and strange' } };
   const model = params.get('summaryModel');
