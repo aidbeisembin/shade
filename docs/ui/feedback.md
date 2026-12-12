@@ -57,9 +57,10 @@
 
 ## Что уходит и куда
 
-- Тело `POST` на основной адрес `https://aidbeisembin.com/shade/api/feedback` (портфолио владельца пересылает его на проект Vercel «shade»), при сетевой ошибке или ответе 404 и 405 на запасной `https://meetily-tau.vercel.app/api/feedback` (`FEEDBACK_URLS` в `lib/feedback/send.ts`). Ответ функции на основном (2xx, 4xx, 429, 5xx) окончательный. Тело ровно `{rating, text, appVersion, macos, locale}` (`frontend/api/_contract.ts`, общий с функцией; приложение берёт его через `lib/feedback/contract.ts`). Текст до 2000 знаков (по кодовым точкам, эмодзи не рвутся), поле приложение обрезает само.
-- `macos` всегда `unknown`: WebKit замораживает версию в User-Agent на 10.15.7, а честный путь (плагин os или чтение `SystemVersion.plist`) требует правки ядра. Записи и текст встреч не отправляются никогда.
-- Анонимная статистика отдельно от отзыва: три события, переключатель «Анонимная статистика» в том же разделе (`lib/stats.ts`, `PRIVACY_POLICY.md`).
+- Тело `POST` на основной адрес `https://aidbeisembin.com/shade/api/feedback` (портфолио владельца пересылает его на проект Vercel «shade»), при сетевой ошибке или ответе 404 и 405 на запасной `https://meetily-tau.vercel.app/api/feedback` (`FEEDBACK_URLS` в `lib/feedback/send.ts`). Ответ функции на основном (2xx, 4xx, 429, 5xx) окончательный. Тело `{rating, text, appVersion, macos, locale}` и необязательное `summaryError` (`frontend/api/_contract.ts`, общий с функцией; приложение берёт его через `lib/feedback/contract.ts`). Текст до 2000 знаков (по кодовым точкам, эмодзи не рвутся), поле приложение обрезает само.
+- `macos`: версия от ядра (команда `shade_system_info`, `sysinfo`), потому что WebKit замораживает версию в User-Agent на 10.15.7 и раньше выходило `unknown`. Команда недоступна: запасной путь через User-Agent, иначе `unknown`. Записи и текст встреч не отправляются никогда.
+- `summaryError`: класс последней ошибки итогов за 14 дней (`lib/summary-report.ts`, ключ `shade.summary.lastError`), одно слово `[a-z_]{1,24}`. Нет ошибки: поля нет.
+- Анонимная статистика отдельно от отзыва: четыре события (четвёртое `app_summary_failed` с классом ошибки), переключатель «Анонимная статистика» в том же разделе (`lib/stats.ts`, `PRIVACY_POLICY.md`).
 - Домены в CSP ядра: `connect-src` в `src-tauri/tauri.conf.json`, оба адреса (`docs/isolation.md`, разделы 9 и 10).
 
 ## Отказы (`lib/feedback/send.ts`)
@@ -82,7 +83,7 @@
 - Vercel компилирует файлы `api/` по одному, без сборщика, поэтому `api/package.json` с `"type": "module"` и импорт с явным `.js` (`./_contract.js`). Без этого Node грузит функцию как CommonJS и отвечает 500 `FUNCTION_INVOCATION_FAILED`. Импортировать из `src/` функция не может: тот код не ES-модуль для Node. Файлы с `_` Vercel функциями не считает.
 - Ответы: OPTIONS 204; не POST 405; нет переменных 503; больше 5 отзывов с адреса за 10 мин 429; тело больше 9000 байт 413; не JSON или не по договору 400; Telegram не принял или недоступен (6 с) 502; иначе 200.
 - Счёт частоты в памяти экземпляра функции: новый экземпляр начинает счёт заново. Для одного канала отзывов этого хватает; если начнут засыпать, нужен общий счётчик (Vercel KV, Upstash).
-- Сообщение простым текстом, без `parse_mode`: «Shade · ★★☆☆☆ 2/5», текст или «(без текста)», строка «Shade {версия} · macOS {версия} · {язык}». Текст отзыва в журнал функции не пишется.
+- Сообщение простым текстом, без `parse_mode`: «Shade · ★★☆☆☆ 2/5», текст или «(без текста)», строка «Shade {версия} · macOS {версия} · {язык}», при ошибке итогов «· итоги: {класс}». Текст отзыва в журнал функции не пишется.
 - CORS только для окна Shade: `tauri://localhost` (macOS), `http(s)://tauri.localhost` (Windows, Linux), `http://localhost:3118` (разработка).
 - Переменные окружения Vercel (не в репозитории): `SHADE_FEEDBACK_BOT_TOKEN`, `SHADE_FEEDBACK_CHAT_ID`.
 
@@ -93,6 +94,7 @@
 | `shade.feedback.prompt.v1` | JSON `{total, completed: [{id, n}], shownAt, dismissals, ratedAt}`: счёт завершённых встреч (последние 50), последний показ, закрытия, время оценки |
 | `shade.feedback.ask` | `"0"`, если «Иногда спрашивать оценку» выключен; нет ключа значит включён |
 | `shade.feedback.queue.v1` | JSON-массив неотправленных отзывов с числом попыток |
+| `shade.summary.lastError` | JSON `{cls, at}`: класс последней ошибки итогов, живёт 14 дней, уходит с отзывом полем `summaryError` (`lib/summary-report.ts`) |
 
 ## Движение (`lib/motion/`, движок @umbra/motion)
 

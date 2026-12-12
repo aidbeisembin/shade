@@ -4,11 +4,11 @@
 )]
 
 use log;
-use env_logger;
 
 fn main() {
     std::env::set_var("RUST_LOG", "info");
-    env_logger::init();
+    // Консоль как раньше (env_logger) плюс файл журнала с ротацией, без текста встреч (shade_diag.rs)
+    app_lib::shade_diag::init_logging();
 
     // Async logger will be initialized lazily when first needed (after Tauri runtime starts)
     log::info!("Starting application...");

@@ -17,6 +17,10 @@ import { formatOffset } from './format';
 import { stripSpecialTokens } from './speech';
 import { pickDuration, recordedSeconds } from './recording-duration';
 import { t } from '@/shade/strings';
+import { classifySummaryError, fallsBackToLocal, type SummaryErrorClass } from './summary-error';
+import { reportSummaryFailure } from './summary-report';
+import { announceSummaryStarted, checkSummaryModel, modelQueue, SUMMARY_STARTED_EVENT } from './summary-model-app';
+import { shadeToast } from './toasts';
 
 // ---------- реплики ----------
 
@@ -351,12 +355,35 @@ interface SummaryResponse {
   error?: string | null;
 }
 
+/** Отказ итогов: класс (summary-error.ts) решает текст и действие, сырая строка в «Подробностях». */
+export interface SummaryFailure extends FriendlyError {
+  cls: SummaryErrorClass;
+}
+
+/** Встроенная модель итогов не скачана, качается или загрузка упала: не ошибка итогов, а состояние с действием. */
+export interface ModelWait {
+  model: string;
+  sizeMb: number;
+  download: 'missing' | 'downloading' | 'failed';
+  progress: number | null;
+  raw?: string;
+}
+
 export type SummaryState =
   | { kind: 'loading' }
   | { kind: 'empty' }
   | { kind: 'processing' }
+  | { kind: 'model'; wait: ModelWait }
   | { kind: 'ready'; markdown: string }
-  | { kind: 'failed'; error: FriendlyError };
+  | { kind: 'failed'; error: SummaryFailure };
+
+/** Провайдер итогов из последней проверки: отличить Ollama от облака при сетевом отказе. */
+let lastProvider: string | null = null;
+
+export function summaryFailure(error: unknown, provider: string | null = lastProvider): SummaryFailure {
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  return { cls: classifySummaryError(raw, { provider }), message: '', raw };
+}
 
 export type MeetingState =
   | { kind: 'loading' }
@@ -375,7 +402,7 @@ function summaryStateFrom(res: SummaryResponse | null): SummaryState {
     return markdown ? { kind: 'ready', markdown } : { kind: 'empty' };
   }
   if (status === 'failed' || status === 'error') {
-    return { kind: 'failed', error: friendlyError(res.error, t('errSummaryModel')) };
+    return { kind: 'failed', error: summaryFailure(res.error) };
   }
   // idle, cancelled и всё незнакомое: итогов нет
   const markdown = summaryToMarkdown(res.data);
@@ -403,14 +430,19 @@ export async function loadAllSegments(meetingId: string): Promise<Segment[]> {
  * Запустить сборку итогов в ядре: страница встречи («Подвести итоги») и пересборка после
  * «Услышан английский» (english-heard.ts). Готовность ядро сообщает статусом api_get_summary.
  */
-export async function startSummary(meetingId: string, segments?: Segment[]): Promise<void> {
+/** run: чем делать итоги; без него выбирается так же, как у «Подвести итоги» (summary-model.ts). */
+export async function startSummary(meetingId: string, segments?: Segment[], run?: { provider: string; model: string }): Promise<void> {
   const all = segments ?? (await loadAllSegments(meetingId));
   const texts = all.map((s) => (s.speaker ? `${s.speaker}: ${s.text}` : s.text));
   const text = texts.join('\n');
-  if (!text.trim()) throw new Error(t('errNoTranscriptText'));
+  if (!text.trim()) throw new Error('No transcript text');
 
-  const config = await invoke<{ provider?: string; model?: string } | null>('api_get_model_config');
-  if (!config?.provider || !config?.model) throw new Error('model not configured');
+  let config = run;
+  if (!config) {
+    const ready = await checkSummaryModel();
+    // встроенная не скачана: ядро ответит «Model file not found», класс model_missing, «Повторить» скачает
+    config = ready.kind === 'ready' ? ready : { provider: 'builtin-ai', model: ready.model };
+  }
 
   let summaryLanguage: string | null = null;
   try {
@@ -447,6 +479,10 @@ export function useMeeting(meetingId: string | null) {
   const request = useRef(0);
   const offset = useRef(0);
   const poll = useRef<ReturnType<typeof setTimeout>>();
+  // Запуск итогов с этой страницы: облако не ответило, значит итоги делает встроенная модель
+  const activeRun = useRef<{ req: number; provider: string; local: boolean } | null>(null);
+  const startedCb = useRef<(() => void) | undefined>(undefined);
+  const toLocal = useRef<() => void>(() => {});
 
   const stopPolling = () => clearTimeout(poll.current);
 
@@ -455,13 +491,19 @@ export function useMeeting(meetingId: string | null) {
       const res = await invoke<SummaryResponse | null>('api_get_summary', { meetingId: id });
       if (req !== request.current) return;
       const next = summaryStateFrom(res);
+      const run = activeRun.current;
+      if (next.kind === 'failed' && run?.req === req && !run.local && run.provider !== 'builtin-ai' && fallsBackToLocal(next.error.cls)) {
+        activeRun.current = null;
+        toLocal.current();
+        return;
+      }
       setSummary(next);
       if (next.kind === 'processing') {
         poll.current = setTimeout(() => void fetchSummary(id, req), 2000);
       }
     } catch (error) {
       if (req !== request.current) return;
-      setSummary({ kind: 'failed', error: friendlyError(error, t('errSummaryLoad')) });
+      setSummary({ kind: 'failed', error: summaryFailure(error) });
     }
   }, []);
 
@@ -555,20 +597,105 @@ export function useMeeting(meetingId: string | null) {
     return loadAllSegments(meetingId);
   }, [meetingId, hasMore, segments]);
 
-  const generateSummary = useCallback(async () => {
-    if (!meetingId) return;
+  /**
+   * «Подвести итоги» и «Повторить». Сначала проверка модели: встроенная не скачана или качается -
+   * состояние «модель» с действием, итоги начнутся сами после загрузки (summary-model.ts).
+   * true: ядро приняло запуск (за итогами можно следить); false: не начались.
+   */
+  /**
+   * «Подвести итоги» и «Повторить». Модель человек не выбирает: нет модели или ключа облака,
+   * облако не ответило (local) значит встроенная модель; не скачана значит загрузка начинается
+   * сама, итоги после неё. Карточка ошибки только когда сделать уже нечего.
+   */
+  const generateSummary = useCallback(async (onStarted?: () => void, opts: { local?: boolean } = {}): Promise<boolean> => {
+    if (!meetingId) return false;
     const req = request.current;
+    if (onStarted) startedCb.current = onStarted;
     setSummary({ kind: 'processing' });
+    let provider: string | null = null;
+    const fail = (error: unknown) => {
+      const failure = summaryFailure(error, provider);
+      reportSummaryFailure(failure.cls);
+      if (req !== request.current) return false;
+      if (!opts.local && provider !== 'builtin-ai' && fallsBackToLocal(failure.cls)) {
+        toLocal.current();
+        return false;
+      }
+      setSummary({ kind: 'failed', error: failure });
+      return false;
+    };
     try {
-      await startSummary(meetingId, await loadAll());
-      if (req !== request.current) return;
+      const ready = await checkSummaryModel({ local: opts.local });
+      if (req !== request.current) return false;
+      provider = ready.kind === 'ready' ? ready.provider : 'builtin-ai';
+      lastProvider = provider;
+      if (ready.local === 'no-key') shadeToast.info(t('summaryLocalNoKey'));
+      if (ready.local === 'cloud-failed') shadeToast.info(t('summaryLocalCloudFailed'));
+      if (ready.kind !== 'ready') {
+        const model = ready.model;
+        const run = () => {
+          void startSummary(meetingId, undefined, { provider: 'builtin-ai', model })
+            .then(() => {
+              announceSummaryStarted(meetingId);
+              startedCb.current?.();
+            })
+            .catch((error) => reportSummaryFailure(summaryFailure(error, 'builtin-ai').cls));
+        };
+        await modelQueue.wait(meetingId, model, run);
+        if (ready.kind === 'missing') void modelQueue.download(model);
+        if (req === request.current) {
+          setSummary({
+            kind: 'model',
+            wait: { model, sizeMb: ready.sizeMb, download: 'downloading', progress: ready.kind === 'downloading' ? ready.progress : null },
+          });
+        }
+        return false;
+      }
+      await startSummary(meetingId, await loadAll(), { provider: ready.provider, model: ready.model });
+      if (req !== request.current) return true;
+      activeRun.current = { req, provider: ready.provider, local: !!opts.local };
       stopPolling();
       poll.current = setTimeout(() => void fetchSummary(meetingId, req), 1500);
+      startedCb.current?.();
+      return true;
     } catch (error) {
-      if (req !== request.current) return;
-      setSummary({ kind: 'failed', error: friendlyError(error, t('errSummaryStart')) });
+      return fail(error);
     }
   }, [meetingId, loadAll, fetchSummary]);
+  toLocal.current = () => void generateSummary(undefined, { local: true });
+
+  /** «Повторить» на карточке «модель не скачалась»: загрузка с того же места, итоги после неё. */
+  const downloadModel = useCallback(() => {
+    if (summary.kind !== 'model') return;
+    const { wait } = summary;
+    setSummary({ kind: 'model', wait: { ...wait, download: 'downloading', raw: undefined } });
+    void modelQueue.download(wait.model, { manual: true });
+  }, [summary]);
+
+  // Ход загрузки модели и её отказ на странице; запуск итогов после загрузки приходит событием
+  useEffect(() => {
+    if (!meetingId) return;
+    const offQueue = modelQueue.subscribe((state) => {
+      setSummary((prev) => {
+        if (prev.kind !== 'model') return prev;
+        if (state.kind === 'downloading') return { kind: 'model', wait: { ...prev.wait, download: 'downloading', progress: state.progress } };
+        if (state.kind === 'failed') return { kind: 'model', wait: { ...prev.wait, download: 'failed', raw: state.error } };
+        return prev;
+      });
+    });
+    const onStarted = (e: Event) => {
+      if ((e as CustomEvent<{ meetingId?: string }>).detail?.meetingId !== meetingId) return;
+      const req = request.current;
+      setSummary({ kind: 'processing' });
+      stopPolling();
+      poll.current = setTimeout(() => void fetchSummary(meetingId, req), 1500);
+    };
+    window.addEventListener(SUMMARY_STARTED_EVENT, onStarted);
+    return () => {
+      offQueue();
+      window.removeEventListener(SUMMARY_STARTED_EVENT, onStarted);
+    };
+  }, [meetingId, fetchSummary]);
 
   /** Новое название после переименования (команда в meeting-actions.ts). */
   const setTitle = useCallback((title: string) => {
@@ -587,6 +714,7 @@ export function useMeeting(meetingId: string | null) {
     duration,
     summary,
     generateSummary,
+    downloadModel,
     retry: load,
   };
 }

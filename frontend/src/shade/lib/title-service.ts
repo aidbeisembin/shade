@@ -5,6 +5,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { cleanSegments, isShownText } from './speech';
 import { toSegment } from './meeting';
+import { classifySummaryError } from './summary-error';
+import { reportSummaryFailure } from './summary-report';
 import { pickDuration, recordedSeconds } from './recording-duration';
 import { isTrashed } from './meeting-trash';
 import { getLang } from './lang';
@@ -108,6 +110,14 @@ const realDeps: TitleDeps = {
   },
   progress: setTitlePending,
   summaryReady: () => track('app_summary_ready'),
+  async summaryFailed(id) {
+    // Класс по сырой строке ядра; наружу уходит только класс (summary-report.ts)
+    const [res, config] = await Promise.all([
+      invoke<{ error?: string | null } | null>('api_get_summary', { meetingId: id }).catch(() => null),
+      invoke<{ provider?: string } | null>('api_get_model_config').catch(() => null),
+    ]);
+    reportSummaryFailure(classifySummaryError(res?.error, { provider: config?.provider ?? null }));
+  },
 };
 
 export const titler = createTitler(realDeps);

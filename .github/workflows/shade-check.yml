@@ -151,6 +151,15 @@ jobs:
         # Раньше не гонялись: тест User-Agent ждал «Shade/» в строке нижнего регистра и не мог пройти
         run: cargo test -p shade --lib -- whisper_engine::whisper_engine::tests
 
+      # Итоги без «ошибки ни о чём»: пустой ответ даёт один повтор, упавшая часть даёт пометку,
+      # перевод не вышел, значит английский итог с пометкой; недокачанная модель видна по размеру.
+      # Журнал: путь к встрече не уходит в файл, ротация, сторож «текст встречи не в журнале».
+      # Прогон на живой модели (repro_tests) помечен ignore: он на Mac, вывод в PR (docs/dev.md).
+      - name: 'Summary pipeline and diagnostics log (cargo test -p shade --lib -- summary:: shade_diag)'
+        env:
+          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
+        run: 'cargo test -p shade --lib -- summary:: shade_diag'
+
       - name: Pinned ffmpeg is the one in the build
         working-directory: frontend/src-tauri
         run: |

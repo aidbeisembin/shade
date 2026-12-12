@@ -110,9 +110,27 @@ fn get_cached_model_path(app_data_dir: &PathBuf, model_name: &str) -> Result<Pat
         ));
     }
 
+    // Файл есть, но заметно меньше модели: загрузка ещё идёт или оборвалась (загрузка пишет прямо
+    // в итоговый файл). Понятная ошибка вместо «unable to load model» от llama.cpp.
+    if let Some(def) = models::get_model_by_name(model_name) {
+        let have = std::fs::metadata(&model_path).map(|m| m.len()).unwrap_or(0);
+        if let Some(reason) = incomplete_model_reason(have, def.size_mb) {
+            return Err(anyhow!("Model file is incomplete (still downloading): {}, {}", def.gguf_file, reason));
+        }
+    }
+
     // Cache the validated path
     cache.insert(model_name.to_string(), model_path.clone());
     Ok(model_path)
+}
+
+/// Недокачанный файл модели: меньше 95 % размера из списка моделей. None: файл целый.
+pub(crate) fn incomplete_model_reason(file_bytes: u64, size_mb: u64) -> Option<String> {
+    let expected = size_mb * 1024 * 1024;
+    if expected == 0 || file_bytes * 100 >= expected * 95 {
+        return None;
+    }
+    Some(format!("{} of {} MB", file_bytes / (1024 * 1024), size_mb))
 }
 
 // ============================================================================
@@ -301,6 +319,14 @@ pub async fn is_sidecar_healthy() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incomplete_model_is_detected_by_size() {
+        assert_eq!(incomplete_model_reason(812 * 1024 * 1024, 2614).as_deref(), Some("812 of 2614 MB"));
+        assert_eq!(incomplete_model_reason(2614 * 1024 * 1024, 2614), None);
+        assert_eq!(incomplete_model_reason(2500 * 1024 * 1024, 2614), None, "в пределах 5 % считается целым");
+        assert_eq!(incomplete_model_reason(10, 0), None);
+    }
 
     #[test]
     fn test_request_serialization() {
