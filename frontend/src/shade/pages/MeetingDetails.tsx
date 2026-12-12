@@ -58,7 +58,8 @@ import { t, tf, type StringKey } from '@/shade/strings';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { usePermissionCheck } from '@/hooks/usePermissionCheck';
 import { RerecognizeDialog } from '@/shade/components/RerecognizeDialog';
-import { ModelWaitCard, SummaryErrorCard, SUMMARY_SETTINGS } from '@/shade/components/SummaryCards';
+import { ModelWaitCard, SummaryErrorCard } from '@/shade/components/SummaryCards';
+import { fallsBackToLocal } from '@/shade/lib/summary-error';
 import { summaryPreview } from '@/shade/lib/summary-preview';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/shade/components/ui/dropdown-menu';
 import { useLang } from '@/shade/lib/lang';
@@ -246,14 +247,11 @@ function SummaryBlock({
   summary,
   title,
   onRetry,
-  onSettings,
-  onDownload,
+  onModelRetry,
 }: {
   summary: SummaryState;
-  /** «Открыть настройки» итогов (нет ключа, ключ не принят, модель не выбрана). */
-  onSettings: () => void;
-  /** «Скачать модель итогов». */
-  onDownload: () => void;
+  /** «Повторить» загрузку модели итогов после того, как сами повторы не помогли. */
+  onModelRetry: () => void;
   /** Название в шапке: заголовок итогов, который его повторяет, не показывается. */
   title: string;
   /** «Повторить» после ошибки итогов; нет у короткой встречи и во время записи. Готовые итоги заново не делаются: кнопки «Сделать заново» нет (решение владельца 2026-11-17). */
@@ -295,10 +293,10 @@ function SummaryBlock({
     );
   }
 
-  if (summary.kind === 'model') return <ModelWaitCard wait={summary.wait} onDownload={onDownload} />;
+  if (summary.kind === 'model') return <ModelWaitCard wait={summary.wait} onRetry={onModelRetry} />;
 
   if (summary.kind === 'failed') {
-    return <SummaryErrorCard failure={summary.error} onRetry={onRetry} onSettings={onSettings} onDownload={onRetry} />;
+    return <SummaryErrorCard failure={summary.error} onRetry={onRetry} />;
   }
 
   if (summary.kind !== 'ready') return null;
@@ -497,12 +495,12 @@ function MeetingDetailsContent() {
   // «Подвести итоги» (и «Повторить» после ошибки): когда итоги будут готовы, название создаётся вместе
   // с ними, если его не задал человек (title-service.ts). Следим по ядру, страница может быть уже закрыта
   // Следить начинаем, когда ядро приняло запуск: иначе наблюдатель увидел бы прошлый отказ как новый
-  const generate = () => {
+  // local: «Повторить» после отказа облака (нет ключа, нет сети и подобное) сразу делает итоги моделью на Mac
+  const generate = (opts: { local?: boolean } = {}) => {
     void m.generateSummary(() => {
       if (meetingId) void titler.watchSummary(meetingId);
-    });
+    }, opts);
   };
-  const openSummarySettings = () => router.push(SUMMARY_SETTINGS);
   // Название придумано в фоне: страница показывает его сразу
   const setTitle = m.setTitle;
   useEffect(() => onTitleSet((id, title) => id === meetingId && setTitle(title)), [meetingId, setTitle]);
@@ -669,7 +667,7 @@ function MeetingDetailsContent() {
     <>
       {showGenerate && (
         // 56 px, нейтральная: итоги не главный акцент экрана
-        <Button variant="secondary" size="main" onClick={generate}>
+        <Button variant="secondary" size="main" onClick={() => generate()}>
           <Sparkle />
           {t('generateSummary')}
         </Button>
@@ -742,9 +740,8 @@ function MeetingDetailsContent() {
             <SummaryBlock
               summary={summary}
               title={shownTitle}
-              onRetry={canSummarize ? generate : undefined}
-              onSettings={openSummarySettings}
-              onDownload={m.downloadModel}
+              onRetry={canSummarize ? () => generate({ local: summary.kind === 'failed' && fallsBackToLocal(summary.error.cls) }) : undefined}
+              onModelRetry={m.downloadModel}
             />
           )}
           {/* Транскрипт отдельной плиткой одним текстовым потоком, колонка до 760 px */}
@@ -789,7 +786,7 @@ function MeetingDetailsContent() {
             if (retranscribeOpen.current) reloadAfterRerec.current = true;
             else void m.retry();
           }}
-          onUpdateSummary={generate}
+          onUpdateSummary={() => generate()}
         />
       )}
     </Page>

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { classifySummaryError, summaryErrorAction, SUMMARY_ERROR_CLASSES, isSummaryErrorClass } from './summary-error';
+import { classifySummaryError, fallsBackToLocal, summaryErrorAction, SUMMARY_ERROR_CLASSES, isSummaryErrorClass } from './summary-error';
 
 // Сырые строки взяты из прогона ядра (summary/repro_tests.rs) и из кода ядра; пути вымышленные.
 const CASES: Array<[string, string, string | null]> = [
@@ -36,13 +36,13 @@ describe('класс ошибки итогов по сырой строке яд
     });
   }
 
-  test('у каждого класса одно действие', () => {
-    expect(summaryErrorAction('model_missing')).toBe('download');
-    expect(summaryErrorAction('no_key')).toBe('settings');
-    expect(summaryErrorAction('bad_key')).toBe('settings');
-    expect(summaryErrorAction('no_model')).toBe('settings');
-    expect(summaryErrorAction('no_text')).toBe('none');
-    for (const c of SUMMARY_ERROR_CLASSES) expect(['retry', 'download', 'settings', 'none']).toContain(summaryErrorAction(c));
+  test('одно действие: «Повторить», в настройки человек не идёт', () => {
+    for (const c of SUMMARY_ERROR_CLASSES) expect(summaryErrorAction(c)).toBe(c === 'no_text' ? 'none' : 'retry');
+  });
+
+  test('после отказа облака итоги делает встроенная модель, после отказа встроенной нет', () => {
+    for (const c of ['no_model', 'no_key', 'bad_key', 'offline', 'ollama_down', 'provider_error'] as const) expect(fallsBackToLocal(c)).toBe(true);
+    for (const c of ['timeout', 'empty_answer', 'engine_failed', 'model_missing', 'no_text', 'busy', 'unknown'] as const) expect(fallsBackToLocal(c)).toBe(false);
   });
 
   test('класс проверяется перед отправкой наружу', () => {

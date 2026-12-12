@@ -11,11 +11,22 @@ export const summaryModelDeps: SummaryModelDeps = {
     const { listen } = await import('@tauri-apps/api/event');
     return listen(event, (e) => fn((e.payload ?? {}) as never));
   },
+  retryLater(run, attempt) {
+    if (typeof window === 'undefined') return;
+    if (navigator.onLine === false) {
+      window.addEventListener('online', () => run(), { once: true });
+      return;
+    }
+    setTimeout(run, RETRY_DELAYS_MS[attempt - 1] ?? 60_000);
+  },
 };
+
+/** Пауза перед повтором загрузки модели при сети: 5 с, 20 с, минута. */
+const RETRY_DELAYS_MS = [5_000, 20_000, 60_000];
 
 export const modelQueue = createModelQueue(summaryModelDeps);
 
-export const checkSummaryModel = () => summaryReadiness(summaryModelDeps);
+export const checkSummaryModel = (opts: { local?: boolean } = {}) => summaryReadiness(summaryModelDeps, opts);
 
 /** Итоги встречи начались не со страницы (после загрузки модели): страница, если открыта, следит за ними. */
 export const SUMMARY_STARTED_EVENT = 'shade:summary-started';

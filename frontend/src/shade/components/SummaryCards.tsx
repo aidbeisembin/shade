@@ -1,9 +1,9 @@
-// Карточки итогов, когда их нет: ошибка по классу (lib/summary-error.ts) с одним действием и
-// ожидание встроенной модели (lib/summary-model.ts). Сырая строка ядра в «Подробностях»,
-// её можно скопировать для отзыва.
+// Карточки итогов, когда их нет: ошибка по классу (lib/summary-error.ts) с одной кнопкой
+// «Повторить» и загрузка встроенной модели (lib/summary-model.ts), которая начинается сама.
+// Сырая строка ядра в «Подробностях», её можно скопировать для отзыва.
 'use client';
 
-import { DownloadSimple, GearSix, Warning } from '@phosphor-icons/react';
+import { Warning } from '@phosphor-icons/react';
 import { Alert, AlertDescription, AlertTitle } from '@/shade/components/ui/alert';
 import { Button } from '@/shade/components/ui/button';
 import { Spinner } from '@/shade/components/ui/spinner';
@@ -11,7 +11,7 @@ import { ErrorDetails } from '@/shade/components/ErrorDetails';
 import { ArrowClockwise } from '@/shade/components/icons';
 import { summaryErrorAction, type SummaryErrorClass } from '@/shade/lib/summary-error';
 import type { ModelWait, SummaryFailure } from '@/shade/lib/meeting';
-import { formatNumber } from '@/shade/lib/format';
+import { formatFileSize } from '@/shade/lib/format';
 import { useLang } from '@/shade/lib/lang';
 import { t, tf, type StringKey } from '@/shade/strings';
 
@@ -26,12 +26,10 @@ const TEXT: Record<SummaryErrorClass, { title: StringKey; hint?: StringKey }> = 
   timeout: { title: 'summaryErrTimeout', hint: 'summaryErrTimeoutHint' },
   empty_answer: { title: 'summaryErrEmpty', hint: 'summaryErrEmptyHint' },
   engine_failed: { title: 'summaryErrEngine', hint: 'summaryErrEngineHint' },
-  no_text: { title: 'summaryErrNoText', hint: 'errNoTranscriptText' },
-  busy: { title: 'summaryErrBusy', hint: 'errDbLocked' },
+  no_text: { title: 'summaryErrNoText', hint: 'summaryErrNoTextHint' },
+  busy: { title: 'summaryErrBusy', hint: 'summaryErrBusyHint' },
   unknown: { title: 'summaryErrUnknown', hint: 'summaryErrUnknownHint' },
 };
-
-export const SUMMARY_SETTINGS = '/settings?tab=summary';
 
 /** Тексты класса: заголовок и подсказка (для тестов и снимков). */
 export function summaryErrorText(cls: SummaryErrorClass) {
@@ -48,7 +46,7 @@ function Card({ title, hint, children, tone = 'error', icon }: { title: string; 
         <AlertTitle>{title}</AlertTitle>
         <AlertDescription>
           {hint && <p>{hint}</p>}
-          {children && <div className="mt-4 flex flex-wrap items-start gap-3 [&>details[open]]:basis-full">{children}</div>}
+          {children && <div className="mt-4 flex flex-wrap items-center gap-3 [&>details[open]]:basis-full">{children}</div>}
         </AlertDescription>
       </div>
     </Alert>
@@ -58,36 +56,19 @@ function Card({ title, hint, children, tone = 'error', icon }: { title: string; 
 export function SummaryErrorCard({
   failure,
   onRetry,
-  onSettings,
-  onDownload,
 }: {
   failure: SummaryFailure;
   /** Нет у короткой встречи и во время записи: тогда кнопки повтора нет. */
   onRetry?: () => void;
-  onSettings: () => void;
-  onDownload?: () => void;
 }) {
   useLang();
   const { title, hint } = summaryErrorText(failure.cls);
-  const action = summaryErrorAction(failure.cls);
   return (
     <Card title={title} hint={hint}>
-      {action === 'retry' && onRetry && (
+      {summaryErrorAction(failure.cls) === 'retry' && onRetry && (
         <Button variant="outline" size="main" onClick={onRetry}>
           <ArrowClockwise />
           {t('retry')}
-        </Button>
-      )}
-      {action === 'settings' && (
-        <Button variant="outline" size="main" onClick={onSettings}>
-          <GearSix />
-          {t('summaryOpenSettings')}
-        </Button>
-      )}
-      {action === 'download' && onDownload && (
-        <Button variant="outline" size="main" onClick={onDownload}>
-          <DownloadSimple />
-          {t('summaryDownloadModelShort')}
         </Button>
       )}
       <ErrorDetails raw={failure.raw} copyable />
@@ -95,27 +76,21 @@ export function SummaryErrorCard({
   );
 }
 
-/** Встроенная модель не скачана, качается или загрузка упала. */
-export function ModelWaitCard({ wait, onDownload }: { wait: ModelWait; onDownload: () => void }) {
+/** Встроенная модель качается (загрузка началась сама) или загрузка не удалась и после повторов. */
+export function ModelWaitCard({ wait, onRetry }: { wait: ModelWait; onRetry: () => void }) {
   useLang();
-  const mb = formatNumber(wait.sizeMb);
-  if (wait.download === 'downloading') {
+  if (wait.download !== 'failed') {
     const pct = wait.progress === null ? '' : ` · ${tf('summaryModelLoadingPct', { pct: Math.round(wait.progress) })}`;
-    return <Card tone="state" icon={<Spinner />} title={`${t('summaryModelLoading')}${pct}`} hint={t('summaryModelLoadingHint')} />;
+    const hint = wait.sizeMb > 0 ? tf('summaryModelLoadingHint', { size: formatFileSize(wait.sizeMb * 1024 * 1024) }) : t('summaryModelLoadingHintNoSize');
+    return <Card tone="state" icon={<Spinner />} title={`${t('summaryModelLoading')}${pct}`} hint={hint} />;
   }
-  const failed = wait.download === 'failed';
   return (
-    <Card
-      tone={failed ? 'error' : 'state'}
-      icon={failed ? undefined : <DownloadSimple />}
-      title={t(failed ? 'summaryDownloadFailed' : 'summaryErrModelMissing')}
-      hint={t(failed ? 'summaryDownloadFailedHint' : 'summaryErrModelMissingHint')}
-    >
-      <Button size="main" onClick={onDownload}>
-        <DownloadSimple />
-        {tf('summaryDownloadModel', { mb })}
+    <Card title={t('summaryDownloadFailed')} hint={t('summaryDownloadFailedHint')}>
+      <Button variant="outline" size="main" onClick={onRetry}>
+        <ArrowClockwise />
+        {t('retry')}
       </Button>
-      {failed && wait.raw && <ErrorDetails raw={wait.raw} copyable />}
+      {wait.raw && <ErrorDetails raw={wait.raw} copyable />}
     </Card>
   );
 }

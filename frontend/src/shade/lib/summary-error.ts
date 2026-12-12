@@ -24,14 +24,18 @@ export const SUMMARY_ERROR_CLASSES = [
 ] as const;
 export type SummaryErrorClass = (typeof SUMMARY_ERROR_CLASSES)[number];
 
-/** Одно действие на карточке ошибки. */
-export type SummaryErrorAction = 'retry' | 'download' | 'settings' | 'none';
+/**
+ * Одно действие на карточке ошибки. Человек модель не выбирает и в настройки не идёт:
+ * «Повторить» после отказа облака делает итоги встроенной моделью, после отказа встроенной
+ * повторяет её (не скачана: скачает). Нет текста встречи: действия нет.
+ */
+export type SummaryErrorAction = 'retry' | 'none';
 
 export const ACTION_OF: Record<SummaryErrorClass, SummaryErrorAction> = {
-  model_missing: 'download',
-  no_model: 'settings',
-  no_key: 'settings',
-  bad_key: 'settings',
+  model_missing: 'retry',
+  no_model: 'retry',
+  no_key: 'retry',
+  bad_key: 'retry',
   offline: 'retry',
   ollama_down: 'retry',
   provider_error: 'retry',
@@ -42,6 +46,10 @@ export const ACTION_OF: Record<SummaryErrorClass, SummaryErrorAction> = {
   busy: 'retry',
   unknown: 'retry',
 };
+
+/** Отказы выбранной в настройках модели, после которых итоги делает встроенная модель на Mac. */
+export const LOCAL_FALLBACK: readonly SummaryErrorClass[] = ['no_model', 'no_key', 'bad_key', 'offline', 'ollama_down', 'provider_error'];
+export const fallsBackToLocal = (cls: SummaryErrorClass) => LOCAL_FALLBACK.includes(cls);
 
 const CLOUD = ['openai', 'claude', 'groq', 'openrouter', 'custom-openai'];
 

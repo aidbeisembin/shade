@@ -373,14 +373,53 @@ pub(crate) struct ProviderLlm<'a> {
     pub cancellation_token: Option<&'a CancellationToken>,
 }
 
+/// Пауза перед повтором временного сбоя: сеть, лимит или перегрузка облака, упавший процесс
+/// встроенной модели. Ключ, пустой ответ и тайм-аут 900 с не повторяются: повтор их не лечит
+/// или стоит ещё 15 минут. None: больше не повторять.
+pub(crate) fn transient_retry_delay(error: &str, attempt: usize) -> Option<std::time::Duration> {
+    const DELAYS_SECS: [u64; 2] = [3, 10];
+    let delay = *DELAYS_SECS.get(attempt.checked_sub(1)?)?;
+    let e = error.to_lowercase();
+    let status = |code: &str| e.contains(&format!("status {code}"));
+    let transient = e.contains("failed to send request")
+        || e.contains("error sending request")
+        || e.contains("connection reset")
+        || e.contains("connection closed")
+        || e.contains("sidecar closed")
+        || e.contains("process may have crashed")
+        || e.contains("broken pipe")
+        || ["429", "500", "502", "503", "504", "529"].iter().any(|c| status(c));
+    transient.then(|| std::time::Duration::from_secs(delay))
+}
+
 impl SummaryLlm for ProviderLlm<'_> {
     async fn complete(&self, system_prompt: &str, user_prompt: &str) -> Result<LlmCompletion, String> {
-        generate_summary(
-            self.client, self.provider, self.model_name, self.api_key, system_prompt, user_prompt,
-            self.ollama_endpoint, self.custom_openai_endpoint, self.max_tokens, self.temperature,
-            self.top_p, self.app_data_dir, self.cancellation_token,
-        )
-        .await
+        let mut attempt = 1;
+        loop {
+            let result = generate_summary(
+                self.client, self.provider, self.model_name, self.api_key, system_prompt, user_prompt,
+                self.ollama_endpoint, self.custom_openai_endpoint, self.max_tokens, self.temperature,
+                self.top_p, self.app_data_dir, self.cancellation_token,
+            )
+            .await;
+            let error = match result {
+                Ok(done) => return Ok(done),
+                Err(error) => error,
+            };
+            let Some(delay) = transient_retry_delay(&error, attempt) else { return Err(error) };
+            if self.cancelled() {
+                return Err(error);
+            }
+            warn!("Transient model error on attempt {attempt}; retrying in {}s", delay.as_secs());
+            match self.cancellation_token {
+                Some(token) => tokio::select! {
+                    _ = token.cancelled() => return Err(error),
+                    _ = tokio::time::sleep(delay) => {}
+                },
+                None => tokio::time::sleep(delay).await,
+            }
+            attempt += 1;
+        }
     }
     fn cancelled(&self) -> bool {
         self.cancellation_token.is_some_and(CancellationToken::is_cancelled)
@@ -991,6 +1030,21 @@ mod tests {
         let err = run(&llm, true, &text, 700, Some("en")).await.unwrap_err();
         assert_eq!(err, "Summary generation was cancelled");
         assert_eq!(llm.calls(), 1);
+    }
+
+    #[test]
+    fn transient_errors_are_retried_twice_and_key_errors_never() {
+        let net = "Failed to send request to LLM: error sending request for url (https://api.openai.com/v1/chat/completions): dns error";
+        assert_eq!(transient_retry_delay(net, 1).map(|d| d.as_secs()), Some(3));
+        assert_eq!(transient_retry_delay(net, 2).map(|d| d.as_secs()), Some(10));
+        assert_eq!(transient_retry_delay(net, 3), None);
+        assert!(transient_retry_delay("LLM API request failed with status 429 Too Many Requests: {}", 1).is_some());
+        assert!(transient_retry_delay("LLM API request failed with status 529 <unknown status code>: {}", 1).is_some());
+        assert!(transient_retry_delay("Sidecar closed stdout (process may have crashed)", 1).is_some());
+        assert!(transient_retry_delay("LLM API request failed with status 401 Unauthorized: {}", 1).is_none());
+        assert!(transient_retry_delay("API key not found for openai", 1).is_none());
+        assert!(transient_retry_delay("Request timed out after 900s", 1).is_none());
+        assert!(transient_retry_delay("Final summary returned no visible summary content after reasoning removal", 1).is_none());
     }
 
     #[test]
