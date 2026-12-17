@@ -6,14 +6,21 @@
 
 export type TitleLang = 'ru' | 'en';
 
-/** Сколько слов в названии: от MIN до MAX (коротко: владелец 2026-11-17 попросил вдвое короче прежних 6 слов). */
-export const MIN_TITLE_WORDS_IN_NAME = 2;
-export const MAX_TITLE_WORDS_IN_NAME = 3;
+/**
+ * Сколько слов в названии: от MIN до MAX. История: 2-6 слов (16.11), 2-3 слова (17.11, вдвое короче),
+ * 3-6 слов и до 48 знаков (задача 10.12.2026: название по итогам, встречи различимы в списке).
+ */
+export const MIN_TITLE_WORDS_IN_NAME = 3;
+export const MAX_TITLE_WORDS_IN_NAME = 6;
+/** Не длиннее этого (знаков); длиннее - отказ, а не обрезка: обрезанное название теряет смысл. */
+export const MAX_TITLE_CHARS = 48;
 
 export interface TitlePromptText {
   system: string;
   /** Начало запроса до расшифровки: требования к названию. */
   rules: string[];
+  /** Подпись перед итогами встречи. */
+  summaryLabel: string;
   /** Подпись перед расшифровкой и после неё. */
   transcriptLabel: string;
   answerLabel: string;
@@ -23,30 +30,32 @@ export const PROMPTS: Record<TitleLang, TitlePromptText> = {
   ru: {
     system: 'Ты придумываешь короткие названия для записей рабочих разговоров. Отвечаешь только названием, одной строкой, без пояснений.',
     rules: [
-      'Придумай название встречи по фрагментам расшифровки ниже.',
+      'Придумай название встречи по её итогам и фрагментам расшифровки ниже.',
       'Требования:',
-      '- коротко: от 2 до 3 слов, не больше 30 знаков, по-русски;',
-      '- назови тему или предмет разговора, а не жанр: не «Обсуждение», не «Встреча по вопросам», не «Рабочий разговор»;',
+      '- от 3 до 6 слов, не больше 48 знаков, по-русски;',
+      '- назови суть разговора, а не жанр; не начинай со слов «Встреча», «Созвон», «Обсуждение»;',
       '- без кавычек, без точки в конце, с заглавной буквы;',
       '- не называй людей по именам и не пиши суммы и цифры денег;',
       '- ответ: только название, одной строкой.',
-      'Образец формы (не копируй): Сроки релиза.',
+      'Образец формы (не копируй): Сроки релиза мобильного приложения',
     ],
+    summaryLabel: 'Итоги встречи:',
     transcriptLabel: 'Расшифровка (фрагменты):',
     answerLabel: 'Название:',
   },
   en: {
     system: 'You write short titles for recordings of work conversations. Reply with the title only, one line, no explanations.',
     rules: [
-      'Write a title for the meeting from the transcript excerpts below.',
+      'Write a title for the meeting from its summary and the transcript excerpts below.',
       'Requirements:',
-      '- short: 2 to 3 words, at most 30 characters, in English;',
-      '- name the topic or subject of the conversation, not the genre: not "Discussion", not "Meeting about questions", not "Work chat";',
+      '- 3 to 6 words, at most 48 characters, in English;',
+      '- name what the conversation was about, not the genre; do not start with "Meeting", "Call" or "Discussion";',
       '- no quotation marks, no full stop at the end, start with a capital letter;',
       '- do not use people\'s names and do not write sums or amounts of money;',
       '- reply with the title only, one line.',
-      'Example of the form (do not copy it): Release schedule.',
+      'Example of the form (do not copy it): Mobile app release dates',
     ],
+    summaryLabel: 'Meeting summary:',
     transcriptLabel: 'Transcript (excerpts):',
     answerLabel: 'Title:',
   },
@@ -54,20 +63,25 @@ export const PROMPTS: Record<TitleLang, TitlePromptText> = {
 
 // --- название по умолчанию --------------------------------------------------
 
-const RU_MONTHS = 'января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря';
+// Полные и короткие (как показывает displayTitle: «10 дек», «2 нояб», с точкой и без)
+const RU_MONTHS = 'января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря|янв|февр?|мар|апр|июн|июл|авг|сент?|окт|нояб?|дек';
 const EN_MONTHS = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
 const CLOCK = String.raw`\d{1,2}:\d{2}(?:\s?[ap]m)?`;
 const DATE = String.raw`(?:\d{1,2}\s+(?:${RU_MONTHS}|${EN_MONTHS})\.?|(?:${EN_MONTHS})\.?\s+\d{1,2}(?:st|nd|rd|th)?|\d{1,2}[./]\d{1,2}[./]\d{2,4})`;
 
 /**
- * Название по умолчанию: «Meeting 16_11_26_15_02_11» (его даёт запись), «Встреча 16 ноября, 15:02»,
- * «Meeting on November 16, 3:02 PM», «Встреча 16.11.2026». Своё название человека с этим не
- * совпадёт: после слова «Встреча» или «Meeting» допустима только дата и время.
+ * Название по умолчанию: «Meeting 16_11_26_15_02_11» (его даёт запись), «Встреча 10 дек, 14:30»,
+ * «Meeting, Dec 10, 2:30 PM», «Встреча 16 ноября, 15:02», «Meeting on November 16, 3:02 PM»,
+ * «Встреча 16.11.2026». Своё название человека с этим не совпадёт: после слова «Встреча» или
+ * «Meeting» допустима только дата и время.
  */
 export const DEFAULT_TITLE_RE = new RegExp(
-  String.raw`^(?:meeting[ _]\d{2}_\d{2}_\d{2}_\d{2}_\d{2}_\d{2}|(?:встреча|meeting)(?:\s+(?:от|on|of))?\s+${DATE}(?:,?\s+\d{4})?(?:,?\s+(?:в\s+|at\s+)?${CLOCK})?)$`,
+  String.raw`^(?:meeting[ _]\d{2}_\d{2}_\d{2}_\d{2}_\d{2}_\d{2}|(?:встреча|meeting),?(?:\s+(?:от|on|of))?\s+${DATE}(?:,?\s+\d{4})?(?:,?\s+(?:в\s+|at\s+)?${CLOCK})?)$`,
   'iu',
 );
+
+/** Название начинается с жанра (задача 10.12.2026): «Встреча по…», «Созвон с…», «Обсуждение…», “Meeting…”. Отказ. */
+export const LEADING_GENRE_RE = /^(?:встреч|созвон|обсужден|meeting|call\b|discussion)/iu;
 
 // --- общее название ----------------------------------------------------------
 

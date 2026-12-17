@@ -266,8 +266,8 @@ describe('подпись карточек в одну строку, окон н�
         'fallbackMissing', 'fallbackDownloading', 'fallbackDamaged', 'fallbackLoadFailed', 'offerHint',
         'enHeardDownloading', 'enHeardWaiting', 'enHeardRerecognizing', 'enHeardDoneHint', 'enHeardOffline', 'enHeardError', 'migratedRevertedHint',
         'silenceMinutes', 'autoStopNoAudio', 'autoStopNeverStarted', 'autoStopStreamError', 'autoStopModelFailed',
-
         'conflictNoEnglish', 'conflictOnlyRussian', 'conflictNoLanguage',
+        'titlesRenamedHint', 'titlesRevertedHint',
       ],
     },
     dock: {

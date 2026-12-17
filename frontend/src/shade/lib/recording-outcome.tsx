@@ -32,7 +32,7 @@ import { RESULT_ACTION_MS, RESULT_MS, outcomeTimeout } from './notice-timing';
 import { corner } from './corner';
 import { notifyRestored } from './corner-messages';
 import { runCrashRecovery } from './crash-recovery';
-import { setTitlePending, stillBusy, titleMany, titler } from './title-service';
+import { previewBackfillCard, runTitleBackfill, stillBusy } from './title-service';
 import { runAfterMeeting, type EnglishTally } from './english-heard';
 import { englishDeps } from './english-heard-app';
 import { displayTitleBrief } from './format';
@@ -40,9 +40,11 @@ import { t } from '@/shade/strings';
 import { useLang } from '@/shade/lib/lang';
 import { noteMeetingCompleted, noteMeetingUncounted } from '@/shade/lib/feedback/store';
 
-/** Идёт новая запись: название ждёт её конца, проверяя раз в 5 с, не дольше 3 часов. */
+/** Идёт запись: проход по старым встречам ждёт её конца, проверяя раз в 5 с, не дольше 3 часов. */
 const TITLE_WAIT_MS = 5000;
 const TITLE_WAIT_TRIES = (3 * 60 * 60 * 1000) / TITLE_WAIT_MS;
+/** Проход по старым встречам начинается через минуту после запуска: не мешает первому экрану и восстановлению после сбоя. */
+const BACKFILL_DELAY_MS = 60_000;
 
 /**
  * Сколько показывать итог отбракованной записи в доке (notice-timing.ts): без действия
@@ -186,16 +188,15 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
   const recordingNow = useRef(recording.isRecording);
   recordingNow.current = recording.isRecording;
 
-  // После «Остановить» с речью название встречи не показываем вовсе: с первого кадра, где
-  // известен id сохранённой встречи, держим ожидание названия (полоса пикселей вместо даты).
-  // До отрисовки: строка списка не успевает показать дату. Отпускает titleSaved
+  // id сохранённой встречи после «Остановить» (для «Услышан английский»): ловится в том же кадре,
+  // где встреча появилась. Название после «Остановить» больше не придумывается (задача 10.12.2026:
+  // название приходит с итогами), поэтому ожидание названия (полоса пикселей) здесь не берётся.
   const awaitingId = useRef<{ before: string | null; resolve: (id: string) => void } | null>(null);
   useIsoLayoutEffect(() => {
     const wait = awaitingId.current;
     const cur = currentMeeting?.id ?? null;
     if (!wait || !cur || cur === wait.before) return;
     awaitingId.current = null;
-    setTitlePending(cur, true);
     wait.resolve(cur);
   }, [currentMeeting?.id]);
 
@@ -342,37 +343,6 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
   );
 
   /**
-   * Название по сути разговора: встреча сохранена, текст финальный. Работает только локальная
-   * модель (title-service.ts, режим auto: облачному провайдеру ничего не уходит), в фоне, без
-   * уведомлений. Идёт новая запись: ждём её конца, чтобы модель не делила процессор с распознаванием.
-   * Ожидание названия (полоса пикселей) держится с первого кадра встречи до конца попытки; на время
-   * ожидания конца новой записи отпускается. Не получилось: возвращается дата, причина в журнале.
-   */
-  const titleSaved = useCallback(async (savedId: Promise<string | null>, folder: string | null, review: Promise<void> | null) => {
-    const id = await savedId;
-    if (!id) return;
-    let held = true;
-    const release = () => {
-      if (held) setTitlePending(id, false);
-      held = false;
-    };
-    try {
-      // Проверка моделью могла отправить встречу в корзину («Мало содержания»): тогда названия не нужно
-      if (review) await review.catch(() => undefined);
-      const meta = await invoke<{ folder_path?: string | null } | null>('api_get_meeting_metadata', { meetingId: id }).catch(() => null);
-      if (!meta || folderMismatch(folder, meta.folder_path)) return;
-      // Новая запись может идти часами: столько полоса не мерцает, модель включит её сама
-      if (recordingNow.current) release();
-      if (await stillBusy(() => recordingNow.current, TITLE_WAIT_TRIES, TITLE_WAIT_MS, sleep)) return;
-      await titler.titleOne(id, { mode: 'auto' });
-    } catch (error) {
-      console.info('[shade] Название встречи не придумано:', error);
-    } finally {
-      release();
-    }
-  }, []);
-
-  /**
    * «Услышан английский» (english-heard.ts): встреча на GigaAM сохранена, а определитель ядра
    * услышал английский. Счёт берётся сразу после сохранения (новая запись его обнуляет), переход
    * ждёт конца новой записи: Whisper Turbo не делит процессор с живым распознаванием.
@@ -397,12 +367,21 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
     // Прерванные сбоем записи: ядро создаёт встречи, здесь тихое уведомление и перечитанный список
     void runCrashRecovery((ids) => {
       void refetchRef.current?.();
-      // Восстановленная встреча получает название по сути, как любая; пометка восстановления лежит в recovered.json и не затрагивается
-      if (ids?.length) void titleMany(ids);
     });
+    // Разработка: карточка прохода без модели (?titles=renamed|reverted|revert-failed)
+    previewBackfillCard();
+    // Один проход по старым встречам с названием-датой и готовыми итогами (title-backfill.ts):
+    // после старта, в фоне, только локальной моделью; идёт запись - ждёт её конца
+    const backfill = setTimeout(
+      () => void runTitleBackfill(async () => !(await stillBusy(() => recordingNow.current, TITLE_WAIT_TRIES, TITLE_WAIT_MS, sleep))),
+      BACKFILL_DELAY_MS,
+    );
     // Приложение живёт в трее неделями: срок корзины проверяется и раз в 6 часов
     const id = setInterval(() => void purgeExpiredTrash(), TRASH_PURGE_EVERY_MS);
-    return () => clearInterval(id);
+    return () => {
+      clearInterval(id);
+      clearTimeout(backfill);
+    };
   }, []);
 
   seconds.current = recording.activeDuration ?? seconds.current;
@@ -519,7 +498,6 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
           setFinishing(null);
           await handle(true);
           const review = check ? reviewSaved(check, before, folder) : null;
-          void titleSaved(savedId, folder, review);
           void englishSaved(savedId, folder, review);
           return verdict;
         }
@@ -551,7 +529,7 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
         setFinishing(null);
       }
     },
-    [transcriptsRef, showNotice, reviewSaved, titleSaved, englishSaved],
+    [transcriptsRef, showNotice, reviewSaved, englishSaved],
   );
 
   const abandon = useCallback(async (handle: StopHandler) => {
@@ -621,11 +599,6 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
         if (e.payload?.phase !== 'startup') update({ recognitionFailed: true });
       }),
       subscribe('transcript-error', () => update({ recognitionFailed: true })),
-      // «Распознать заново» закончилось: текст встречи новый, название по умолчанию (если оно ещё такое) придумывается по нему
-      subscribe<{ meeting_id?: string }>('retranscription-complete', (e) => {
-        const id = e.payload?.meeting_id;
-        if (id) void titler.titleOne(id, { mode: 'auto' });
-      }),
       subscribe('transcription-warning', () => update({ recognitionFailed: true })),
       // Остановка из трея: tray.rs шлёт recording-stop-complete после stop_recording
       subscribe<boolean>('recording-stop-complete', (e) => {

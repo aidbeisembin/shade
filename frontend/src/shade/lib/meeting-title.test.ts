@@ -1,4 +1,5 @@
-// Название встречи: запрос, чистка ответа модели, отказ от пустого и общего, обрезка до 3 слов.
+// Название встречи: запрос, чистка ответа модели, отказ от пустого, общего, длинного и многострочного
+// (задача 10.12.2026: 3-6 слов, до 48 знаков, мусор не чиним).
 // Запуск: bun test src/shade (pnpm test).
 import { describe, expect, test } from 'bun:test';
 import {
@@ -9,8 +10,10 @@ import {
   isDefaultTitle,
   isGenericTitle,
   MAX_TITLE_CHARS,
+  PROMPT_SUMMARY_CHARS,
   PROMPT_TEXT_CHARS,
   sampleTranscript,
+  summaryExcerpt,
 } from './meeting-title';
 
 const ok = (raw: string, lang: 'ru' | 'en' = 'ru') => {
@@ -30,6 +33,13 @@ describe('название по умолчанию', () => {
       'Meeting on November 16, 3:02 PM',
       'Meeting on November 16, 15:02',
       'Meeting on Nov 3, 11:37',
+      // короткий вид с 10.12.2026 (displayTitle): человек мог сохранить его как есть
+      'Встреча 10 дек, 14:30',
+      'Встреча 2 нояб, 21:34',
+      'Встреча 10 дек. 2025, 14:30',
+      'Встреча 9 мая, 09:05',
+      'Meeting, Dec 10, 2:30 PM',
+      'Meeting, Dec 10, 2025, 2:30 PM',
     ]) {
       expect(isDefaultTitle(t)).toBe(true);
     }
@@ -69,7 +79,8 @@ describe('язык встречи', () => {
 describe('запрос', () => {
   test('русский: условия названия на месте', () => {
     const p = buildTitlePrompt('Обсуждаем бюджет', 'ru');
-    expect(p.user).toContain('от 2 до 3 слов');
+    expect(p.user).toContain('от 3 до 6 слов, не больше 48 знаков');
+    expect(p.user).toContain('не начинай со слов «Встреча», «Созвон», «Обсуждение»');
     expect(p.user).toContain('без кавычек');
     expect(p.user).toContain('без точки');
     expect(p.user).toContain('не называй людей по именам');
@@ -77,9 +88,24 @@ describe('запрос', () => {
   });
   test('английский запрос просит английское название', () => {
     const p = buildTitlePrompt('We discuss the budget', 'en');
-    expect(p.user).toContain('2 to 3 words, at most 30 characters, in English');
+    expect(p.user).toContain('3 to 6 words, at most 48 characters, in English');
+    expect(p.user).toContain('do not start with "Meeting", "Call" or "Discussion"');
     expect(p.user).toContain('do not use people');
     expect(p.user).not.toMatch(/[Ѐ-ӿ]/);
+  });
+  test('итоги идут в запрос перед расшифровкой; без итогов их подписи нет', () => {
+    const p = buildTitlePrompt('Обсуждаем бюджет', 'ru', 'Решили перенести релиз на март');
+    expect(p.user).toContain('Итоги встречи:');
+    expect(p.user.indexOf('Решили перенести релиз')).toBeLessThan(p.user.indexOf('Обсуждаем бюджет'));
+    expect(buildTitlePrompt('Обсуждаем бюджет', 'ru').user).not.toContain('Итоги встречи:');
+  });
+  test('итоги в запросе: без разметки, начало, по границе слова', () => {
+    expect(summaryExcerpt('## Решения\n- **Релиз** в марте\n- Бюджет `Q1`')).toBe('Решения Релиз в марте Бюджет Q1');
+    const long = Array.from({ length: 1000 }, (_, i) => `пункт${i}`).join(' ');
+    const e = summaryExcerpt(long);
+    expect(e.length).toBeLessThanOrEqual(PROMPT_SUMMARY_CHARS);
+    for (const w of e.split(' ')) expect(w).toMatch(/^пункт\d+$/);
+    expect(summaryExcerpt(null)).toBe('');
   });
   test('короткий текст уходит целиком, длинный сокращается с границами по словам', () => {
     expect(sampleTranscript(['раз два', 'три'])).toBe('раз два три');
@@ -98,66 +124,80 @@ describe('ответ модели: чистка', () => {
   test('кавычки, точка в конце, заглавная буква', () => {
     expect(ok('«сроки релиза версии».')).toBe('Сроки релиза версии');
     expect(ok('"Бюджет на квартал."')).toBe('Бюджет на квартал');
-    expect(ok('“Выбор подрядчика”')).toBe('Выбор подрядчика');
+    expect(ok('“Выбор подрядчика для склада”')).toBe('Выбор подрядчика для склада');
     expect(ok("'Планирование найма аналитиков'")).toBe('Планирование найма аналитиков');
   });
-  test('метка, разметка и первая строка', () => {
+  test('метка и разметка', () => {
     expect(ok('Название: Бюджет на квартал')).toBe('Бюджет на квартал');
     expect(ok('**Бюджет на квартал**')).toBe('Бюджет на квартал');
     expect(ok('# Бюджет на квартал')).toBe('Бюджет на квартал');
-    expect(ok('Бюджет на квартал\n\nПочему так: потому что обсуждали деньги.')).toBe('Бюджет на квартал');
-    expect(ok('<think>надо подумать</think>\nБюджет на квартал')).toBe('Бюджет на квартал');
+    expect(ok('1. Бюджет на квартал')).toBe('Бюджет на квартал');
+    expect(ok('<think>надо подумать\nещё строка</think>\nБюджет на квартал')).toBe('Бюджет на квартал');
+  });
+  test('цифры в начале названия остаются', () => {
+    expect(ok('2025 roadmap for mobile', 'en')).toBe('2025 roadmap for mobile');
   });
   test('многоточие и восклицание в конце уходят', () => {
     expect(ok('Бюджет на квартал...')).toBe('Бюджет на квартал');
     expect(ok('Бюджет на квартал!')).toBe('Бюджет на квартал');
   });
+  test('предлог в конце уходит; осталось меньше трёх слов - отказ', () => {
+    expect(ok('Сроки релиза мобильного приложения для')).toBe('Сроки релиза мобильного приложения');
+    expect(ok('Сроки релиза для')).toBe('×too-short');
+  });
   test('английское название', () => {
-    expect(ok('"release schedule for the mobile app."', 'en')).toBe('Release schedule');
-    expect(ok('Title: Hiring plan', 'en')).toBe('Hiring plan');
+    expect(ok('"release schedule for the mobile app."', 'en')).toBe('Release schedule for the mobile app');
+    expect(ok('Title: Hiring plan for Q1', 'en')).toBe('Hiring plan for Q1');
   });
 });
 
-describe('ответ модели: обрезка до 3 слов по границе слова', () => {
-  test('длинный ответ режется до трёх слов', () => {
-    const r = checkTitleAnswer('Сроки релиза мобильного приложения для клиентов и подрядчиков осенью', 'ru');
-    expect(r.ok).toBe(true);
-    if (r.ok) {
-      expect(r.title.split(' ').length).toBeLessThanOrEqual(3);
-      expect(r.title).toBe('Сроки релиза мобильного');
-    }
+describe('ответ модели: 3-6 слов и до 48 знаков, длинное не режется', () => {
+  test('ровно 3 и ровно 6 слов проходят', () => {
+    expect(ok('Бюджет на квартал')).toBe('Бюджет на квартал');
+    expect(ok('Сроки релиза мобильного приложения для клиентов')).toBe('Сроки релиза мобильного приложения для клиентов');
   });
-  test('предлог на обрезанном конце не остаётся', () => {
-    // третье слово «для»: уходит вместе с хвостовым предлогом
-    expect(ok('Сроки релиза для клиентов и подрядчиков')).toBe('Сроки релиза');
-    expect(ok('Release plan for the next quarter', 'en')).toBe('Release plan');
-    expect(ok('Plan for the release and the budget', 'en')).toBe('×too-short');
+  test('7 слов: отказ, а не обрезка', () => {
+    expect(ok('Сроки релиза мобильного приложения для клиентов осенью')).toBe('×too-long');
   });
-  test('не длиннее 30 знаков, слово не режется пополам', () => {
-    const r = checkTitleAnswer('Сверхдлинное сверхдлинное сверхдлинное', 'ru');
-    expect(r.ok).toBe(true);
-    if (r.ok) {
-      expect(r.title.length).toBeLessThanOrEqual(MAX_TITLE_CHARS);
-      for (const w of r.title.split(' ')) expect(w.startsWith('Сверх') || w.startsWith('сверх')).toBe(true);
-    }
+  test('длиннее 48 знаков: отказ', () => {
+    const r = 'Переаттестация производственно-технологического оборудования';
+    expect(r.length).toBeGreaterThan(MAX_TITLE_CHARS);
+    expect(ok(r)).toBe('×too-long');
+    expect(MAX_TITLE_CHARS).toBe(48);
+  });
+  test('несколько строк: отказ', () => {
+    expect(ok('Бюджет на квартал\n\nПочему так: потому что обсуждали деньги.')).toBe('×multiline');
+    expect(ok('Бюджет на квартал\nСроки релиза приложения')).toBe('×multiline');
+    expect(ok('```\nБюджет на квартал\n```')).toBe('×multiline');
+  });
+  test('меньше трёх слов: отказ', () => {
+    expect(ok('Бюджет')).toBe('×too-short');
+    expect(ok('Бюджет квартала')).toBe('×too-short');
   });
 });
 
 describe('ответ модели: отказ, а не почти подходящее', () => {
   test('пустой', () => {
-    for (const raw of ['', '   ', '\n\n', null, undefined, '""', '«»', '```\n```']) expect(ok(raw as string)).toBe('×empty');
+    for (const raw of ['', '   ', '\n\n', null, undefined, '""', '«»']) expect(ok(raw as string)).toBe('×empty');
+  });
+  test('жанр в начале: «Встреча», «Созвон», «Обсуждение» и английские', () => {
+    expect(ok('Встреча по бюджету на квартал')).toBe('×genre');
+    expect(ok('Созвон с подрядчиком по складу')).toBe('×genre');
+    expect(ok('Обсуждение сроков мобильного релиза')).toBe('×genre');
+    expect(ok('Meeting about the Q1 budget', 'en')).toBe('×genre');
+    expect(ok('Call with the warehouse vendor', 'en')).toBe('×genre');
+    expect(ok('Discussion of release dates', 'en')).toBe('×genre');
+    // жанр не в начале и похожее слово допустимы
+    expect(ok('Итоги встречи с подрядчиком')).toBe('Итоги встречи с подрядчиком');
+    expect(ok('Callback API for payments', 'en')).toBe('Callback API for payments');
   });
   test('общие названия', () => {
-    for (const raw of ['Обсуждение', 'Встреча по вопросам', 'Рабочая встреча', 'Обсуждение рабочих вопросов', 'Общий разговор', 'Разное', 'Созвон по теме', 'Встреча']) {
-      expect(['×generic', '×too-short']).toContain(ok(raw));
+    for (const raw of ['Обсуждение', 'Рабочая встреча', 'Общий разговор', 'Разное', 'Созвон по теме', 'Встреча', 'Разные рабочие вопросы', 'Общие текущие вопросы']) {
+      expect(['×generic', '×too-short', '×genre']).toContain(ok(raw));
     }
-    expect(ok('Meeting', 'en')).toBe('×too-short');
-    expect(ok('Team meeting', 'en')).toBe('×generic');
-    expect(ok('Discussion of various topics', 'en')).toBe('×generic');
+    expect(ok('Weekly team sync', 'en')).toBe('×generic');
+    expect(ok('Various work topics', 'en')).toBe('×generic');
     expect(isGenericTitle('Обсуждение бюджета на квартал', 'ru')).toBe(false);
-  });
-  test('одно слово: короче двух', () => {
-    expect(ok('Бюджет')).toBe('×too-short');
   });
   test('«не могу» вместо названия', () => {
     expect(ok('Извините, я не могу придумать название')).toBe('×refusal');
@@ -168,30 +208,28 @@ describe('ответ модели: отказ, а не почти подходя
     expect(ok('Бюджет $5,000 на квартал')).toBe('×money');
     expect(ok('Budget of 10k for Q4', 'en')).toBe('×money');
     // цифра без денег допустима
-    expect(ok('Релиз версии 2.3 и откат')).toBe('Релиз версии 2.3');
+    expect(ok('Релиз версии 2.3 и откат')).toBe('Релиз версии 2.3 и откат');
   });
-  test('не на языке встречи', () => {
+  test('не на языке итогов', () => {
     expect(ok('Release schedule for mobile app', 'ru')).toBe('×wrong-language');
     expect(ok('Сроки релиза мобильного приложения', 'en')).toBe('×wrong-language');
     // английские термины внутри русского названия допустимы
-    expect(ok('Релиз Figma API для клиентов')).toBe('Релиз Figma API');
+    expect(ok('Релиз Figma API для клиентов')).toBe('Релиз Figma API для клиентов');
   });
 });
 
 describe('кому положено название', () => {
-  const base = { title: 'Meeting 16_11_26_15_02_11', durationSec: 29 * 60, words: 1953 };
-  test('встреча от минуты с текстом и названием по умолчанию', () => {
+  const base = { title: 'Meeting 16_11_26_15_02_11', summary: '## Решения\n- Релиз в марте' };
+  test('название-дата и готовые итоги', () => {
     expect(ineligibleReason(base)).toBeNull();
-    expect(ineligibleReason({ ...base, durationSec: 60 })).toBeNull();
+    expect(ineligibleReason({ ...base, title: 'Встреча 10 дек, 14:30' })).toBeNull();
   });
-  test('меньше минуты', () => {
-    expect(ineligibleReason({ ...base, durationSec: 59 })).toBe('too-short');
-    expect(ineligibleReason({ ...base, durationSec: null })).toBe('too-short');
+  test('итогов нет или они пустые: остаётся дата', () => {
+    expect(ineligibleReason({ ...base, summary: null })).toBe('no-summary');
+    expect(ineligibleReason({ ...base, summary: '  \n ' })).toBe('no-summary');
   });
-  test('без текста', () => {
-    expect(ineligibleReason({ ...base, words: 5 })).toBe('no-text');
-  });
-  test('своё название автоматика не трогает', () => {
+  test('название по содержанию или своё: не трогаем («Обновить итоги» его не перезаписывает)', () => {
+    expect(ineligibleReason({ ...base, title: 'Сроки релиза мобильного приложения' })).toBe('not-default');
     expect(ineligibleReason({ ...base, title: 'Мой план' })).toBe('not-default');
   });
 });
