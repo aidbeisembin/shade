@@ -74,6 +74,13 @@
     --muted: 60 8% 95%;
     /* Подписи: #4D4D4D, 8,4:1 на белой плитке (было #666, 5,7:1) ради читаемости мелкого текста */
     --muted-foreground: 0 0% 30%;
+    /* Выключенный пункт (текст и кружок) и рамка невыбранного кружка: свои тона, а не прозрачность
+       (в тёмной теме 50 % от подписи давали Lc 21). Метка у строки («Рекомендуем»): своя заливка и текст.
+       Пары и пороги в scripts/check-contrast.mjs (чистка настроек 04.12.2026) */
+    --text-off: 0 0% 55%;
+    --control-edge: 0 0% 62%;
+    --badge: 72 55% 88%;
+    --badge-ink: 72 100% 18%;
 
     --accent: 60 8% 95%;
     --accent-foreground: 0 0% 7%;
@@ -156,8 +163,12 @@
     --secondary: 0 0% 13%;
     --secondary-foreground: 0 0% 100%;
     --muted: 0 0% 13%;
-    /* Подписи: #B3B3B3, около 9:1 на почти чёрной плитке */
-    --muted-foreground: 0 0% 70%;
+    /* Подписи: #B8B8B8; было 70 %, на вложенной поверхности Lc 58,9 (порог 60) */
+    --muted-foreground: 0 0% 72%;
+    --text-off: 0 0% 60%;
+    --control-edge: 0 0% 50%;
+    --badge: 70 40% 16%;
+    --badge-ink: 70 94% 73%;
 
     --accent: 0 0% 13%;
     --accent-foreground: 0 0% 100%;
@@ -2101,4 +2112,22 @@ main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
    ведёт пружина движка, без перехода CSS. */
 .shade-star-fill {
   clip-path: inset(0 calc((1 - var(--shade-star-fill, 0)) * 100%) 0 0);
+}
+
+/* Настройки (components/settings/kit.tsx): метка, кружок выбора, выключенный текст */
+.shade-badge {
+  background: hsl(var(--badge));
+  color: hsl(var(--badge-ink));
+}
+.shade-radio {
+  border-color: hsl(var(--control-edge));
+}
+.shade-radio.shade-radio-on {
+  border-color: hsl(var(--primary-edge));
+}
+.shade-radio.shade-radio-off {
+  border-color: hsl(var(--text-off));
+}
+.shade-text-off {
+  color: hsl(var(--text-off));
 }

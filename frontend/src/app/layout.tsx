@@ -39,6 +39,7 @@ import { ShadeRecordingControls } from '@/shade/lib/recording-controls'
 import { InPlaceMeetingRouter } from '@/shade/lib/in-place-router'
 import { LegacyBridge } from '@/shade/components/LegacyBridge'
 import { LangSync } from '@/shade/components/LangSync'
+import { graduateImportOnStart } from '@/shade/lib/beta-graduation'
 import { ShadeOnboarding } from '@/shade/components/onboarding/ShadeOnboarding'
 import { ShadeRecordingProvider } from '@/shade/lib/recording-outcome'
 import { ShadeIcons } from '@/shade/components/ShadeIcons'
@@ -78,6 +79,8 @@ if (isShadeUI) {
   // Язык распознавания по умолчанию из системы, если человек его не выбирал.
   // До монтирования ConfigProvider: он прочитает ключ и сам отправит язык в ядро
   applySystemLanguageDefault()
+  // Импорт и «Распознать заново» вышли из беты: выключенный флаг включается до ConfigProvider
+  graduateImportOnStart()
 }
 
 // Shade: SF Pro (системный шрифт macOS) через стек -apple-system в .shade-font

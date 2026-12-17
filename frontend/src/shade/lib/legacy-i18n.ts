@@ -273,7 +273,7 @@ const EXACT: Record<string, string> = {
   'The meeting was saved, but Auto could not detect the summary language.': 'Встреча сохранена. Язык итогов можно выбрать при генерации',
   'No microphone available — recording system audio only.': 'Микрофон недоступен. Записывается только звук компьютера',
   'Beta feature disabled': 'Импорт выключен',
-  'Enable "Import Audio & Retranscribe" in Settings > Beta to use this feature.': 'Включите его в «Настройки → Бета»',
+  'Enable "Import Audio & Retranscribe" in Settings > Beta to use this feature.': 'Перезапустите Shade: импорт включится сам', // вкладки «Бета» нет, lib/beta-graduation.ts включает флаг при запуске
   'Please drop an audio file': 'Перетащите аудиофайл',
   'Meeting deleted successfully': 'Встреча удалена',
   'All associated data has been removed': 'Транскрипт и итоги удалены',

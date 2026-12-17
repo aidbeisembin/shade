@@ -42,7 +42,7 @@ const {
 } = variant;
 
 /** Ядро для теста: статус моделей, журнал команд, ручная отправка событий. */
-function fakeCore(initial: Record<string, unknown> = {}) {
+function fakeCore(initial: Record<string, unknown> = {}, deleteFails = false) {
   const status: Record<string, unknown> = { ...initial };
   const calls: string[] = [];
   const handlers = new Map<string, ((e: { payload: unknown }) => void)[]>();
@@ -52,6 +52,10 @@ function fakeCore(initial: Record<string, unknown> = {}) {
       calls.push(args?.modelName ? `${cmd}:${args.modelName}` : cmd);
       if (cmd.endsWith('_get_available_models')) return Object.entries(status).map(([name, s]) => ({ name, status: s }));
       if (cmd.endsWith('_download_model')) return new Promise(() => undefined); // ждёт конца загрузки
+      if (cmd.endsWith('_delete_corrupted_model')) {
+        if (deleteFails) throw new Error('Failed to delete model: permission denied');
+        status[String(args?.modelName)] = 'Missing';
+      }
       return undefined;
     }) as never,
     listen: (async (event: string, handler: (e: { payload: unknown }) => void) => {
@@ -228,6 +232,54 @@ describe('загрузка модели варианта', () => {
     expect(model.peekSpeechModelForTest(WHISPER_TURBO_SPEC.model).percent).toBe(40);
     core.emit('model-download-complete', { modelName: WHISPER_TURBO_SPEC.model });
     expect(model.peekSpeechModelForTest(WHISPER_TURBO_SPEC.model).ready).toBe(true);
+  });
+  it('скачалась событием, а список ядра ещё старый: проверка не откатывает «скачана»', async () => {
+    const core = fakeCore({ small: 'Missing' });
+    const small = { engine: 'whisper' as const, provider: 'localWhisper' as const, model: 'small', mb: 466 };
+    await model.ensureSpeechModel(small);
+    core.emit('model-download-complete', { modelName: 'small' });
+    expect(await model.checkSpeechModel(small)).toBe(true);
+    expect(model.peekSpeechModelForTest('small').ready).toBe(true);
+  });
+  it('Parakeet качается своими командами и событиями (ручной выбор в «Другие модели»)', async () => {
+    const core = fakeCore({ 'parakeet-tdt-0.6b-v3-int8': 'Missing' });
+    const parakeet = { engine: 'parakeet' as const, provider: 'parakeet' as const, model: 'parakeet-tdt-0.6b-v3-int8', mb: 670 };
+    await model.ensureSpeechModel(parakeet);
+    expect(core.calls).toEqual(['parakeet_init', 'parakeet_get_available_models', 'parakeet_download_model:parakeet-tdt-0.6b-v3-int8']);
+    core.emit('parakeet-model-download-complete', { modelName: parakeet.model });
+    expect(model.peekSpeechModelForTest(parakeet.model).ready).toBe(true);
+  });
+  it('«Удалить»: команда ядра своего движка, после неё модель не скачана (размер снова виден)', async () => {
+    const parakeet = { engine: 'parakeet' as const, provider: 'parakeet' as const, model: 'parakeet-tdt-0.6b-v3-int8', mb: 670 };
+    const small = { engine: 'whisper' as const, provider: 'localWhisper' as const, model: 'small', mb: 466 };
+    for (const [spec, cmd] of [
+      [GIGAAM_SPEC, 'gigaam_delete_corrupted_model'],
+      [parakeet, 'parakeet_delete_corrupted_model'],
+      [small, 'whisper_delete_corrupted_model'],
+    ] as const) {
+      model.resetSpeechModelsForTest();
+      const core = fakeCore({ [spec.model]: 'Available' });
+      expect(await model.checkSpeechModel(spec)).toBe(true);
+      await model.deleteSpeechModel(spec);
+      expect(core.calls).toContain(`${cmd}:${spec.model}`);
+      expect(model.peekSpeechModelForTest(spec.model).ready).toBe(false);
+      expect(await model.checkSpeechModel(spec)).toBe(false);
+    }
+  });
+  it('«Удалить» после события «скачана» в этом запуске: модель не считается скачанной', async () => {
+    const core = fakeCore({ small: 'Missing' });
+    const small = { engine: 'whisper' as const, provider: 'localWhisper' as const, model: 'small', mb: 466 };
+    await model.ensureSpeechModel(small);
+    core.emit('model-download-complete', { modelName: 'small' });
+    core.status.small = 'Available';
+    await model.deleteSpeechModel(small);
+    expect(await model.checkSpeechModel(small)).toBe(false);
+  });
+  it('«Удалить» ядро отказало: ошибка наверх, модель остаётся скачанной', async () => {
+    fakeCore({ [GIGAAM_SPEC.model]: 'Available' }, true);
+    expect(await model.checkSpeechModel(GIGAAM_SPEC)).toBe(true);
+    await expect(model.deleteSpeechModel(GIGAAM_SPEC)).rejects.toThrow('permission denied');
+    expect(model.peekSpeechModelForTest(GIGAAM_SPEC.model).ready).toBe(true);
   });
   it('модель уже скачана: загрузка не начинается', async () => {
     const core = fakeCore({ [WHISPER_TURBO_SPEC.model]: 'Available' });
