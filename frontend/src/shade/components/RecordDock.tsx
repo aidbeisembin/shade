@@ -9,6 +9,9 @@
 //   не было» и «Проверить звук», «Речь не распознана», «Мало содержания» и «Вернуть») → снова кнопка;
 // - проблема, мешающая записи («Нет доступа к микрофону», «Нет микрофона»): карточка на месте
 //   кнопки сразу, как только проблема известна, и держится, пока она есть (MicNotices.tsx).
+// - сторож записи (lib/use-recording-watch.ts, события ядра): над капсулой «Запись ещё нужна?» после
+//   10 минут тишины и «Микрофон не пишется» / «Звук компьютера не пишется»; после «Остановить»
+//   карточка стадий встаёт сразу, пока ядро дописывает и сохраняет; «Запись не началась» вне списка.
 // Всё, что не про текущую запись («Доступна версия», «Как вам Shade?», корзина, восстановление),
 // живёт в правом нижнем углу (CornerStack, lib/corner.ts): док ставит туда отзыв и обновление.
 // Смена состояния появляется из размытия (.shade-dock-in, 240 мс), уходит без размытия (.shade-dock-out, 160 мс),
@@ -55,6 +58,10 @@ import { UpdateCard, isShownUpdate } from '@/shade/components/UpdateCard';
 import { previewUpdate, scheduleChecks, updateController, useUpdatePhase, type UpdatePhase } from '@/shade/lib/updates';
 import { shadeToast } from '@/shade/lib/toasts';
 import { MicrophoneSlash } from '@/shade/components/icons';
+import { showAutoStopped, useRecordingWatch } from '@/shade/lib/use-recording-watch';
+import { previewWatch, shownStage, startFailureKind, type WatchPreview, type WatchSource } from '@/shade/lib/recording-watch';
+import { notifyIfAway } from '@/shade/lib/system-notify';
+import { tf } from '@/shade/strings';
 
 /** Через сколько секунд без единой осмысленной реплики показать «Не слышу речи». */
 export const NO_SPEECH_HINT_SEC = 20;
@@ -193,7 +200,11 @@ function RecordGlyph({ className }: { className?: string }) {
 /** Кнопка записи в покое: круг 104 px, сплошной Mikado, от него расходятся две волны. */
 function RecordButton() {
   useLang();
-  const c = useRecordingControls();
+  const c0 = useRecordingControls();
+  // Разработка: ?watch=starting показывает «Запускаю…» без записи
+  const [previewStarting, setPreviewStarting] = useState(false);
+  useEffect(() => setPreviewStarting(previewWatch(new URLSearchParams(window.location.search)) === 'starting'), []);
+  const c = previewStarting ? { ...c0, isStarting: true } : c0;
   // Известно, что доступа к микрофону нет: кнопка «нужен доступ» (не лаймовая,
   // перечёркнутый микрофон, без волн), клик открывает карточку про микрофон
   if (c.micNeedsAccess && !c.isStarting) {
@@ -230,9 +241,20 @@ function RecordButton() {
             disabled={c.isStarting}
             aria-label={t('startRecording')}
             aria-keyshortcuts="Meta+Shift+R Control+Shift+R"
-            className="shade-record-button relative flex size-full items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background active:scale-95 disabled:opacity-80"
+            data-shade-record={c.isStarting ? 'starting' : 'idle'}
+            className="shade-record-button relative flex size-full flex-col items-center justify-center gap-1.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background active:scale-95 disabled:opacity-80"
           >
-            {c.isStarting ? <Spinner tone="inherit" /> : <RecordGlyph className="size-7" />}
+            {c.isStarting ? (
+              // Ответ на нажатие сразу: подпись стоит с первого кадра и до начала записи
+              <>
+                <Spinner tone="inherit" />
+                <span className="text-xs font-semibold leading-none" role="status">
+                  {t('starting')}
+                </span>
+              </>
+            ) : (
+              <RecordGlyph className="size-7" />
+            )}
           </button>
         </span>
       </TooltipTrigger>
@@ -283,16 +305,47 @@ export function RecordDock() {
   // Разработка: карточка на заданном шаге без записи (?finish=…, finish-preview.ts)
   const [preview, setPreview] = useState<FinishState | null>(null);
   useEffect(() => setPreview(previewFinish(new URLSearchParams(window.location.search))), [pathname]);
-  const fromFinish = (f: FinishState): CardView => ({ stage: f.stage, title: f.title, meetingId: f.meetingId });
+  // Сторож записи (use-recording-watch.ts): вопрос о тишине, потерянный источник, стадии остановки в ядре
+  const watch = useRecordingWatch(c.isRecording);
+  const [watchPreview, setWatchPreview] = useState<WatchPreview | null>(null);
+  useEffect(() => {
+    const v = previewWatch(new URLSearchParams(window.location.search));
+    setWatchPreview(v);
+    if (v === 'auto-stopped') showAutoStopped('silence', 15);
+  }, [pathname]);
+  // «Сохраняю» из ядра не сменяется обратно на «Дописываю реплики» оригинального хука
+  const fromFinish = (f: FinishState): CardView => ({ stage: shownStage(f.stage, watch.state), title: f.title, meetingId: f.meetingId });
+  // Остановка идёт в ядре (кнопка, трей, сторож): карточка стадий сразу, а не капсула с таймером
+  // до конца дораспознавания и сохранения
+  const coreStopping = c.isRecording && (c.busy === 'stop' || watch.state.stopStage !== null);
+  const stopCard: CardView | null = coreStopping ? { stage: watch.state.stopStage ?? 'transcribing', title: c.finish?.title ?? null, meetingId: null } : null;
   // Одна карточка на все шаги после стопа: обработка и итог из recording-controls, отбракованная
   // запись из recording-outcome (notice). Ключ состояния один, поэтому она не пересоздаётся
   const card: CardView | null = preview
     ? fromFinish(preview)
-    : c.finish
-      ? fromFinish(c.finish)
-      : notice
-        ? { stage: 'discarded', title: notice.title ?? null, meetingId: notice.meetingId ?? null, reason: notice.verdict }
-        : null;
+    : stopCard
+      ? stopCard
+      : c.finish
+        ? fromFinish(c.finish)
+        : notice
+          ? { stage: 'discarded', title: notice.title ?? null, meetingId: notice.meetingId ?? null, reason: notice.verdict }
+          : null;
+  // Карточка остановки ушла: следующая остановка снова начнёт с «Дописываю реплики»
+  const settle = watch.settle;
+  useEffect(() => {
+    if (!card && !c.isRecording) settle();
+  }, [card === null, c.isRecording, settle]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Запись не началась (кнопка, сочетание клавиш, трей): человек в другом окне узнаёт из системного
+  // уведомления; в окне причину показывает главная, а вне списка встреч карточка на месте кнопки
+  const startError = watchPreview === 'start-failed' ? 'preview' : watchPreview === 'start-timeout' ? 'timed out' : c.startError;
+  const startTimedOut = startFailureKind(startError) === 'timeout';
+  const [startErrorClosed, setStartErrorClosed] = useState<string | null>(null);
+  useEffect(() => {
+    if (!c.startError) return;
+    setStartErrorClosed(null);
+    notifyIfAway(t('startFailed'), startFailureKind(c.startError) === 'timeout' ? t('startTimedOut') : t('startFailedHint'), 'error');
+  }, [c.startError]);
+  const showStartFailed = Boolean(startError) && startErrorClosed !== startError && (!onList || watchPreview !== null) && !c.isRecording && !card;
   // Проблема с микрофоном на месте кнопки: найденная при нажатии «Записать» - везде, найденная
   // без нажатия (passive) - только там, где кнопка записи (список встреч)
   const micBlocker = !c.isRecording && !card && isMicBlocker(c.blocker) && (!c.blocker.passive || onList) ? c.blocker : null;
@@ -307,7 +360,11 @@ export function RecordDock() {
   useEffect(() => {
     if (c.isRecording) setMicBack(null);
   }, [c.isRecording]);
-  const state = c.isRecording ? 'recording' : card ? 'finishing' : micBlocker ? 'mic' : micBack ? 'mic-back' : 'idle';
+  const state = c.isRecording && !coreStopping ? 'recording' : card ? 'finishing' : showStartFailed ? 'start-failed' : micBlocker ? 'mic' : micBack ? 'mic-back' : 'idle';
+  // Над капсулой одна карточка: вопрос о тишине, потом потерянный источник, потом подсказки
+  const ask = watchPreview === 'ask' ? { silenceMinutes: 10, stopInMinutes: 5 } : state === 'recording' ? watch.state.ask : null;
+  const lostNow: WatchSource[] = watchPreview === 'lost-mic' ? ['microphone'] : watchPreview === 'lost-system' ? ['system'] : state === 'recording' ? watch.state.lost : [];
+  const lostSource: WatchSource | null = ask || watchPreview === 'save-failing' ? null : lostNow.includes('microphone') ? 'microphone' : (lostNow[0] ?? null);
   const openSaved = (id: string) => {
     c.dismissFinish();
     router.push(`/meeting-details?id=${encodeURIComponent(id)}`);
@@ -317,7 +374,11 @@ export function RecordDock() {
   const [micHintClosed, setMicHintClosed] = useState<MicHintKind | null>(null);
   useEffect(() => setMicHintClosed(null), [c.isRecording]);
   const micHint = state === 'recording' ? micHintKind(c.micState, c.micMode === 'system-only', c.micBlind, c.duration) : null;
-  const showMicHint = micHint !== null && micHint !== micHintClosed;
+  // Звук не пишется на диск: карточку можно закрыть, запись и текст идут дальше
+  const [saveFailClosed, setSaveFailClosed] = useState(false);
+  useEffect(() => setSaveFailClosed(false), [c.isRecording]);
+  const saveFailing = !ask && !saveFailClosed && (watchPreview === 'save-failing' || (state === 'recording' && watch.state.saveFailing));
+  const showMicHint = micHint !== null && micHint !== micHintClosed && !ask && !lostSource && !saveFailing;
   const openRecording = () => {
     c.setView('recording');
     if (pathname !== '/') router.push('/');
@@ -325,7 +386,7 @@ export function RecordDock() {
   // Правило экрана записи: ложные срабатывания детектора на шум без осмысленного
   // текста речью не считаются
   const showSpeechHint =
-    state === 'recording' && !showMicHint && live.tracking && live.textSegments === 0 && !live.recognitionFailed && c.duration >= NO_SPEECH_HINT_SEC;
+    state === 'recording' && !showMicHint && !ask && !lostSource && !saveFailing && live.tracking && live.textSegments === 0 && !live.recognitionFailed && c.duration >= NO_SPEECH_HINT_SEC;
   // Карточка уходит плавно: последний вид держим ещё LEAVE_MS с анимацией ухода. До отрисовки
   // (layout effect): иначе на кадр карточки нет, и угол над доком дёргается вниз и обратно
   const [leaving, setLeaving] = useState<CardView | null>(null);
@@ -437,6 +498,57 @@ export function RecordDock() {
       aria-label={t('recordingTile')}
       className="pointer-events-none absolute inset-x-0 bottom-7 z-30 flex flex-col items-center gap-2 px-4"
     >
+      <DockLeave show={ask !== null}>
+        {ask && (
+          <div key="idle-ask" className="shade-dock-in pointer-events-auto flex max-w-full justify-center">
+            <Notice
+              role="alert"
+              data-shade-watch="ask"
+              className={DOCK_CARD}
+              icon="info"
+              title={t('idleAskTitle')}
+              hint={tf('idleAskHint', { silence: ask.silenceMinutes, stop: ask.stopInMinutes })}
+              actions={
+                <>
+                  <NoticeButton action={{ label: t('stopRecording'), onClick: () => void c.stop() }} />
+                  <NoticeButton action={{ label: t('idleKeep'), onClick: watch.keepGoing }} />
+                </>
+              }
+            />
+          </div>
+        )}
+      </DockLeave>
+
+      <DockLeave show={saveFailing}>
+        <div key="save-failing" className="shade-dock-in pointer-events-auto flex max-w-full justify-center">
+          <Notice
+            role="alert"
+            data-shade-watch="save-failing"
+            className={DOCK_CARD}
+            icon="problem"
+            title={t('saveFailingTitle')}
+            hint={t('saveFailingHint')}
+            onClose={() => setSaveFailClosed(true)}
+            closeLabel={t('close')}
+          />
+        </div>
+      </DockLeave>
+
+      <DockLeave show={lostSource !== null && !saveFailing}>
+        {lostSource && !saveFailing && (
+          <div key={`lost-${lostSource}`} className="shade-dock-in pointer-events-auto flex max-w-full justify-center">
+            <Notice
+              role="alert"
+              data-shade-watch={`lost-${lostSource}`}
+              className={DOCK_CARD}
+              icon="problem"
+              title={t(lostSource === 'microphone' ? 'sourceLostMicTitle' : 'sourceLostSystemTitle')}
+              hint={t(lostSource === 'microphone' ? 'micLostHint' : 'sourceLostSystemHint')}
+            />
+          </div>
+        )}
+      </DockLeave>
+
       <DockLeave show={showMicHint && micHint !== null}>
         {micHint && (
           <div key={`mic-${micHint}`} className="shade-dock-in pointer-events-auto flex max-w-full justify-center">
@@ -468,6 +580,20 @@ export function RecordDock() {
               c.dismissBlocker();
               setMicBack(answer);
             }}
+          />
+        )}
+
+        {state === 'start-failed' && startError && (
+          <Notice
+            role="alert"
+            data-shade-watch="start-failed"
+            className={DOCK_CARD}
+            icon="problem"
+            title={t('startFailed')}
+            hint={startTimedOut ? t('startTimedOut') : t('startFailedShort')}
+            actions={<NoticeButton action={{ label: t('startRecording'), onClick: () => void c.startAnywhere() }} />}
+            onClose={() => setStartErrorClosed(startError)}
+            closeLabel={t('close')}
           />
         )}
 

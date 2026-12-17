@@ -174,6 +174,8 @@ export function useShadeRecording() {
   const { handleRecordingStop, setIsStopping } = useRecordingStop(setIsRecordingLocal, setIsRecordingDisabled);
 
   const duration = recording.activeDuration ?? recording.recordingDuration ?? 0;
+  const launching = useRef(false);
+  const [launchingNow, setLaunchingNow] = useState(false);
 
   /**
    * Старт записи. systemOnly: человек сам выбрал «Записать только звук компьютера»
@@ -181,7 +183,24 @@ export function useShadeRecording() {
    */
   const start = useCallback(
     async (options: { systemOnly?: boolean } = {}) => {
-      if (recording.isRecording || recording.status === RecordingStatus.STARTING || busy) return;
+      if (recording.isRecording || recording.status === RecordingStatus.STARTING || busy || launching.current) return;
+      // «Запускаю…» с момента нажатия и до ответа ядра, без провала в покой между проверками
+      // и событием recording-starting
+      launching.current = true;
+      setLaunchingNow(true);
+      try {
+        await launch(options);
+      } finally {
+        launching.current = false;
+        setLaunchingNow(false);
+      }
+    },
+    // launch пересоздаётся вместе с теми же зависимостями
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [recording.isRecording, recording.status, busy, checkPermissions, handleRecordingStart],
+  );
+  const launch = useCallback(
+    async (options: { systemOnly?: boolean } = {}) => {
       setBusy('check');
       // Доступ уже подтверждён раньше: микрофон WebView не открываем (каждое открытие включает
       // обработку голоса macOS: приглушает другие приложения и может оставить встроенный
@@ -215,7 +234,7 @@ export function useShadeRecording() {
         console.error('[shade] Запись не началась:', error);
       }
     },
-    [recording.isRecording, recording.status, busy, checkPermissions, handleRecordingStart],
+    [checkPermissions, handleRecordingStart],
   );
 
   /**
@@ -380,7 +399,7 @@ export function useShadeRecording() {
     isRecording: recording.isRecording,
     isPaused: recording.isPaused,
     duration,
-    isStarting: status === RecordingStatus.STARTING || busy === 'check',
+    isStarting: status === RecordingStatus.STARTING || busy === 'check' || launchingNow,
     /** Запись остановлена, идёт сохранение или переход к встрече. */
     phase,
     /** Текст ошибки старта из RecordingStateContext. */

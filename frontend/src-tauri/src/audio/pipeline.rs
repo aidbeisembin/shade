@@ -402,6 +402,9 @@ impl AudioCapture {
             return;
         }
 
+        // Сторож записи (session_watch.rs): поток жив, пока приходят буферы, даже с нулями
+        self.state.note_frame(&self.device_type);
+
         // Live level for the UI meter: RMS of the buffer as delivered by the
         // device, before resampling and enhancement (the normalizer would
         // flatten it). Read-only over the existing buffer; paused audio is
@@ -889,6 +892,8 @@ impl AudioPipeline {
                                                 device_type: DeviceType::Microphone,  // Mixed audio
                                             };
 
+                                            // Речь в смеси микрофона и звука компьютера: счёт тишины с нуля
+                                            self.state.note_speech();
                                             if let Err(e) = self.transcription_sender.send(transcription_chunk) {
                                                 warn!("Failed to send VAD segment: {}", e);
                                             } else {

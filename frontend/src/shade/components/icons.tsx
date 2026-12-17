@@ -77,6 +77,18 @@ export function InfoIcon(props: LineProps) {
   );
 }
 
+/** Три точки «Ещё». У Phosphor залитая DotsThree нарисована на плашке (запрещено), здесь только точки:
+ *  диаметр 40/256 (3,1 px при 20 px), промежуток 32/256. */
+export function DotsThreeIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg width="1em" height="1em" viewBox="0 0 256 256" fill="currentColor" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" {...props}>
+      <circle cx="56" cy="128" r="20" />
+      <circle cx="128" cy="128" r="20" />
+      <circle cx="200" cy="128" r="20" />
+    </svg>
+  );
+}
+
 // Обводка поверх заливки: линии 16/256 становятся ICON_LINE
 const THICKEN = { stroke: 'currentColor', strokeWidth: ICON_LINE - 16, strokeLinejoin: 'round' } as const;
 
@@ -119,4 +131,5 @@ export const LINE_FIXED = [
   'Sun',
   'UserSound',
   'Waveform',
+  'DotsThree',
 ] as const;

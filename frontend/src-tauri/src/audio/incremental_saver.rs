@@ -19,6 +19,10 @@ struct AudioData {
 /// file is the same: chunks are concatenated without re-encoding)
 pub const CHECKPOINT_SECONDS: usize = 10;
 
+/// Сколько раз кусок звука не удалось записать на диск за время работы приложения.
+/// Сторож записи (`recording_commands.rs`) смотрит на рост счётчика.
+pub static SAVE_FAILURES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Incremental audio saver that writes checkpoints every `CHECKPOINT_SECONDS`
 /// to minimize memory usage and enable crash recovery
 pub struct IncrementalAudioSaver {
@@ -72,7 +76,12 @@ impl IncrementalAudioSaver {
 
         // Save checkpoint when buffer reaches threshold (CHECKPOINT_SECONDS)
         if total_samples >= self.checkpoint_interval_samples {
-            self.save_checkpoint()?;
+            // Кусок не записался (нет места, сбой кодировщика): звук остаётся в памяти и
+            // пишется со следующим куском, а сторож записи говорит об этом человеку
+            if let Err(e) = self.save_checkpoint() {
+                SAVE_FAILURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return Err(e);
+            }
             self.checkpoint_buffer.clear();
         }
 
