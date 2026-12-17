@@ -85,7 +85,7 @@ export function ModelWaitCard({ wait, onRetry }: { wait: ModelWait; onRetry: () 
     return <Card tone="state" icon={<Spinner />} title={`${t('summaryModelLoading')}${pct}`} hint={hint} />;
   }
   return (
-    <Card title={t('summaryDownloadFailed')} hint={t('summaryDownloadFailedHint')}>
+    <Card title={t('summaryErrorDownloadFailed')} hint={t('summaryDownloadFailedHint')}>
       <Button variant="outline" size="main" onClick={onRetry}>
         <ArrowClockwise />
         {t('retry')}
