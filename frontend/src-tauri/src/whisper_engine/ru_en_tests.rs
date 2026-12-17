@@ -113,13 +113,14 @@ async fn ru_en_pieces_on_real_model() {
     let (_, text, lang, _) = ru_en(&e, "ru_word", &none).await;
     assert_eq!(lang, "ru");
     assert!(text.to_lowercase().contains("привет"), "{text}");
-    let (_, text, lang, _) = ru_en(&e, "en_word", &none).await;
-    assert_eq!(lang, "en");
+    // Одно английское слово идёт с `ru` (PR Б: речи меньше секунды, одно слово английским не
+    // остаётся), Whisper и с `ru` пишет его латиницей: слово на месте
+    let (_, text, _, _) = ru_en(&e, "en_word", &none).await;
     assert!(text.to_lowercase().contains("hello"), "{text}");
 
     // Тишина и шум: ни польского, ни португальского, ни выдуманной фразы. Whisper на тишине
-    // пишет «you»: такая реплика целиком скрывается при показе (`frontend/src/shade/lib/speech.ts`,
-    // HALLUCINATIONS), в базе остаётся, как у других языков
+    // пишет «you»: с PR Б в `ru-en` такая реплика до базы не доходит (`part_fate`, VAD не слышит
+    // речи); на всякий случай она и при показе скрывается целиком (`frontend/src/shade/lib/speech.ts`)
     for name in ["silence", "noise"] {
         let (_, text, _, _) = ru_en(&e, name, &none).await;
         let n = text.to_lowercase().replace(|c: char| !c.is_alphabetic() && c != ' ', "");

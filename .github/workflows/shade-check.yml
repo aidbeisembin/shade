@@ -105,8 +105,9 @@ jobs:
         run: cargo test -p shade --lib parakeet_engine
 
       # Нарезка живой записи на куски (VAD): речь с паузами как раньше, речь без пауз не длиннее
-      # жёсткого порога, тишина и шум без кусков, последний кусок при остановке, таймкоды.
-      # Silero идёт через тот же onnxruntime, что Parakeet. Таблица случаев: docs/isolation.md, раздел 12.
+      # жёсткого порога, тишина и шум без кусков, последний кусок при остановке, таймкоды; понижение
+      # частоты 48 -> 16 кГц без наложения частот, сдвига времени и потери длины (PR Б, раздел 16).
+      # Silero идёт через тот же onnxruntime, что Parakeet. Таблица случаев: docs/isolation.md, разделы 12 и 16.
       - name: Live speech pieces (cargo test -p shade --lib -- audio::vad audio::pipeline::tests)
         env:
           CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'

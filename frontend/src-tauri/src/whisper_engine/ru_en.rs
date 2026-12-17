@@ -7,13 +7,15 @@
 //! языков Whisper (`whisper_lang_auto_detect`), соседние части с одним языком распознаются
 //! вместе. Кусок без пауз или с одним языком распознаётся целиком, как раньше.
 //!
-//! Цена: определение языка это проход кодировщика на каждую часть, но по окну длины части, а не
-//! 30 с (`shrink_encoder`): около 0,1 с на часть на M4 против 0,9 с полным окном. Частей не
-//! больше `MAX_PARTS`. Замер: `ru_en_tests::ru_en_detection_cost`, описание PR.
+//! Цена: определение языка это проход кодировщика на каждую часть, по окну длины части, а не 30 с
+//! (`shrink_encoder`): около 0,16 с на часть против 1,2 с полным окном (M4, Turbo). Узкое окно на
+//! коротких русских кусках живой встречи тянет к английскому, поэтому кандидат в английский
+//! перепроверяется полным окном (`detect_two_step`, PR Б). Частей не больше `MAX_PARTS`.
+//! Замер: `ru_en_tests::ru_en_detection_cost`, `ru_en_bench.rs`, описания PR #76 и PR Б.
 
-use crate::audio::transcript_quality::pick_ru_en;
+use crate::audio::transcript_quality::choose_ru_en;
 use std::ops::Range;
-use whisper_rs::{FullParams, SamplingStrategy, WhisperState};
+use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperState};
 
 pub const SAMPLE_RATE: usize = 16_000;
 /// Пауза внутри куска, по которой он делится: между фразами 0,2 с и больше (смена языка в
@@ -90,21 +92,15 @@ pub fn pause_parts(samples: &[f32]) -> Vec<Range<usize>> {
     edges.windows(2).map(|w| w[0]..w[1]).collect()
 }
 
-/// Соседние части с одним языком в одну (от начала первой до конца последней, с паузами).
-pub fn group_by_lang(parts: &[Range<usize>], langs: &[&'static str]) -> Vec<(Range<usize>, &'static str)> {
-    let mut out: Vec<(Range<usize>, &'static str)> = Vec::new();
-    for (r, &lang) in parts.iter().zip(langs) {
-        match out.last_mut() {
-            Some((last, l)) if *l == lang => last.end = r.end,
-            _ => out.push((r.clone(), lang)),
-        }
-    }
-    out
+/// Вероятности `ru` и `en` среди всех языков для части (один проход кодировщика).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PartSignal {
+    pub p_ru: f32,
+    pub p_en: f32,
 }
 
-/// Вероятности `ru` и `en` для звука (один проход кодировщика Whisper). `None`: не удалось,
-/// причина в журнал.
-pub fn ru_en_probs(state: &mut WhisperState, audio: &[f32]) -> Option<(f32, f32)> {
+/// Сигналы части. `None`: не удалось, причина в журнал.
+pub fn ru_en_signal(state: &mut WhisperState, audio: &[f32]) -> Option<PartSignal> {
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(4);
     match state.pcm_to_mel(audio, threads).and_then(|_| state.lang_detect(0, threads)) {
         Ok((_, probs)) => {
@@ -113,7 +109,7 @@ pub fn ru_en_probs(state: &mut WhisperState, audio: &[f32]) -> Option<(f32, f32)
                     .and_then(|id| probs.get(id as usize).copied())
                     .unwrap_or(0.0)
             };
-            Some((prob("ru"), prob("en")))
+            Some(PartSignal { p_ru: prob("ru"), p_en: prob("en") })
         }
         Err(e) => {
             log::warn!("[shade] ru-en: language detection failed ({:?})", e);
@@ -122,12 +118,57 @@ pub fn ru_en_probs(state: &mut WhisperState, audio: &[f32]) -> Option<(f32, f32)
     }
 }
 
-/// Язык части. Определить не удалось: `ru` (при сомнении русский), часть всё равно распознаётся.
-pub fn detect_ru_en(state: &mut WhisperState, audio: &[f32]) -> &'static str {
-    match ru_en_probs(state, audio) {
-        Some((ru, en)) => pick_ru_en(ru, en),
+/// Вероятности `ru` и `en` для звука (один проход кодировщика Whisper). `None`: не удалось,
+/// причина в журнал.
+pub fn ru_en_probs(state: &mut WhisperState, audio: &[f32]) -> Option<(f32, f32)> {
+    ru_en_signal(state, audio).map(|s| (s.p_ru, s.p_en))
+}
+
+/// Язык части по одному состоянию (окно, какое у состояния). Не удалось: `ru` (при сомнении русский).
+/// Для прямого `ru-en` в `transcribe_once_full` (свежее состояние, полное окно).
+pub fn detect_ru_en(state: &mut WhisperState, audio: &[f32]) -> (&'static str, Option<PartSignal>) {
+    let signal = ru_en_signal(state, audio);
+    let lang = match signal {
+        Some(s) => choose_ru_en(s.p_ru, s.p_en, false, audio.len() * 1000 / SAMPLE_RATE),
         None => "ru",
+    };
+    (lang, signal)
+}
+
+fn share_en(s: PartSignal) -> f32 {
+    let sum = s.p_ru + s.p_en;
+    if sum > 0.0 && sum.is_finite() {
+        s.p_en / sum
+    } else {
+        0.0
     }
+}
+
+/// Язык части в два шага (PR Б). Сначала окно по длине части (дёшево, 0,16 с): русскую часть оно не
+/// делает английской (замер: 0 из 50 русских кусков встречи 04.12 при любом окне). Кандидат в
+/// английский перепроверяется полным окном 30 с (1,2 с на Turbo): узкое окно на коротких русских
+/// кусках тянет к английскому (85 кандидатов из 115 против 32 при полном окне). Решает полное окно,
+/// запас и длина части (`choose_ru_en`). Полное окно не открылось: решает первое (как до PR Б, с запасом).
+/// `english_around`: свежая опора английского (урок), запас не нужен (`choose_ru_en`).
+fn detect_two_step(short: &mut WhisperState, full: &mut Option<WhisperState>, make_full: &dyn Fn() -> Option<WhisperState>, audio: &[f32], english_around: bool) -> (&'static str, Option<PartSignal>) {
+    let first = ru_en_signal(short, audio);
+    let Some(first_signal) = first else { return ("ru", None) };
+    // Прежние правила (замер «до») и свежая опора английского (урок): больший из двух по узкому окну
+    if crate::audio::transcript_quality::ru_en_rules_before() || english_around {
+        return (crate::audio::transcript_quality::pick_ru_en(first_signal.p_ru, first_signal.p_en), first);
+    }
+    if share_en(first_signal) < crate::audio::transcript_quality::EN_PICK_SHARE {
+        return ("ru", first);
+    }
+    if full.is_none() {
+        *full = make_full();
+    }
+    let signal = match full.as_mut() {
+        Some(st) => ru_en_signal(st, audio).or(first),
+        None => first,
+    };
+    let s = signal.unwrap_or(first_signal);
+    (choose_ru_en(s.p_ru, s.p_en, false, audio.len() * 1000 / SAMPLE_RATE), Some(s))
 }
 
 /// Окно кодировщика для определения языка: длина самой длинной части с запасом, не меньше
@@ -166,16 +207,59 @@ pub(crate) fn shrink_encoder(state: &mut WhisperState, ctx: usize) -> bool {
     }
 }
 
+/// Отрезок куска с одним языком (соседние части с одним языком уже вместе) и что о нём сказал
+/// Whisper (у склеенных частей наибольшие вероятности из частей; только для журнала и замеров).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanRun {
+    pub range: Range<usize>,
+    pub lang: &'static str,
+    /// `None`: определить не удалось хотя бы для одной части (при сомнении текст не отбрасывается).
+    pub signal: Option<PartSignal>,
+}
+
+/// Склейка соседних частей с одним языком вместе с сигналами.
+pub fn group_runs(parts: &[Range<usize>], picks: &[(&'static str, Option<PartSignal>)]) -> Vec<PlanRun> {
+    let mut out: Vec<PlanRun> = Vec::new();
+    for (r, &(lang, signal)) in parts.iter().zip(picks) {
+        match out.last_mut() {
+            Some(last) if last.lang == lang => {
+                last.range.end = r.end;
+                last.signal = match (last.signal, signal) {
+                    (Some(a), Some(b)) => Some(PartSignal { p_ru: a.p_ru.max(b.p_ru), p_en: a.p_en.max(b.p_en) }),
+                    _ => None,
+                };
+            }
+            _ => out.push(PlanRun { range: r.clone(), lang, signal }),
+        }
+    }
+    out
+}
+
 /// План куска: части с языком, соседние с одним языком уже вместе. Кусок без пауз: язык всего
 /// куска (один проход, как у «Определять сам»). С паузами: язык каждой части (проход на часть).
 /// Язык всего куска здесь не помогает: Whisper судит по началу, кусок «русский, потом английская
 /// фраза» он считает русским с вероятностью 0,995 (замер, описание PR).
-pub fn plan(state: &mut WhisperState, audio: &[f32]) -> Vec<(Range<usize>, &'static str)> {
+pub fn plan(ctx: &WhisperContext, audio: &[f32], english_around: bool) -> Result<Vec<PlanRun>, whisper_rs::WhisperError> {
     let parts = pause_parts(audio);
-    shrink_encoder(state, detect_ctx(&parts));
-    let langs: Vec<&'static str> = parts.iter().map(|r| detect_ru_en(state, &audio[r.clone()])).collect();
-    log::info!("[shade] ru-en: piece {:.1}s, parts {:?}", audio.len() as f32 / SAMPLE_RATE as f32, langs);
-    group_by_lang(&parts, &langs)
+    let mut short = ctx.create_state()?;
+    shrink_encoder(&mut short, detect_ctx(&parts));
+    // Состояние с полным окном создаётся, только если есть кандидат в английский
+    let mut full: Option<WhisperState> = None;
+    let make_full = || match ctx.create_state() {
+        Ok(st) => Some(st),
+        Err(e) => {
+            log::warn!("[shade] ru-en: full-window state not created ({:?}), short window decides", e);
+            None
+        }
+    };
+    let picks: Vec<(&'static str, Option<PartSignal>)> =
+        parts.iter().map(|r| detect_two_step(&mut short, &mut full, &make_full, &audio[r.clone()], english_around)).collect();
+    log::info!(
+        "[shade] ru-en: piece {:.1}s, parts {:?}",
+        audio.len() as f32 / SAMPLE_RATE as f32,
+        picks.iter().map(|(l, _)| *l).collect::<Vec<_>>()
+    );
+    Ok(group_runs(&parts, &picks))
 }
 
 #[cfg(test)]
@@ -299,8 +383,24 @@ mod tests {
     #[test]
     fn same_language_neighbours_are_recognized_together() {
         let parts = vec![0..10, 10..20, 20..30, 30..40];
-        assert_eq!(group_by_lang(&parts, &["ru", "ru", "en", "ru"]), vec![(0..20, "ru"), (20..30, "en"), (30..40, "ru")]);
-        assert_eq!(group_by_lang(&parts, &["en", "en", "en", "en"]), vec![(0..40, "en")]);
-        assert!(group_by_lang(&[], &[]).is_empty());
+        let sig = |_: f32| Some(PartSignal { p_ru: 0.5, p_en: 0.4 });
+        let langs = |l: [&'static str; 4]| l.iter().map(|&x| (x, sig(0.1))).collect::<Vec<_>>();
+        let ranges = |runs: Vec<PlanRun>| runs.into_iter().map(|r| (r.range, r.lang)).collect::<Vec<_>>();
+        assert_eq!(ranges(group_runs(&parts, &langs(["ru", "ru", "en", "ru"]))), vec![(0..20, "ru"), (20..30, "en"), (30..40, "ru")]);
+        assert_eq!(ranges(group_runs(&parts, &langs(["en", "en", "en", "en"]))), vec![(0..40, "en")]);
+        assert!(group_runs(&[], &[]).is_empty());
+    }
+
+    // Склеенные части: неизвестный сигнал делает неизвестным
+    #[test]
+    fn grouped_runs_with_unknown_signal_stay_unknown() {
+        let parts = vec![0..10, 10..20];
+        let a = Some(PartSignal { p_ru: 0.9, p_en: 0.05 });
+        let b = Some(PartSignal { p_ru: 0.8, p_en: 0.1 });
+        let runs = group_runs(&parts, &[("ru", a), ("ru", b)]);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].signal, Some(PartSignal { p_ru: 0.9, p_en: 0.1 }));
+        let runs = group_runs(&parts, &[("ru", a), ("ru", None)]);
+        assert_eq!(runs[0].signal, None);
     }
 }
