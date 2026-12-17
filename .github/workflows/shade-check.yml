@@ -104,13 +104,33 @@ jobs:
           CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
         run: cargo test -p shade --lib parakeet_engine
 
+      # Склейка кусков записи в audio.mp4 без сдвига (дрейф 0,39 %): длина и метки в ffmpeg и в стеке
+      # Apple, edit list, запасной кодировщик, битый кусок, восстановление после сбоя. ffmpeg тот же
+      # закреплённый, что в сборке (build.rs скачал его на первом шаге). Решение: docs/case/decisions.md, 2026-12-05.
+      - name: Recording merge and crash recovery (cargo test -p shade --lib -- audio::checkpoint_merge audio::incremental_saver crash_recovery)
+        env:
+          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
+        run: |
+          mkdir -p "$RUNNER_TEMP/ffmpeg-bin"
+          ln -sf "$PWD/frontend/src-tauri/binaries/ffmpeg-aarch64-apple-darwin" "$RUNNER_TEMP/ffmpeg-bin/ffmpeg"
+          "$RUNNER_TEMP/ffmpeg-bin/ffmpeg" -hide_banner -version | head -1
+          PATH="$RUNNER_TEMP/ffmpeg-bin:$PATH" cargo test -p shade --lib -- audio::checkpoint_merge audio::incremental_saver crash_recovery
+
       # Нарезка живой записи на куски (VAD): речь с паузами как раньше, речь без пауз не длиннее
-      # жёсткого порога, тишина и шум без кусков, последний кусок при остановке, таймкоды.
-      # Silero идёт через тот же onnxruntime, что Parakeet. Таблица случаев: docs/isolation.md, раздел 12.
+      # жёсткого порога, тишина и шум без кусков, последний кусок при остановке, таймкоды; понижение
+      # частоты 48 -> 16 кГц без наложения частот, сдвига времени и потери длины (PR Б, раздел 16).
+      # Silero идёт через тот же onnxruntime, что Parakeet. Таблица случаев: docs/isolation.md, разделы 12 и 16.
       - name: Live speech pieces (cargo test -p shade --lib -- audio::vad audio::pipeline::tests)
         env:
           CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
         run: cargo test -p shade --lib -- audio::vad audio::pipeline::tests
+
+      # Сторож записи и счётчик тишины: источник пропал и вернулся, оба молчат, речь на 9-й минуте,
+      # речь между вопросом и остановкой, пауза, только звук компьютера. Таблица: docs/isolation.md, раздел 16.
+      - name: Recording watch (cargo test -p shade --lib -- audio::session_watch)
+        env:
+          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
+        run: cargo test -p shade --lib -- audio::session_watch
 
       # GigaAM (русский): каталог, отказ модели (нет, повреждена, ядро не загрузило), разбор куска
       # длиннее 25 с, жадный RNN-T, признаки звука против эталона onnx-asr, и сверка текста с
@@ -150,6 +170,15 @@ jobs:
         # Загрузка модели Whisper (User-Agent, проверка заголовка и размера) на локальном сервере, без сети.
         # Раньше не гонялись: тест User-Agent ждал «Shade/» в строке нижнего регистра и не мог пройти
         run: cargo test -p shade --lib -- whisper_engine::whisper_engine::tests
+
+      # Итоги без «ошибки ни о чём»: пустой ответ даёт один повтор, упавшая часть даёт пометку,
+      # перевод не вышел, значит английский итог с пометкой; недокачанная модель видна по размеру.
+      # Журнал: путь к встрече не уходит в файл, ротация, сторож «текст встречи не в журнале».
+      # Прогон на живой модели (repro_tests) помечен ignore: он на Mac, вывод в PR (docs/dev.md).
+      - name: 'Summary pipeline and diagnostics log (cargo test -p shade --lib -- summary:: shade_diag)'
+        env:
+          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
+        run: 'cargo test -p shade --lib -- summary:: shade_diag'
 
       - name: Pinned ffmpeg is the one in the build
         working-directory: frontend/src-tauri

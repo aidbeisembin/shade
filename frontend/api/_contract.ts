@@ -9,14 +9,19 @@ export const MAX_FIELD = 40;
 export const LOCALES = ['ru', 'en'] as const;
 export type FeedbackLocale = (typeof LOCALES)[number];
 
-/** Ровно то, что уходит: оценка, текст, версия Shade и macOS, язык интерфейса. */
+/** Ровно то, что уходит: оценка, текст, версия Shade и macOS, язык интерфейса и класс последней ошибки итогов. */
 export interface FeedbackPayload {
   rating: number;
   text: string;
   appVersion: string;
   macos: string;
   locale: FeedbackLocale;
+  /** Класс последней ошибки итогов (src/shade/lib/summary-error.ts), если была. Не сырая строка ядра. */
+  summaryError?: string;
 }
+
+/** Класс ошибки итогов: только строчные латинские буквы и подчёркивание (model_missing, offline...). */
+const CLASS_RE = /^[a-z_]{1,24}$/;
 
 export const textLength = (s: string) => Array.from(s).length;
 
@@ -41,14 +46,14 @@ export function validatePayload(v: unknown): { ok: true; value: FeedbackPayload 
     if (typeof x !== 'string' || x.length > MAX_FIELD || !FIELD_RE.test(x)) return { ok: false, field: f };
   }
   if (typeof o.locale !== 'string' || !(LOCALES as readonly string[]).includes(o.locale)) return { ok: false, field: 'locale' };
-  return {
-    ok: true,
-    value: {
-      rating: o.rating,
-      text: o.text,
-      appVersion: o.appVersion as string,
-      macos: o.macos as string,
-      locale: o.locale as FeedbackLocale,
-    },
+  if (o.summaryError !== undefined && (typeof o.summaryError !== 'string' || !CLASS_RE.test(o.summaryError))) return { ok: false, field: 'summaryError' };
+  const value: FeedbackPayload = {
+    rating: o.rating,
+    text: o.text,
+    appVersion: o.appVersion as string,
+    macos: o.macos as string,
+    locale: o.locale as FeedbackLocale,
   };
+  if (typeof o.summaryError === 'string') value.summaryError = o.summaryError;
+  return { ok: true, value };
 }

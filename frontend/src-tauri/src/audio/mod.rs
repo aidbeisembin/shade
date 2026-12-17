@@ -21,9 +21,11 @@ pub mod pipeline;
 pub mod stream;
 pub mod recording_manager;
 pub mod recording_commands;
+pub mod session_watch;  // Сторож записи и счётчик тишины (Shade)
 pub mod recording_preferences;
 pub mod recording_saver;
 pub mod incremental_saver;  // NEW: Incremental audio saving with checkpoints
+pub mod checkpoint_merge;  // склейка кусков в audio.mp4 без сдвига времени
 pub mod level_monitor;
 pub mod simple_level_monitor;
 pub mod buffer_pool;
@@ -54,6 +56,10 @@ mod quality_bench;
 // Замер нарезки живой записи на куски (Shade, вручную)
 #[cfg(test)]
 mod vad_bench;
+
+// Замер загрузки и выгрузки моделей распознавания (Shade, вручную)
+#[cfg(test)]
+mod start_stop_bench;
 
 // Retranscription module (re-process stored audio with different settings)
 pub mod retranscription;

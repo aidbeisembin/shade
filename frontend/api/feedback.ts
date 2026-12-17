@@ -2,7 +2,7 @@
 // поэтому файл лежит в frontend/api/ и отвечает по /api/feedback. Next.js собирает сайт статикой
 // (output: 'export'), свои маршруты API у него невозможны; эту функцию Vercel собирает отдельно.
 //
-// Принимает POST JSON {rating, text, appVersion, macos, locale} (договор и пределы в
+// Принимает POST JSON {rating, text, appVersion, macos, locale, summaryError?} (договор и пределы в
 // api/_contract.ts, общий с приложением; файлы с «_» Vercel функциями не считает).
 // Ответы: 200 ушло; 400 тело не по договору; 405 не тот метод; 413 тело больше MAX_BODY_BYTES;
 // 429 больше RATE_LIMIT отзывов с одного адреса за RATE_WINDOW_MS; 502 Telegram не принял;
@@ -73,7 +73,8 @@ function clientIp(request: Request): string {
 export function formatMessage(p: FeedbackPayload): string {
   const stars = '★'.repeat(p.rating) + '☆'.repeat(5 - p.rating);
   const body = p.text.trim() || '(без текста)';
-  return `Shade · ${stars} ${p.rating}/5\n\n${body}\n\nShade ${p.appVersion} · macOS ${p.macos} · ${p.locale}`;
+  const summary = p.summaryError ? ` · итоги: ${p.summaryError}` : '';
+  return `Shade · ${stars} ${p.rating}/5\n\n${body}\n\nShade ${p.appVersion} · macOS ${p.macos} · ${p.locale}${summary}`;
 }
 
 export async function handleFeedback(request: Request, deps: Deps): Promise<Response> {

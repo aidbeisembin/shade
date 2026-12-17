@@ -52,6 +52,7 @@ pub mod gigaam_engine;
 pub mod groq;
 pub mod openrouter;
 pub mod parakeet_engine;
+pub mod shade_diag;
 pub mod state;
 pub mod summary;
 pub mod tray;
@@ -734,6 +735,7 @@ pub fn run() {
             is_audio_level_monitoring,
             // Recording pause/resume commands
             audio::recording_commands::pause_recording,
+            audio::recording_commands::recording_keep_going,
             audio::recording_commands::resume_recording,
             audio::recording_commands::is_recording_paused,
             audio::recording_commands::get_recording_state,
@@ -819,6 +821,8 @@ pub fn run() {
             audio::recording_preferences::set_recording_preferences,
             audio::recording_preferences::get_default_recordings_folder_path,
             audio::recording_preferences::open_recordings_folder,
+            shade_diag::shade_system_info,
+            shade_diag::shade_show_log,
             audio::recording_preferences::select_recording_folder,
             audio::recording_preferences::get_available_audio_backends,
             audio::recording_preferences::get_current_audio_backend,

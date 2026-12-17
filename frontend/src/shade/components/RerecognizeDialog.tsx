@@ -2,11 +2,11 @@
 
 // «Распознать заново» на странице встречи (меню «Ещё» и кнопка на плитке «Речь не распознана»).
 //
-// Что делает: ядро берёт сохранённый звук встречи и распознаёт его движком по отметкам «Языки
-// встречи» (lib/speech-variant.ts, правило как в настройках): только русский: GigaAM; русский и
-// английский: Whisper Turbo ru-en; только английский: Whisper Turbo en. Окно открывается с
-// вариантом из настроек (в том числе «Русский с английскими терминами» и другой язык, выбранные
-// раньше: их отметки «Русский» или ни одной). Частые слова
+// Что делает: ядро берёт сохранённый звук встречи и распознаёт его движком по языку встречи
+// (один выбор, правило «Авто» как в настройках, lib/speech-choice.ts): Русский: GigaAM; Русский и
+// английский: Whisper Turbo ru-en; English: Whisper Turbo en. Окно открывается с вариантом из
+// настроек (ручная Whisper Turbo с русским показана «Русским», другой язык - без выбранного
+// пункта и распознаётся как в настройках). Частые слова
 // применяются к тексту любого движка. Команда start_retranscription_command заменяет текст
 // одной транзакцией, только когда новый готов целиком (audio/retranscription.rs). Пока идёт
 // работа, прежний текст на месте. Остановили, закрыли окно или приложение, ошибка, пустой
@@ -24,14 +24,15 @@ import { Button } from '@/shade/components/ui/button';
 import { Spinner } from '@/shade/components/ui/spinner';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/shade/components/ui/dialog';
 import { ArrowClockwise } from '@/shade/components/icons';
-import { LangMarks } from '@/shade/components/SpeechVariantSelect';
+import { LangOptions } from '@/shade/components/SpeechChoice';
+import { autoVariant, codeOfKind, langKind } from '@/shade/lib/speech-choice';
 import { useConfig } from '@/contexts/ConfigContext';
 import { getLang, useLang } from '@/shade/lib/lang';
 import { checkSpeechModel, ensureSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
 import { engineName } from '@/shade/lib/speech-names';
 import { classifyFailure, initialVariant, isBusy, nextPhase, rerecTarget, type RerecPhase } from '@/shade/lib/rerecognize';
 import { parseWords, readWords } from '@/shade/lib/speech-settings';
-import { langsOfVariant, modelOf, variantOfLangs, type SpeechVariant } from '@/shade/lib/speech-variant';
+import { modelOf, targetOf, type SpeechVariant } from '@/shade/lib/speech-variant';
 import { shadeToast } from '@/shade/lib/toasts';
 import { t, tf } from '@/shade/strings';
 
@@ -177,7 +178,11 @@ export function RerecognizeDialog({ open, onOpenChange, meetingId, folderPath, h
             <DialogDescription>{withWords ? t('rerecBodyWords') : t('rerecBody')}</DialogDescription>
             <div className="mt-4">
               <span className="mb-2 block text-sm font-medium">{t('rerecVariant')}</span>
-              <LangMarks value={langsOfVariant(variant)} onChange={(langs) => setVariant(variantOfLangs(langs))} label={t('rerecVariant')} />
+              <LangOptions
+                value={variant === 'other' ? null : langKind(targetOf(variant, null).language)}
+                onChange={(kind) => setVariant(autoVariant(codeOfKind(kind, null)))}
+                label={t('rerecVariant')}
+              />
             </div>
             <DialogFooter>
               <DialogClose asChild>

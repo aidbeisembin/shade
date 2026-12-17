@@ -1,21 +1,20 @@
 // Вариант языка встреч: какой движок распознаёт и какой язык он получает.
 //
-// Человек вариант не выбирает: он отмечает языки встреч («Русский», «English»), вариант по ним
-// выводит lib/meeting-langs.ts (решение владельца 30.11.2026, docs/case/decisions.md). Варианты:
+// Человек вариант не выбирает: он задаёт язык встреч и, если хочет, модель (решение владельца
+// 04.12.2026, docs/case/decisions.md); вариант по ним выводит lib/speech-choice.ts. Варианты:
 //  - «Русский» (ru): GigaAM v3, сам ставит пунктуацию, втрое быстрее Whisper, английские термины
-//    пишет хуже (3 из 16 против 10 из 16 у Whisper); отметка только «Русский»;
+//    пишет хуже (3 из 16 против 10 из 16 у Whisper); «Авто» для языка «Русский»;
 //  - «Русский и английский» (ru-en): Whisper Turbo с языком `ru-en`: ядро выбирает ru или en для
-//    каждой фразы (src-tauri whisper_engine/ru_en.rs); отметки «Русский» и «English»;
-//  - «Английский» (en): Whisper Turbo с языком `en`; отметка только «English»;
-//  - «Русский с английскими терминами» (ru-terms): Whisper Turbo с языком `ru`. Пунктом выбора
-//    больше не показывается, у кого он выбран раньше, остаётся как был;
-//  - «Другой язык» (other): Whisper Turbo с языком из «Дополнительно» («Определять сам», немецкий
-//    и т. д.); отметками не выражается.
+//    каждой фразы (src-tauri whisper_engine/ru_en.rs); «Авто» для языка «Русский и английский»;
+//  - «Английский» (en): Whisper Turbo с языком `en`; «Авто» для English;
+//  - «Русский с английскими терминами» (ru-terms): Whisper Turbo с языком `ru`, то есть ручной
+//    выбор Whisper Turbo при языке «Русский»;
+//  - «Другой язык» (other): Whisper Turbo с языком из «Другой…» («Определять сам», немецкий и т. д.).
 //
 // Вариант не хранится отдельно: он выводится из пары «движок + язык встреч», которые уже хранит
 // оригинал (`transcript_settings` в базе ядра и localStorage `primaryLanguage`). Иначе вариант и
-// движок разошлись бы после ручного выбора в «Дополнительно». Parakeet и любая модель, выбранная
-// вручную, вариантом не считаются: показывается «Выбрано вручную».
+// движок разошлись бы после ручного выбора. Parakeet и Whisper других размеров вариантом не
+// считаются: это ручной выбор модели (lib/speech-choice.ts).
 
 export type SpeechVariant = 'ru' | 'ru-terms' | 'ru-en' | 'en' | 'other';
 export const SPEECH_VARIANTS: readonly SpeechVariant[] = ['ru', 'ru-terms', 'ru-en', 'en', 'other'];
@@ -35,12 +34,13 @@ export const WHISPER_TURBO = 'large-v3-turbo-q5_0';
  */
 export const WHISPER_TURBO_FULL = 'large-v3-turbo';
 export const GIGAAM_PROVIDER = 'gigaam';
+export const PARAKEET_PROVIDER = 'parakeet';
 export const GIGAAM_MODEL = 'gigaam-v3-e2e-rnnt';
 
 /** Модель, которую надо скачать для варианта: движок, имя, размер для подписи (каталог ядра). */
 export interface SpeechModelSpec {
-  engine: 'whisper' | 'gigaam';
-  provider: typeof WHISPER_PROVIDER | typeof GIGAAM_PROVIDER;
+  engine: 'whisper' | 'gigaam' | 'parakeet';
+  provider: typeof WHISPER_PROVIDER | typeof GIGAAM_PROVIDER | typeof PARAKEET_PROVIDER;
   model: string;
   mb: number;
 }
@@ -99,7 +99,7 @@ export function targetOf(variant: SpeechVariant, currentLang: string | null | un
   return { provider: spec.provider, model: spec.model, language };
 }
 
-// ─── «Языки встреч»: отметки «Русский» и «English» ───
+// ─── Язык встреч по умолчанию (отметки до 04.12; вид выбора сменился, правило «Авто» то же) ───
 
 /** Отмеченные языки встреч. Хотя бы один отмечен всегда. */
 export interface MeetingLangs {

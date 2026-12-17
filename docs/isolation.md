@@ -104,8 +104,9 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 | `frontend/src-tauri/src/lib.rs` | `pub mod crash_recovery;` (стр. 43), команда в `generate_handler!` (стр. 713) | Подключение модуля |
 | `frontend/src-tauri/src/audio/recording_saver.rs` | `write_metadata` и `write_transcripts_json` пишут через `fsio::write_atomic` (временный файл, fsync, rename, fsync папки; те же имена `.metadata.json.tmp`, `.transcripts.json.tmp`) | Без fsync после жёсткого выключения мог остаться пустой или обрезанный файл под настоящим именем |
 | `frontend/src-tauri/src/audio/incremental_saver.rs` | Кусок звука 30 с → `CHECKPOINT_SECONDS = 10`; кусок кодируется в `audio_chunk_NNN.mp4.part`, fsync, затем rename | Потеря при сбое до 10 с вместо 30 с; кусок под настоящим именем всегда целый |
+| `frontend/src-tauri/src/audio/checkpoint_merge.rs` (новый), `incremental_saver.rs` (`merge_checkpoints`, `recover_audio_from_checkpoints`), `crash_recovery/media.rs` | Склейка кусков в `audio.mp4` без сдвига времени: каждый кусок декодируется и обрезается по своему edit list, весь звук кодируется один раз (`aac_at` на macOS, запасной `aac`), итог через `audio.mp4.part` и rename. Формат файла и имена прежние, сигнатуры команд те же. 2026-12-05 | Склейка `-c copy` оставляла служебные отсчёты AAC каждого куска внутри файла: +40 мс на кусок 10,2 с (0,39 %), к концу 36-минутной встречи звук отставал от реплик на 8,5 с, а WebKit обрезал конец |
 
-Не менялось: `finalize` (склейка при обычной остановке), `recover_audio_from_checkpoints` и остальные команды оригинала; старое окно «восстановить?» оригинала (IndexedDB) осталось в коде и в Shade не подключено.
+Не менялось (кроме склейки, строка выше): `finalize`, `recover_audio_from_checkpoints` и остальные команды оригинала; старое окно «восстановить?» оригинала (IndexedDB) осталось в коде и в Shade не подключено.
 
 ## 6. Правки ядра: распознавание речи и его настройки
 
@@ -249,3 +250,41 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 
 Замеры на модели идут локально: `docs/dev.md`.
 
+
+## 16. Правки ядра: «Русский и английский» без выдумок, понижение частоты живого VAD
+
+Разрешение владельца 2026-12-04 (задача PR Б): правки в `frontend/src-tauri`. Команды и события Tauri, форматы данных, миграции, ключи хранилищ и запись звука в файл не менялись. Решение и замеры: `docs/case/decisions.md`, «“Русский и английский” без выдумок».
+
+| Файл | Что | Зачем |
+|---|---|---|
+| `src-tauri/src/audio/transcript_quality.rs` | `choose_ru_en` (английский при доле `en` от 0,8, самой вероятности `en` от 0,5 и части от 1 с; при свежей опоре английского как до PR Б: больший из двух), `needs_russian_opinion` (английский отрезок до 6 слов), `EnglishContext` (опора: английская фраза от 7 слов, действует 20 кусков и 5 минут; при опоре правила прежние, второго мнения нет), `latin_share`, `keep_short_english` (без опоры: русский вариант латиницей: английский; кириллицей: русский; одно слово: русский), `part_fate` (речи меньше 250 мс при тексте меньше 6 слов: тишина; средняя вероятность токенов ниже 0,3: неуверенный), `RuEnRules` и `RU_EN_RULES_OVERRIDE` (прежние правила только в замере «до»); `pick_ru_en` осталось для замера | Выдуманные английские реплики не доходят до базы |
+| `src-tauri/src/whisper_engine/ru_en.rs` | `PartSignal`, `ru_en_signal`, `detect_two_step` (узкое окно, кандидат в английский перепроверяется полным окном 30 с), `PlanRun`, `plan` (с флагом опоры) | Узкое окно на коротких кусках встречи тянуло к английскому |
+| `src-tauri/src/whisper_engine/whisper_engine.rs` | `transcribe_ru_en_report` (опора английского общая на движок, `english_context_next_piece`, `english_context_note`; второе мнение по-русски, отсев тишины у части внутри большего куска (`whole_piece`: целый кусок VAD уже признал речью) и неуверенного текста, в журнал только числа), `transcribe_once_full` (средняя вероятность токенов текста), `vad_speech_ms`, `PieceResult`, `RunReport`; открытые сигнатуры прежние | Один путь для живой записи, импорта и «Распознать заново» |
+| `src-tauri/src/audio/vad.rs` | `StreamResampler` (rubato `FftFixedIn`, состояние между вызовами, своя задержка вычитается, выход в пределах ±1), его берёт `ContinuousVadProcessor` при входе не 16 кГц; прежний `resample_to_16k` остался запасным | Прежнее понижение (среднее по 5 отсчётам и линейная интерполяция) пропускало полосу выше 8 кГц: Silero находил на 18 % меньше речи, в тексте были дыры. Задевает только живую запись: импорт и «Распознать заново» подают 16 кГц |
+| `src-tauri/src/whisper_engine/ru_en_bench.rs` (новый, только тесты, `#[ignore]`), `mod.rs` | Замеры PR Б: правила до и после, сигналы языка, окно, VAD, чистка, tiny | Цифры в PR, запуск в `docs/dev.md` |
+| `src-tauri/src/whisper_engine/ru_en_tests.rs` | Случай «одно английское слово»: язык `ru`, слово латиницей на месте; комментарий о тишине | Правило изменилось |
+| `.github/workflows/shade-check.yml` | Комментарий шага VAD | Новые случаи идут в том же шаге |
+
+Отказы: VAD не посчитал речь в части: часть считается речью (тишиной не отбрасывается); русский вариант не распознался или без букв: остаётся английский; понижатель частоты не создался или сбился: запись идёт через прежний (хуже, но без потерь), в журнал; хвост понижателя при остановке не прочитан: последние 21 мс не проверяются на речь, в журнал.
+
+Тесты: `cargo test -p shade --lib -- audio::transcript_quality whisper_engine::ru_en whisper_engine::whisper_engine::tests audio::vad` (идут в CI): выбор языка с запасом и длиной части (`ru_en_choice_needs_margin_and_length`), короткий английский по письменности русского варианта (`short_english_stays_when_russian_decode_is_latin`), кому второе мнение (`russian_opinion_for_short_english`), опора английского (`english_context_lasts_twenty_pieces_and_five_minutes`), тишина и неуверенный текст (`silence_and_unsure_text_are_left_out_doubt_keeps_text`), тишиной судится только часть большего куска (`silence_is_judged_only_inside_a_larger_piece`), понижение частоты без сдвига и потери длины при любых окнах (`live_resampler_keeps_length_and_time`), без наложения частот (`live_resampler_removes_band_above_8khz`), весь звук 48 кГц доходит до Silero, громкий звук принимается (`live_processor_at_48k_keeps_timeline`). На модели: `ru_en_tests` (`docs/dev.md`).
+
+## 17. Правки ядра: надёжность записи
+
+Разрешение владельца 2026-12-10: правки `src-tauri` для задачи «надёжность записи». Форматы данных, миграции и ключи не менялись. Прежние команды и события работают как раньше; добавлены одна команда и семь событий.
+
+| Файл | Что | Зачем |
+|---|---|---|
+| `src-tauri/src/audio/session_watch.rs` (новый) | Чистая логика сторожа записи и счётчика тишины с тестами: кадры источника пропали на 5 с (`SOURCE_STALL_SECS`) - открыть заново, не больше двух раз подряд (`MAX_RECOVERY_ATTEMPTS`); не вышло - «источник потерян»; ни одного кадра ни с одного источника 15 с (`ALL_STALL_SECS`) - остановка; речи нет 10 минут (`IDLE_ASK_SECS`) - вопрос, ещё 5 минут (`IDLE_STOP_AFTER_ASK_SECS`) - остановка. На паузе и во сне Mac счёт стоит | Ни одного состояния «таймер идёт, звук не пишется»; забытая запись не идёт бесконечно |
+| `src-tauri/src/audio/recording_commands.rs` | Один путь старта (`start_session`) вместо двух копий: `recording-starting` уходит сразу, модель грузится параллельно с подготовкой звука, предел старта 30 с (`START_LIMIT`); сторож (`spawn_session_watch`), честная остановка (`request_auto_stop`), повторное открытие микрофона и звука компьютера; `stop_recording` не запускается второй раз, пока идёт первая остановка; журнал времени стадий `[START]` и `[STOP]`; команда `recording_keep_going` | Шаги 2-4 и 6 задачи |
+| `src-tauri/src/audio/recording_state.rs` | Счётчики кадров микрофона и звука компьютера и сегментов речи; `report_error` больше не гасит состояние молча (раньше после ошибки флаг записи оставался поднятым, а звук не шёл), решение об остановке принимает сторож | Причина «запись числилась идущей» |
+| `src-tauri/src/audio/pipeline.rs` | Отметка каждого кадра источника и каждого сегмента речи, отданного на распознавание | Данные для сторожа |
+| `src-tauri/src/audio/incremental_saver.rs` | Счётчик отказов записи куска на диск (`SAVE_FAILURES`); сторож шлёт `recording-save-failing` один раз за запись | Раньше отказ был только в журнале |
+| `src-tauri/src/audio/stream.rs`, `recording_manager.rs` | Вынуть и поставить поток звука компьютера (как уже было у микрофона) | Повторное открытие источника |
+| `src-tauri/src/audio/start_stop_bench.rs` (новый, только замеры, `#[ignore]`) | Загрузка и выгрузка моделей, кадры звука компьютера в тишине, час записи на тишине | Цифры диагноза в PR |
+| `src-tauri/src/audio/mod.rs`, `lib.rs` | Модули и команда в списке | Подключение |
+| `.github/workflows/shade-check.yml` | Шаг `cargo test -p shade --lib -- audio::session_watch` | Таблица случаев в CI |
+
+Новые события ядра: `recording-idle-ask`, `recording-idle-cleared`, `recording-source-lost`, `recording-source-back`, `recording-save-failing`, `recording-auto-stopping`, `recording-auto-stopped`. `recording-error` теперь слушает интерфейс (`frontend/src/shade/lib/use-recording-watch.ts`). После автоостановки ядро шлёт `recording-stop-complete`, как после остановки из трея: встречу сохраняет тот же код.
+
+Замеры идут локально: `docs/dev.md`.

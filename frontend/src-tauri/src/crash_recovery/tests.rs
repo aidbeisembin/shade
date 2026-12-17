@@ -123,6 +123,23 @@ async fn recovers_interrupted_meeting() {
     assert_eq!(report.marked[0].meeting_id, r.meeting_id);
 }
 
+/// Пять минут кусками по 10,2 с, как пишет запись. Склейка той же длины, что звук кусков,
+/// без «duration-mismatch» и с удалением кусков. Сверка берёт длину куска по edit list:
+/// декодер отдаёт кусок с добивкой (+18,7 мс), и на 30 кусках сумма ушла бы за допуск.
+#[tokio::test]
+async fn long_recovery_keeps_length_without_mismatch() {
+    let root = TempDir::new().unwrap();
+    let pool = new_pool(root.path()).await;
+    let folder = interrupted(root.path(), NAME, 30, 10.2, 3);
+    let report = recover_all(&pool, root.path(), &opts()).await;
+    let r = &report.recovered[0];
+    assert!(!r.partial, "{:?}", r.reasons);
+    let d = r.duration_seconds.unwrap();
+    // итог декодируется с добивкой последнего кадра, не больше 2048 отсчётов (43 мс) на файл
+    assert!(d >= 306.0 - 1e-3 && d < 306.0 + 0.043, "длительность {d} вместо 306");
+    assert!(!folder.join(".checkpoints").exists());
+}
+
 #[tokio::test]
 async fn rerun_after_recovery_creates_nothing() {
     let root = TempDir::new().unwrap();
@@ -353,13 +370,15 @@ async fn two_interrupted_sessions_are_recovered_separately() {
 // ---------------------------------------------------------------------------
 // Отказы: склейка, диск, база
 
-fn fake_ffmpeg(dir: &Path, concat_message: &str) -> PathBuf {
+/// ffmpeg, у которого обрывается только склейка: запуск кодировщика итога (вход `pipe:0`)
+/// оставляет обрубок и падает с `merge_message`. Проверка и декодирование кусков настоящие.
+fn fake_ffmpeg(dir: &Path, merge_message: &str) -> PathBuf {
     let script = dir.join("ffmpeg-fake.sh");
     fs::write(
         &script,
         format!(
-            "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = concat ]; then\n    eval out=\\${{$#}}\n    head -c 4000 /dev/zero > \"$out\"\n    echo \"{}\" >&2\n    exit 1\n  fi\ndone\nexec \"{}\" \"$@\"\n",
-            concat_message,
+            "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = pipe:0 ]; then\n    eval out=\\${{$#}}\n    head -c 4000 /dev/zero > \"$out\"\n    echo \"{}\" >&2\n    exit 1\n  fi\ndone\nexec \"{}\" \"$@\"\n",
+            merge_message,
             ffmpeg().display()
         ),
     )

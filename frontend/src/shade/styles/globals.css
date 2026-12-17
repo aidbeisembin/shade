@@ -74,6 +74,13 @@
     --muted: 60 8% 95%;
     /* Подписи: #4D4D4D, 8,4:1 на белой плитке (было #666, 5,7:1) ради читаемости мелкого текста */
     --muted-foreground: 0 0% 30%;
+    /* Выключенный пункт (текст и кружок) и рамка невыбранного кружка: свои тона, а не прозрачность
+       (в тёмной теме 50 % от подписи давали Lc 21). Метка у строки («Рекомендуем»): своя заливка и текст.
+       Пары и пороги в scripts/check-contrast.mjs (чистка настроек 04.12.2026) */
+    --text-off: 0 0% 55%;
+    --control-edge: 0 0% 62%;
+    --badge: 72 55% 88%;
+    --badge-ink: 72 100% 18%;
 
     --accent: 60 8% 95%;
     --accent-foreground: 0 0% 7%;
@@ -156,8 +163,12 @@
     --secondary: 0 0% 13%;
     --secondary-foreground: 0 0% 100%;
     --muted: 0 0% 13%;
-    /* Подписи: #B3B3B3, около 9:1 на почти чёрной плитке */
-    --muted-foreground: 0 0% 70%;
+    /* Подписи: #B8B8B8; было 70 %, на вложенной поверхности Lc 58,9 (порог 60) */
+    --muted-foreground: 0 0% 72%;
+    --text-off: 0 0% 60%;
+    --control-edge: 0 0% 50%;
+    --badge: 70 40% 16%;
+    --badge-ink: 70 94% 73%;
 
     --accent: 0 0% 13%;
     --accent-foreground: 0 0% 100%;
@@ -244,9 +255,11 @@
   transition: transform var(--notice-move) var(--ease-standard);
 }
 
-/* Прокрутка обрезала бы тени карточек: у списка поле 24 px под тень, внешним полем назад */
+/* Прокрутка обрезала бы тени карточек: у списка поле 24 px под тень, внешним полем назад.
+   Сверху место карточки обновления (--shade-top-reserve, TopNotice): угол не поднимается выше
+   неё даже раскрытым, обе видны и друг друга не закрывают. */
 .shade-corner-list {
-  max-height: calc(100vh - var(--shade-stack-bottom, 28px) - var(--shade-stack-lift, 0px) + 32px);
+  max-height: calc(100vh - var(--shade-stack-bottom, 28px) - var(--shade-stack-lift, 0px) + 32px - var(--shade-top-reserve, 0px));
   margin: -24px;
   padding: 24px;
   overflow-y: auto;
@@ -260,9 +273,10 @@
 
 /* Узкий угол (сбоку от кнопки записи меньше 500 px, lib/notice-stack.ts): заголовок и подпись
    в одну строку на всю ширину, действие второй строкой под текстом, крестик справа сверху.
-   Порог - CORNER_WIDTH: шире все строки с кнопкой помещаются в одну. */
+   Порог - CORNER_WIDTH: шире все строки с кнопкой помещаются в одну. Так же карточка сверху
+   (.shade-top, тот же контейнер): в окне 640 она 464 px. */
 @container shade-corner (max-width: 499px) {
-  .shade-corner [data-shade-notice]:has(> .shade-notice-actions) {
+  :is(.shade-corner, .shade-top) [data-shade-notice]:has(> .shade-notice-actions) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
@@ -270,23 +284,23 @@
       '. actions actions';
     row-gap: 12px;
   }
-  .shade-corner [data-shade-notice] > .shade-notice-mark {
+  :is(.shade-corner, .shade-top) [data-shade-notice] > .shade-notice-mark {
     grid-area: mark;
   }
-  .shade-corner [data-shade-notice] > .shade-notice-text {
+  :is(.shade-corner, .shade-top) [data-shade-notice] > .shade-notice-text {
     grid-area: text;
   }
-  .shade-corner [data-shade-notice] > .shade-notice-actions {
+  :is(.shade-corner, .shade-top) [data-shade-notice] > .shade-notice-actions {
     grid-area: actions;
     justify-self: start;
   }
-  .shade-corner [data-shade-notice] > .shade-notice-close {
+  :is(.shade-corner, .shade-top) [data-shade-notice] > .shade-notice-close {
     grid-area: close;
   }
 }
 
-/* Пока открыт диалог, угол ждёт под его затемнением, а не ложится поверх окна */
-body:has(.shade-dialog-overlay) .shade-corner {
+/* Пока открыт диалог, угол и карточка сверху ждут под его затемнением, а не ложатся поверх окна */
+body:has(.shade-dialog-overlay) :is(.shade-corner, .shade-top) {
   z-index: 40;
 }
 
@@ -375,6 +389,55 @@ body:has(.shade-dialog-overlay) .shade-corner {
   }
   .shade-corner-item[data-leaving] {
     filter: none;
+    transform: none;
+  }
+}
+
+/* Карточка обновления сверху по центру окна (components/TopNotice.tsx, решение владельца
+   10.12.2026, docs/ui/notifications.md). Ширина как topNoticeLayout в lib/notice-stack.ts: не
+   шире 500 px и по бокам не ближе 88 px к краю окна (колонка 72 px со светофором + 16). Выезжает
+   сверху вниз 220 мс с замедлением в конце, уходит вверх 200 мс с ускорением; без размытия
+   (подложка стекла не мигает). Тот же контейнер, что у угла: уже 500 px действие под текстом. */
+.shade-top {
+  container: shade-corner / inline-size;
+  top: 12px;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: min(500px, calc(100vw - 176px));
+}
+
+.shade-top-item {
+  animation: shade-top-in 220ms var(--ease-in-notice);
+  transition:
+    opacity 200ms var(--ease-out-notice),
+    transform 200ms var(--ease-out-notice);
+}
+
+.shade-top-item[data-leaving] {
+  opacity: 0;
+  transform: translateY(calc(-100% - 12px));
+  animation: none;
+}
+
+@keyframes shade-top-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-100% - 12px));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Меньше движения: без сдвига, только прозрачность */
+@media (prefers-reduced-motion: reduce) {
+  .shade-top-item {
+    animation: shade-fade-in 0.15s ease-out;
+    transition: opacity 0.15s ease-out;
+  }
+  .shade-top-item[data-leaving] {
     transform: none;
   }
 }
@@ -2101,4 +2164,22 @@ main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
    ведёт пружина движка, без перехода CSS. */
 .shade-star-fill {
   clip-path: inset(0 calc((1 - var(--shade-star-fill, 0)) * 100%) 0 0);
+}
+
+/* Настройки (components/settings/kit.tsx): метка, кружок выбора, выключенный текст */
+.shade-badge {
+  background: hsl(var(--badge));
+  color: hsl(var(--badge-ink));
+}
+.shade-radio {
+  border-color: hsl(var(--control-edge));
+}
+.shade-radio.shade-radio-on {
+  border-color: hsl(var(--primary-edge));
+}
+.shade-radio.shade-radio-off {
+  border-color: hsl(var(--text-off));
+}
+.shade-text-off {
+  color: hsl(var(--text-off));
 }

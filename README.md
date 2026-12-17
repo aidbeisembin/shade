@@ -40,7 +40,7 @@
 
 ## Privacy
 
-Recordings, transcripts and summaries are stored only on your Mac and are never uploaded. Something leaves your computer only when you choose it: a cloud summary provider you set up, or feedback you send. Shade also sends anonymous usage stats: app start, recording start and summary ready, with no audio, text or meeting titles; you can turn this off in Settings. Details: [PRIVACY_POLICY.md](PRIVACY_POLICY.md).
+Recordings, transcripts and summaries are stored only on your Mac and are never uploaded. Something leaves your computer only when you choose it: a cloud summary provider you set up, or feedback you send. Shade also sends anonymous usage stats: app start, recording start, summary ready and summary failed (with the kind of error only), with no audio, text or meeting titles; you can turn this off in Settings. Details: [PRIVACY_POLICY.md](PRIVACY_POLICY.md).
 
 - App data: `~/Library/Application Support/com.aidbeisembin.shade/`
 - Recordings: `~/Movies/Shade`, with the trash inside

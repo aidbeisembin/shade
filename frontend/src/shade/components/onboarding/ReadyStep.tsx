@@ -1,4 +1,4 @@
-// Шаг 3 «Почти готово»: отметки «Языки встреч» (по ним вариант и модель) и прогресс модели
+// Шаг 3 «Почти готово»: язык встреч одним выбором (по нему «Авто» выбирает модель, lib/speech-choice.ts) и прогресс модели
 // распознавания; «Открыть Shade» активна, как только она скачана. Модель для итогов докачивается в фоне (тост DownloadProgressToastProvider
 // появится уже в приложении). Ошибка загрузки: понятный текст и «Повторить».
 'use client';
@@ -12,8 +12,9 @@ import { formatNumber } from '@/shade/lib/format';
 import { HINT_CLASS, TITLE_CLASS, mainButtonClass } from './ui';
 import { useLang } from '@/shade/lib/lang';
 import { UserSound } from '@/shade/components/icons';
-import { LangMarks, VARIANT_ABOUT } from '@/shade/components/SpeechVariantSelect';
-import { langsOfVariant, modelOf, variantOfLangs, type SpeechVariant } from '@/shade/lib/speech-variant';
+import { LangOptions } from '@/shade/components/SpeechChoice';
+import { autoVariant, codeOfKind, langKind } from '@/shade/lib/speech-choice';
+import { targetOf, type SpeechVariant } from '@/shade/lib/speech-variant';
 
 export interface SpeechModelState {
   ready: boolean;
@@ -60,10 +61,12 @@ export function ReadyStep({
 
       <div className="mt-6">
         <span className="mb-2 block pl-4 text-[15px] font-semibold leading-6">{t('meetingLangsTitle')}</span>
-        <LangMarks value={langsOfVariant(variant)} disabled={busy} onChange={(langs) => onVariant(variantOfLangs(langs))} label={t('meetingLangsTitle')} />
-        <span className="mt-2 block pl-4 text-pretty text-[13px] leading-5 text-muted-foreground">
-          {tf(VARIANT_ABOUT[variant], { mb: modelOf(variant).mb, name: '' })}
-        </span>
+        <LangOptions
+          value={langKind(targetOf(variant, null).language)}
+          disabled={busy}
+          onChange={(kind) => onVariant(autoVariant(codeOfKind(kind, null)))}
+          label={t('meetingLangsTitle')}
+        />
       </div>
 
       <div className="mt-4 rounded-nested bg-muted py-4 pl-4 pr-3">

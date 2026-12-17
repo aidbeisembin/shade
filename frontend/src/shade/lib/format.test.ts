@@ -91,9 +91,17 @@ describe('даты', () => {
 describe('названия встреч', () => {
   const now = new Date(2026, 10, 16, 12, 0);
   test('автоназвание становится датой на текущем языке', () => {
-    expect(displayTitle('Meeting 02_11_26_21_34_11', now)).toBe('Встреча 2 ноября, 21:34');
+    expect(displayTitle('Meeting 02_11_26_21_34_11', now)).toBe('Встреча 2 нояб, 21:34');
+    expect(displayTitle('Meeting 10_12_26_14_30_05', now)).toBe('Встреча 10 дек, 14:30');
+    expect(displayTitle('Meeting 09_05_26_09_05_00', now)).toBe('Встреча 9 мая, 09:05');
     setLang('en');
-    expect(n(displayTitle('Meeting 02_11_26_21_34_11', now))).toBe('Meeting on November 2, 9:34 PM');
+    expect(n(displayTitle('Meeting 02_11_26_21_34_11', now))).toBe('Meeting, Nov 2, 9:34 PM');
+    expect(n(displayTitle('Meeting 10_12_26_14_30_05', now))).toBe('Meeting, Dec 10, 2:30 PM');
+  });
+  test('прошлый год: с годом, без «г.» и без точки после месяца', () => {
+    expect(displayTitle('Meeting 10_12_25_14_30_05', now)).toBe('Встреча 10 дек 2025, 14:30');
+    setLang('en');
+    expect(n(displayTitle('Meeting 10_12_25_14_30_05', now))).toBe('Meeting, Dec 10, 2025, 2:30 PM');
   });
   test('подпись под заголовком «Встреча сохранена»: без слова «Встреча», оно уже в заголовке', () => {
     expect(displayTitleBrief('Meeting 02_11_26_21_34_11', now)).toBe('2 ноября, 21:34');

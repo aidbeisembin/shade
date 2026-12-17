@@ -75,8 +75,29 @@ describe('отправка событий', () => {
     });
   });
 
-  test('событий ровно три', () => {
-    expect([...STATS_EVENTS]).toEqual(['app_started', 'app_recording_started', 'app_summary_ready']);
+  test('событий ровно четыре', () => {
+    expect([...STATS_EVENTS]).toEqual(['app_started', 'app_recording_started', 'app_summary_ready', 'app_summary_failed']);
+  });
+
+  test('отказ итогов: только класс из списка, сырая строка ядра не уходит', () => {
+    const { d } = deps();
+    expect(statsBody('app_summary_failed', '0.5.0', d, { cls: 'offline' }).props).toEqual({ macos: '14.5', cls: 'offline' });
+    const raw = 'Model file not found: /Users/anna/x.gguf' as never;
+    expect(statsBody('app_summary_failed', '0.5.0', d, { cls: raw }).props).toEqual({ macos: '14.5', cls: 'unknown' });
+    // у других событий класса нет
+    expect(statsBody('app_summary_ready', '0.5.0', d, { cls: 'offline' }).props).toEqual({ macos: '14.5' });
+  });
+
+  test('отказ итогов при выключенной статистике не уходит', async () => {
+    const { d, calls } = deps({ enabled: () => false });
+    expect(await sendStat('app_summary_failed', d, { cls: 'timeout' })).toBe('off');
+    expect(calls).toHaveLength(0);
+  });
+
+  test('версия macOS от ядра важнее строки браузера', async () => {
+    const { d, calls } = deps({ macosVersion: async () => '15.3.1' });
+    await sendStat('app_started', d);
+    expect(JSON.parse(String(calls[0].init.body)).props.macos).toBe('15.3.1');
   });
 });
 

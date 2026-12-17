@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::sync::mpsc;
@@ -127,6 +127,14 @@ pub struct RecordingState {
     // so fetch_max keeps the loudest buffer between two reads.
     mic_level_bits: AtomicU32,
     system_level_bits: AtomicU32,
+
+    // Сторож записи (session_watch.rs): сколько буферов пришло с каждого источника и
+    // сколько кусков речи детектор отдал на распознавание. Только растут.
+    mic_frames: AtomicU64,
+    system_frames: AtomicU64,
+    speech_marks: AtomicU64,
+    /// Человек ответил «Продолжить» на вопрос о тишине: сторож обнулит счёт на следующем тике.
+    keep_going: AtomicBool,
 }
 
 impl RecordingState {
@@ -148,6 +156,10 @@ impl RecordingState {
             total_pause_duration: Mutex::new(std::time::Duration::ZERO),
             mic_level_bits: AtomicU32::new(0),
             system_level_bits: AtomicU32::new(0),
+            mic_frames: AtomicU64::new(0),
+            system_frames: AtomicU64::new(0),
+            speech_marks: AtomicU64::new(0),
+            keep_going: AtomicBool::new(false),
         })
     }
 
@@ -170,6 +182,39 @@ impl RecordingState {
             f32::from_bits(self.mic_level_bits.swap(0, Ordering::Relaxed)),
             f32::from_bits(self.system_level_bits.swap(0, Ordering::Relaxed)),
         )
+    }
+
+    /// Буфер пришёл с устройства (и на паузе тоже: считается жизнь потока, а не запись).
+    /// Из обратного вызова захвата: без блокировок.
+    pub fn note_frame(&self, device_type: &DeviceType) {
+        match device_type {
+            DeviceType::Microphone => self.mic_frames.fetch_add(1, Ordering::Relaxed),
+            DeviceType::System => self.system_frames.fetch_add(1, Ordering::Relaxed),
+        };
+    }
+
+    /// Детектор отдал кусок речи на распознавание.
+    pub fn note_speech(&self) {
+        self.speech_marks.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Счётчики для сторожа: (кадры микрофона, кадры звука компьютера, куски речи).
+    pub fn watch_counters(&self) -> (u64, u64, u64) {
+        (
+            self.mic_frames.load(Ordering::Relaxed),
+            self.system_frames.load(Ordering::Relaxed),
+            self.speech_marks.load(Ordering::Relaxed),
+        )
+    }
+
+    /// «Продолжить» на вопрос о тишине.
+    pub fn request_keep_going(&self) {
+        self.keep_going.store(true, Ordering::SeqCst);
+    }
+
+    /// Забрать ответ «Продолжить» (один раз).
+    pub fn take_keep_going(&self) -> bool {
+        self.keep_going.swap(false, Ordering::SeqCst)
     }
 
     // Recording control
@@ -292,23 +337,22 @@ impl RecordingState {
         *self.error_callback.lock().unwrap() = Some(Box::new(callback));
     }
 
+    /// Ошибка потока или конвейера. Запись здесь НЕ останавливается (Shade, «надёжность
+    /// записи»): раньше состояние гасилось молча, а общий флаг записи, файлы и интерфейс
+    /// оставались «идёт запись». Теперь решение одно и снаружи: обратный вызов получает
+    /// ошибку, `recording_commands.rs` делает честную остановку с сохранением (неустранимая
+    /// ошибка) или ждёт сторожа (`session_watch.rs`), который вернёт источник либо остановит.
     pub fn report_error(&self, error: AudioError) {
         let count = self.error_count.fetch_add(1, Ordering::SeqCst) + 1;
-
-        // Track recoverable vs non-recoverable errors separately
+        // Мёртвый поток шлёт ошибку на каждый буфер: в журнал идут первые и каждая сотая
+        let loud = count <= 5 || count % 100 == 0;
         if error.is_recoverable() {
             let recoverable_count = self.recoverable_error_count.fetch_add(1, Ordering::SeqCst) + 1;
-            log::warn!("Recoverable audio error ({}): {:?}", recoverable_count, error);
-
-            // Allow more recoverable errors before stopping
-            if recoverable_count >= 10 {
-                log::error!("Too many recoverable errors ({}), stopping recording", recoverable_count);
-                self.stop_recording();
+            if loud {
+                log::warn!("Recoverable audio error ({}, total {}): {:?}", recoverable_count, count, error);
             }
-        } else {
-            log::error!("Non-recoverable audio error: {:?}", error);
-            // Stop immediately for non-recoverable errors
-            self.stop_recording();
+        } else if loud {
+            log::error!("Non-recoverable audio error (total {}): {:?}", count, error);
         }
 
         *self.last_error.lock().unwrap() = Some(error.clone());
@@ -316,12 +360,6 @@ impl RecordingState {
         // Call error callback if set
         if let Some(callback) = self.error_callback.lock().unwrap().as_ref() {
             callback(&error);
-        }
-
-        // Fallback: stop recording after too many total errors
-        if count >= 15 {
-            log::error!("Too many total audio errors ({}), stopping recording", count);
-            self.stop_recording();
         }
     }
 
@@ -433,6 +471,10 @@ impl Default for RecordingState {
             total_pause_duration: Mutex::new(std::time::Duration::ZERO),
             mic_level_bits: AtomicU32::new(0),
             system_level_bits: AtomicU32::new(0),
+            mic_frames: AtomicU64::new(0),
+            system_frames: AtomicU64::new(0),
+            speech_marks: AtomicU64::new(0),
+            keep_going: AtomicBool::new(false),
         }
     }
 }

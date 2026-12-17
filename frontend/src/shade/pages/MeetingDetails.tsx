@@ -13,7 +13,6 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   CaretDown,
-  DotsThree,
   FolderOpen,
   Sparkle,
   Trash,
@@ -58,12 +57,16 @@ import { t, tf, type StringKey } from '@/shade/strings';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { usePermissionCheck } from '@/hooks/usePermissionCheck';
 import { RerecognizeDialog } from '@/shade/components/RerecognizeDialog';
+import { ModelWaitCard, SummaryErrorCard } from '@/shade/components/SummaryCards';
+import { fallsBackToLocal } from '@/shade/lib/summary-error';
+import { summaryPreview } from '@/shade/lib/summary-preview';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/shade/components/ui/dropdown-menu';
 import { useLang } from '@/shade/lib/lang';
 import { recoveredLabel, useRecoveredMark } from '@/shade/lib/crash-recovery';
+import { autoStopLine, readAutoStop } from '@/shade/lib/recording-watch';
 import { useFeedbackOffer } from '@/shade/lib/feedback/store';
 import { TRANSCRIPT_REPLACED_EVENT } from '@/shade/lib/english-heard-app';
-import { ArrowClockwise, ArrowCounterClockwise, CheckIcon, MicrophoneSlash } from '@/shade/components/icons';
+import { ArrowClockwise, ArrowCounterClockwise, CheckIcon, DotsThreeIcon, MicrophoneSlash } from '@/shade/components/icons';
 
 // Колонка текста: строки реплик не длиннее 760 px, дальше читать тяжело
 const MEASURE = 'max-w-[760px]';
@@ -244,8 +247,11 @@ function SummaryBlock({
   summary,
   title,
   onRetry,
+  onModelRetry,
 }: {
   summary: SummaryState;
+  /** «Повторить» загрузку модели итогов после того, как сами повторы не помогли. */
+  onModelRetry: () => void;
   /** Название в шапке: заголовок итогов, который его повторяет, не показывается. */
   title: string;
   /** «Повторить» после ошибки итогов; нет у короткой встречи и во время записи. Готовые итоги заново не делаются: кнопки «Сделать заново» нет (решение владельца 2026-11-17). */
@@ -287,8 +293,10 @@ function SummaryBlock({
     );
   }
 
+  if (summary.kind === 'model') return <ModelWaitCard wait={summary.wait} onRetry={onModelRetry} />;
+
   if (summary.kind === 'failed') {
-    return <ErrorAlert title={t('summaryFailed')} error={summary.error} onRetry={onRetry} />;
+    return <SummaryErrorCard failure={summary.error} onRetry={onRetry} />;
   }
 
   if (summary.kind !== 'ready') return null;
@@ -486,9 +494,12 @@ function MeetingDetailsContent() {
   const { meetings, setMeetings, refetchMeetings } = useSidebar();
   // «Подвести итоги» (и «Повторить» после ошибки): когда итоги будут готовы, название создаётся вместе
   // с ними, если его не задал человек (title-service.ts). Следим по ядру, страница может быть уже закрыта
-  const generate = () => {
-    void m.generateSummary();
-    if (meetingId) void titler.watchSummary(meetingId);
+  // Следить начинаем, когда ядро приняло запуск: иначе наблюдатель увидел бы прошлый отказ как новый
+  // local: «Повторить» после отказа облака (нет ключа, нет сети и подобное) сразу делает итоги моделью на Mac
+  const generate = (opts: { local?: boolean } = {}) => {
+    void m.generateSummary(() => {
+      if (meetingId) void titler.watchSummary(meetingId);
+    }, opts);
   };
   // Название придумано в фоне: страница показывает его сразу
   const setTitle = m.setTitle;
@@ -603,11 +614,14 @@ function MeetingDetailsContent() {
   // Дата всегда в мете: у названия-темы её иначе нет, а когда название придумывается позже, мета не прыгает
   const date = formatDateTime(meta.created_at);
   const duration = formatDuration(m.duration);
+  const autoStopped = readAutoStop(meta.folder_path);
   // Мета подписью и значением: дата, длительность, реплики
   const facts = [
     date && { label: t('metaDate'), value: date },
     duration && { label: t('metaDuration'), value: duration },
     recovered && { label: t('metaRecording'), value: recoveredLabel(recovered) },
+    // Запись остановил сторож (15 минут тишины, пропал звук): recording-watch.ts
+    autoStopped && { label: t('metaRecording'), value: autoStopLine(autoStopped) },
     { label: t('metaReplies'), value: formatNumber(m.hasMore ? m.total : visible.length) },
   ].filter(Boolean) as Array<{ label: string; value: string }>;
   const summaryReady = m.summary.kind === 'ready' ? m.summary.markdown : null;
@@ -621,10 +635,12 @@ function MeetingDetailsContent() {
   const canRetranscribe = Boolean(meta.folder_path) && !isRecording;
   const enoughText = m.hasMore || countWords(m.segments.map((x) => x.text).join(' ')) >= MIN_SUMMARY_WORDS;
   const canSummarize = !empty && enoughText && !isRecording;
-  const showSummary = !empty && (m.summary.kind === 'ready' || m.summary.kind === 'processing' || (m.summary.kind === 'failed' && canSummarize));
+  // Снимки карточек на заглушках: ?summaryError=<класс> или ?summaryModel=missing|downloading|failed (lib/summary-preview.ts)
+  const summary = summaryPreview(params) ?? m.summary;
+  const showSummary = !empty && (summary.kind === 'ready' || summary.kind === 'processing' || summary.kind === 'model' || (summary.kind === 'failed' && canSummarize));
   // «Подвести итоги» в шапке, только пока итогов нет: ход генерации, ошибка
   // и «Повторить» показываются в блоке итогов над транскриптом
-  const showGenerate = canSummarize && m.summary.kind === 'empty';
+  const showGenerate = canSummarize && summary.kind === 'empty';
 
   const rename = async (title: string) => {
     await renameMeeting(meta.id, title);
@@ -654,7 +670,7 @@ function MeetingDetailsContent() {
     <>
       {showGenerate && (
         // 56 px, нейтральная: итоги не главный акцент экрана
-        <Button variant="secondary" size="main" onClick={generate}>
+        <Button variant="secondary" size="main" onClick={() => generate()}>
           <Sparkle />
           {t('generateSummary')}
         </Button>
@@ -677,8 +693,8 @@ function MeetingDetailsContent() {
           <Tooltip>
             <TooltipTrigger asChild>
               <DropdownMenuTrigger asChild>
-                <Button variant="secondary" size="icon" className="size-14 [&_svg]:size-6" aria-label={t('rerecMenu')}>
-                  <DotsThree />
+                <Button variant="secondary" size="icon" className="size-14 [&_svg]:size-5" aria-label={t('rerecMenu')}>
+                  <DotsThreeIcon />
                 </Button>
               </DropdownMenuTrigger>
             </TooltipTrigger>
@@ -723,7 +739,14 @@ function MeetingDetailsContent() {
         />
       ) : (
         <>
-          {showSummary && <SummaryBlock summary={m.summary} title={shownTitle} onRetry={canSummarize ? generate : undefined} />}
+          {showSummary && (
+            <SummaryBlock
+              summary={summary}
+              title={shownTitle}
+              onRetry={canSummarize ? () => generate({ local: summary.kind === 'failed' && fallsBackToLocal(summary.error.cls) }) : undefined}
+              onModelRetry={m.downloadModel}
+            />
+          )}
           {/* Транскрипт отдельной плиткой одним текстовым потоком, колонка до 760 px */}
           {/* Пока ИИ готовит итоги, по нижнему краю транскрипта свечение «думает» (VoiceGlow);
               запас снизу на высоту свечения, чтобы последняя реплика была над ним */}
@@ -766,7 +789,7 @@ function MeetingDetailsContent() {
             if (retranscribeOpen.current) reloadAfterRerec.current = true;
             else void m.retry();
           }}
-          onUpdateSummary={generate}
+          onUpdateSummary={() => generate()}
         />
       )}
     </Page>

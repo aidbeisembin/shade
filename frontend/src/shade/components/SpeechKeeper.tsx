@@ -13,6 +13,8 @@
 //     Не скачалась: английский не проверяется, запись и текст GigaAM идут как раньше.
 //  5. Перевод с Parakeet первого запуска (lib/parakeet-migration.ts): вместо предложения GigaAM
 //     модель по языку интерфейса качается в фоне, потом одна карточка «Распознавание обновлено».
+//  6. Ручная модель из «Другие модели», которая качается (lib/speech-choice-app.ts): когда скачана,
+//     записывает её. До этого распознаёт прежняя.
 
 import { useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -27,6 +29,8 @@ import { ensureSpeechModel, saveSpeechModel, useSpeechModel } from '@/shade/lib/
 import { GUARD_SPEC, setEnglishEnv } from '@/shade/lib/english-heard';
 import { previewEnglishCard } from '@/shade/lib/english-heard-app';
 import { chooseVariant, clearPending, isStale, pendingModel, readPending, targetForPending, usePendingVariant } from '@/shade/lib/speech-switch';
+import { settleManual, useManualPending } from '@/shade/lib/speech-choice-app';
+import { previewConflictCard, useSpeechChoice } from '@/shade/components/SpeechChoice';
 import { isFirstRunParakeet, migrateFromParakeet, readMigrationMark } from '@/shade/lib/parakeet-migration';
 import { migrationDeps, previewMigrationCard } from '@/shade/lib/parakeet-migration-app';
 import {
@@ -118,6 +122,19 @@ export function SpeechKeeper() {
         applying.current = false;
       });
   }, [pending, model.state.ready, transcriptModelConfig, setTranscriptModelConfig, setSelectedLanguage]);
+
+  // 6. Ручная модель докачалась: записать (или снять, если движок сменили иначе)
+  const manual = useManualPending();
+  const manualModel = useSpeechModel(manual?.spec ?? WHISPER_TURBO_SPEC);
+  const { deps: choiceDeps } = useSpeechChoice();
+  useEffect(() => {
+    if (!manual || !transcriptModelConfig) return;
+    void settleManual(currentRef.current, manualModel.state.ready, choiceDeps).then((result) => {
+      if (result === 'applied') shadeToast.success(tf('variantSwitched', { name: engineName(manual.spec.provider, manual.spec.model) }));
+      else if (result === 'failed') shadeToast.error(t('engineSwitchFailed'));
+      else if (result === 'stale') log(`ручная модель ${manual.spec.model} снята: движок сменили иначе`);
+    });
+  }, [manual, manualModel.state.ready, transcriptModelConfig, choiceDeps]);
 
   // 2. Замена GigaAM на эту запись
   useEffect(() => {
@@ -213,6 +230,7 @@ export function SpeechKeeper() {
     const timer = window.setTimeout(() => {
       previewEnglishCard();
       previewMigrationCard();
+      previewConflictCard();
     }, OFFER_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, []);

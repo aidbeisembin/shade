@@ -68,6 +68,44 @@ export function cornerLayout(columnRight: number, columnWidth: number, rights: n
   return { width: full, lift: true };
 }
 
+// --- карточка обновления сверху по центру окна (TopNotice, решение владельца 10.12.2026) --------
+
+/** Левая колонка окна с кнопками окна macOS (светофор) и сайдбаром, px (docs/ui/frame.md). */
+export const WINDOW_RAIL = 72;
+/** Отступ карточки сверху: на высоте кнопок окна, но рядом с ними, а не поверх. */
+export const TOP_OFFSET = 12;
+
+/**
+ * Ширина и левый край карточки сверху (чистая функция для теста). По центру окна; по бокам не
+ * ближе WINDOW_RAIL + TOAST_EDGE к краю, чтобы не лечь на светофор слева и оставаться по центру;
+ * не шире CORNER_WIDTH. Окно 640 (минимум): 464 px, действие под текстом (как узкий угол).
+ */
+export function topNoticeLayout(viewportWidth: number): { width: number; left: number } {
+  const side = WINDOW_RAIL + TOAST_EDGE;
+  const width = Math.max(0, Math.min(CORNER_WIDTH, viewportWidth - 2 * side));
+  return { width, left: Math.round((viewportWidth - width) / 2) };
+}
+
+/**
+ * Список угла (.shade-corner-list в globals.css) по своему правилу заходит на 8 px выше, чем его
+ * max-height: «+ 32px» при поле 24 px под тень. Видимый верх угла = резерв минус это.
+ */
+export const CORNER_LIST_OVERHANG = 8;
+
+/**
+ * Сколько места сверху держит карточка обновления (--shade-top-reserve, вычитается из max-height
+ * списка угла): угол не поднимается выше её низа плюс STACK_GAP, даже раскрытый, и друг друга
+ * они не закрывают. Нет карточки: 0.
+ */
+export function topReserve(cardHeight: number): number {
+  return cardHeight > 0 ? TOP_OFFSET + Math.ceil(cardHeight) + STACK_GAP + CORNER_LIST_OVERHANG : 0;
+}
+
+/** Самый высокий видимый край угла (y от верха окна) при резерве сверху: для теста «не закрывают друг друга». */
+export function cornerVisibleTop(reserve: number): number {
+  return reserve - CORNER_LIST_OVERHANG;
+}
+
 const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const VARS = ['--shade-stack-right', '--shade-stack-w', '--shade-stack-bottom', '--shade-toast-w', '--shade-stack-lift'] as const;

@@ -1,6 +1,6 @@
 // Ширина угла и когда он поднимается над доком записи: bun test src/shade (pnpm test).
 import { describe, expect, test } from 'bun:test';
-import { CORNER_MIN, CORNER_WIDTH, cornerLayout, SIDE_GAP, TOAST_EDGE } from './notice-stack';
+import { CORNER_MIN, CORNER_WIDTH, cornerLayout, cornerVisibleTop, SIDE_GAP, STACK_GAP, TOAST_EDGE, TOP_OFFSET, topNoticeLayout, topReserve, WINDOW_RAIL } from './notice-stack';
 
 // Колонка 0..R, свободное место справа от содержимого дока: R - 16 - (right + 24)
 const R = 1200;
@@ -47,5 +47,38 @@ describe('cornerLayout: в углу, до места сбоку от дока; �
   });
   test('свободное место дробное: ширина целая, вниз', () => {
     expect(cornerLayout(R, R, [rightFor(420.6)]).width).toBe(420);
+  });
+});
+
+// Карточка обновления сверху по центру окна (TopNotice, решение владельца 10.12.2026)
+describe('topNoticeLayout: сверху по центру, мимо светофора', () => {
+  // Светофор в колонке 72 px слева (docs/ui/frame.md), кнопка записи внизу по центру колонки
+  const DOCK_TOP_FROM_BOTTOM = 28 + 104; // низ дока 28 px, кнопка с ореолом 104 px
+  const CARD_H_NARROW = 124; // узкая карточка: строка текста и строка действия (16 + 40 + 12 + 40 + 16)
+  test('минимальная ширина 640: 464 px, левый край правее колонки со светофором, по центру', () => {
+    const r = topNoticeLayout(640);
+    expect(r.width).toBe(464);
+    expect(r.left).toBeGreaterThanOrEqual(WINDOW_RAIL + TOAST_EDGE);
+    expect(r.left + r.width).toBeLessThanOrEqual(640 - (WINDOW_RAIL + TOAST_EDGE));
+    expect(r.left * 2 + r.width).toBe(640);
+  });
+  test('окно 1100 и шире: 500 px по центру окна', () => {
+    for (const vw of [1100, 1300, 1920]) {
+      const r = topNoticeLayout(vw);
+      expect(r.width).toBe(CORNER_WIDTH);
+      expect(Math.abs(r.left * 2 + r.width - vw)).toBeLessThanOrEqual(1);
+    }
+  });
+  test('высота 520 (минимум): карточка далеко над кнопкой записи', () => {
+    const cardBottom = TOP_OFFSET + CARD_H_NARROW;
+    expect(cardBottom + STACK_GAP).toBeLessThan(520 - DOCK_TOP_FROM_BOTTOM);
+  });
+  test('вместе с углом: угол даже раскрытый не выше низа карточки с зазором', () => {
+    for (const h of [72, CARD_H_NARROW]) {
+      expect(cornerVisibleTop(topReserve(h))).toBeGreaterThanOrEqual(TOP_OFFSET + h + STACK_GAP);
+    }
+  });
+  test('карточки сверху нет: угол как раньше', () => {
+    expect(topReserve(0)).toBe(0);
   });
 });

@@ -1,0 +1,321 @@
+// Язык встреч и модель распознавания: два вопроса (решение владельца 04.12.2026, docs/case/decisions.md,
+// отменяет отметки «Русский» и «English» от 30.11).
+//
+// Язык встреч задаёт человек (Настройки → Общие): «Русский», «English», «Русский и английский»,
+// «Другой…». Модель выбирает Shade по языку («Авто»), пока человек не выбрал модель сам
+// (Настройки → Распознавание). «Авто»: Русский → GigaAM; English → Whisper Turbo; Русский и
+// английский → Whisper Turbo `ru-en`; Другой → Whisper Turbo на этом языке.
+//
+// Новых ключей нет. Язык это `primaryLanguage` (оригинал), модель это `transcript_settings` ядра.
+// «Авто» не хранится, а выводится: модель совпадает с той, что выбрало бы «Авто» для языка, - «Авто»;
+// иначе ручной выбор. Цена: ручной выбор той же модели, что выбрало бы «Авто», от «Авто» не отличить.
+// Полная Turbo (`large-v3-turbo`) считается Whisper Turbo (как в speech-variant.ts).
+//
+// Здесь только чистые функции: что показать и что сделать. Исполняет speech-choice-app.ts.
+
+import type { StringKey } from '../strings';
+import { GUARD_SPEC } from './english-heard';
+import {
+  GIGAAM_PROVIDER,
+  GIGAAM_SPEC,
+  isWhisperTurbo,
+  PARAKEET_PROVIDER,
+  RU_EN_LANG,
+  targetOf,
+  WHISPER_PROVIDER,
+  WHISPER_TURBO_FULL_SPEC,
+  WHISPER_TURBO_SPEC,
+  type SpeechModelSpec,
+  type SpeechVariant,
+} from './speech-variant';
+
+/** Язык встреч одним выбором. `other`: любой код, кроме ru, en и ru-en («Определять сам», немецкий…). */
+export type LangKind = 'ru' | 'en' | 'ru-en' | 'other';
+export const LANG_KINDS: readonly LangKind[] = ['ru', 'en', 'ru-en', 'other'];
+
+/** Таблетки языка встреч в «Общих» (чистка настроек 04.12.2026): «Русский», «English», «Оба», «Другой…». */
+export const LANG_SEGMENT = { ru: 'langOptRu', en: 'langOptEn', 'ru-en': 'langOptBoth', other: 'langOptOther' } as const satisfies Record<LangKind, StringKey>;
+/** Подпись под языком встреч: одна, меняется с выбором. */
+export const LANG_CAPTION = { ru: 'langOptRuHint', en: 'langCapEn', 'ru-en': 'langOptRuEnHint', other: 'langCapOther' } as const satisfies Record<LangKind, StringKey>;
+
+/** Код «Другого…» по умолчанию, пока человек не выбрал язык в списке: Whisper определяет сам. */
+export const OTHER_DEFAULT_CODE = 'auto';
+
+export function langKind(code: string | null | undefined): LangKind {
+  if (code === 'ru') return 'ru';
+  if (code === 'en') return 'en';
+  if (code === RU_EN_LANG) return 'ru-en';
+  return 'other';
+}
+
+/** Код `primaryLanguage` для пункта выбора; «Другой…» сохраняет уже заданный другой язык. */
+export function codeOfKind(kind: LangKind, current: string | null | undefined): string {
+  if (kind === 'ru') return 'ru';
+  if (kind === 'en') return 'en';
+  if (kind === 'ru-en') return RU_EN_LANG;
+  return current && langKind(current) === 'other' ? current : OTHER_DEFAULT_CODE;
+}
+
+// ─── Модели ───
+
+export type ModelId =
+  | 'gigaam'
+  | 'whisper-turbo'
+  | 'parakeet'
+  | 'whisper-large'
+  | 'whisper-medium'
+  | 'whisper-small'
+  | 'whisper-base'
+  | 'whisper-tiny';
+
+/** Карточки над «Частыми словами». */
+export const MAIN_MODELS: readonly ModelId[] = ['gigaam', 'whisper-turbo'];
+/** В свёрнутом «Другие модели». */
+export const OTHER_MODELS: readonly ModelId[] = ['parakeet', 'whisper-large', 'whisper-medium', 'whisper-small', 'whisper-base', 'whisper-tiny'];
+
+const whisper = (model: string, mb: number): SpeechModelSpec => ({ engine: 'whisper', provider: WHISPER_PROVIDER, model, mb });
+
+/**
+ * Модель карточки по умолчанию (если у человека не стоит другая модель того же семейства) и
+ * все имена семейства. Размеры из каталога ядра (`WHISPER_MODEL_CATALOG` в config.rs,
+ * `PARAKEET_MODEL_SPECS` в parakeet_engine.rs): сжатые версии оригинала тоже узнаются.
+ */
+const FAMILIES: Record<Exclude<ModelId, 'gigaam' | 'whisper-turbo'>, { spec: SpeechModelSpec; names: readonly string[] }> = {
+  parakeet: { spec: { engine: 'parakeet', provider: PARAKEET_PROVIDER, model: 'parakeet-tdt-0.6b-v3-int8', mb: 670 }, names: [] },
+  'whisper-large': { spec: whisper('large-v3', 2951), names: ['large-v3', 'large-v3-q5_0'] },
+  'whisper-medium': { spec: whisper('medium', 1463), names: ['medium', 'medium-q5_0'] },
+  'whisper-small': { spec: whisper('small', 466), names: ['small', 'small-q5_1'] },
+  'whisper-base': { spec: whisper('base', 142), names: ['base', 'base-q5_1'] },
+  'whisper-tiny': { spec: whisper('tiny', 74), names: ['tiny', 'tiny-q5_1'] },
+};
+
+/** Какая это карточка; `null`: модель не из списка (облачный провайдер оригинала, неизвестное имя). */
+export function modelIdOf(provider: string | null | undefined, model: string | null | undefined): ModelId | null {
+  if (provider === GIGAAM_PROVIDER) return 'gigaam';
+  if (provider === PARAKEET_PROVIDER) return 'parakeet';
+  if (provider !== WHISPER_PROVIDER || !model) return null;
+  if (isWhisperTurbo(model)) return 'whisper-turbo';
+  for (const [id, family] of Object.entries(FAMILIES)) {
+    if (family.names.includes(model)) return id as ModelId;
+  }
+  return null;
+}
+
+/**
+ * Модель карточки. `currentModel`: модель, что стоит сейчас; если она того же семейства (полная
+ * Turbo, сжатая Whisper, Parakeet v2), карточка про неё, и качать другую не надо.
+ */
+export function specOf(id: ModelId, currentProvider?: string | null, currentModel?: string | null): SpeechModelSpec {
+  if (id === 'gigaam') return GIGAAM_SPEC;
+  if (id === 'whisper-turbo') return currentModel === WHISPER_TURBO_FULL_SPEC.model ? WHISPER_TURBO_FULL_SPEC : WHISPER_TURBO_SPEC;
+  const family = FAMILIES[id];
+  if (currentModel && currentModel !== family.spec.model && modelIdOf(currentProvider, currentModel) === id) {
+    // Один объект на модель: экран держит spec в зависимостях эффектов (проверка модели), новый
+    // объект на каждый вызов зацикливал проверку и перерисовку
+    const cacheKey = `${id}/${currentModel}`;
+    let spec = SPEC_CACHE.get(cacheKey);
+    if (!spec) {
+      spec = { ...family.spec, model: currentModel, mb: id === 'parakeet' ? 661 : family.spec.mb };
+      SPEC_CACHE.set(cacheKey, spec);
+    }
+    return spec;
+  }
+  return family.spec;
+}
+
+const SPEC_CACHE = new Map<string, SpeechModelSpec>();
+
+/** Что выбрало бы «Авто» для языка. */
+export function autoModelId(language: string | null | undefined): ModelId {
+  return langKind(language) === 'ru' ? 'gigaam' : 'whisper-turbo';
+}
+
+/** Почему модель не подходит языку; `null`: подходит. */
+export type Unfit = 'noEnglish' | 'onlyRussian' | 'noLanguage';
+
+export function unfitReason(id: ModelId, language: string | null | undefined): Unfit | null {
+  const kind = langKind(language);
+  if (id === 'gigaam') {
+    if (kind === 'ru') return null;
+    return kind === 'other' ? 'onlyRussian' : 'noEnglish';
+  }
+  // Parakeet языка не принимает, на каждом куске решает сам (lib/speech-model.ts): русский и
+  // английский он знает, «Определять сам» и есть его способ; держать заданный другой язык не умеет
+  if (id === 'parakeet') return kind === 'other' && language !== OTHER_DEFAULT_CODE ? 'noLanguage' : null;
+  return null;
+}
+
+/** Выбор модели на экране: «Авто», карточка или модель не из списка (`unknown`, показывается её имя). */
+export type ModelChoice = 'auto' | ModelId | 'unknown';
+
+export function modelChoiceOf(provider: string | null | undefined, model: string | null | undefined, language: string | null | undefined): ModelChoice {
+  const id = modelIdOf(provider, model);
+  if (!id) return 'unknown';
+  return id === autoModelId(language) ? 'auto' : id;
+}
+
+// ─── Варианты (speech-switch.ts умеет ждать их модель) ───
+
+/** Whisper Turbo на языке. */
+export function turboVariant(language: string | null | undefined): SpeechVariant {
+  const kind = langKind(language);
+  if (kind === 'ru') return 'ru-terms';
+  if (kind === 'en') return 'en';
+  if (kind === 'ru-en') return 'ru-en';
+  return 'other';
+}
+
+/** Вариант «Авто» для языка. */
+export function autoVariant(language: string | null | undefined): SpeechVariant {
+  return langKind(language) === 'ru' ? 'ru' : turboVariant(language);
+}
+
+export interface Speech {
+  provider: string | null | undefined;
+  model: string | null | undefined;
+  language: string | null | undefined;
+}
+
+/** Ожидающий вариант (speech-switch.ts) или ручная модель, которая качается. */
+export interface PendingView {
+  variant?: SpeechVariant;
+  /** Язык «Другого…» вместе с вариантом. */
+  language?: string;
+  /** Ручная модель (Parakeet, Whisper других размеров), ждёт загрузки. */
+  manual?: SpeechModelSpec;
+}
+
+/**
+ * Что показать: выбор, который ждёт модель, главнее записанного (так экран не прыгает назад, пока
+ * качается). Язык ожидающего варианта: его язык («Другой…» хранит свой).
+ */
+export function shownSpeech(current: Speech, pending: PendingView | null): Speech {
+  if (pending?.manual) return { provider: pending.manual.provider, model: pending.manual.model, language: current.language };
+  if (pending?.variant) {
+    const target = targetOf(pending.variant, pending.language ?? current.language, current.model);
+    return { provider: target.provider, model: target.model, language: target.language };
+  }
+  return current;
+}
+
+/** Действие для speech-choice-app.ts. */
+export type Plan =
+  /** Вариант: chooseVariant(variant, current, language); тот же движок меняет только язык, другой ждёт модель. */
+  | { kind: 'variant'; variant: SpeechVariant; language?: string }
+  /** Ручная модель остаётся, меняется только язык. */
+  | { kind: 'language'; language: string }
+  /** Ручная модель (Parakeet, Whisper других размеров): записать, когда скачана. */
+  | { kind: 'manual'; spec: SpeechModelSpec }
+  /** Ручная модель не подходит новому языку: «Авто» и карточка с «Вернуть». */
+  | { kind: 'reset'; variant: SpeechVariant; language?: string; from: ModelId; reason: Unfit }
+  | { kind: 'nothing' };
+
+function variantPlan(variant: SpeechVariant, language: string): Plan {
+  return variant === 'other' ? { kind: 'variant', variant, language } : { kind: 'variant', variant };
+}
+
+/**
+ * Смена языка встреч. `shown`: что показано (shownSpeech). «Авто» идёт за языком; ручная модель,
+ * которая подходит, остаётся; не подходит - «Авто» и карточка.
+ */
+export function planLanguage(shown: Speech, next: string): Plan {
+  if (next === shown.language) return { kind: 'nothing' };
+  const choice = modelChoiceOf(shown.provider, shown.model, shown.language);
+  if (choice === 'auto') return variantPlan(autoVariant(next), next);
+  // Модель не из списка (облачный провайдер оригинала): не трогаем, только язык
+  if (choice === 'unknown') return { kind: 'language', language: next };
+  const reason = unfitReason(choice, next);
+  if (reason) {
+    const auto = variantPlan(autoVariant(next), next) as { variant: SpeechVariant; language?: string };
+    return { kind: 'reset', variant: auto.variant, ...(auto.language ? { language: auto.language } : {}), from: choice, reason };
+  }
+  if (choice === 'whisper-turbo') return variantPlan(turboVariant(next), next);
+  if (choice === 'gigaam') return variantPlan('ru', next);
+  return { kind: 'language', language: next };
+}
+
+/**
+ * Язык встреч записать сразу, не дожидаясь модели «Авто»: текущая модель понимает новый язык
+ * (разбор штаба 04.12). English + Turbo → «Русский», GigaAM не скачана: Turbo сразу распознаёт
+ * по-русски, GigaAM включится, когда скачается. Не понимает (GigaAM → English) - язык ждёт модель.
+ */
+export function languageNow(current: Speech, next: string): boolean {
+  if (current.language === next) return false;
+  const id = modelIdOf(current.provider, current.model);
+  return id !== null && unfitReason(id, next) === null;
+}
+
+/**
+ * Можно ли предложить «Удалить» у скачанной модели (разбор штаба 04.12): она не распознаёт сейчас,
+ * не ждёт загрузки (`shown`), не нужна «Авто» для языка встреч. Whisper tiny не удаляется, пока
+ * распознаёт GigaAM: это определитель «Услышан английский», SpeechKeeper сразу скачал бы её снова.
+ * Во время записи не удаляется ничего. Скачана ли модель, проверяет экран.
+ */
+export function deletable(id: ModelId, spec: SpeechModelSpec, ctx: { current: Speech; shown: Speech; recording: boolean }): boolean {
+  if (ctx.recording) return false;
+  const same = (s: Speech) => s.provider === spec.provider && s.model === spec.model;
+  if (same(ctx.current) || same(ctx.shown)) return false;
+  if (id === autoModelId(ctx.shown.language ?? OTHER_DEFAULT_CODE)) return false;
+  const onGigaam = ctx.current.provider === GIGAAM_PROVIDER || ctx.shown.provider === GIGAAM_PROVIDER;
+  if (spec.model === GUARD_SPEC.model && spec.provider === GUARD_SPEC.provider && onGigaam) return false;
+  return true;
+}
+
+/** Выбор в «Модели распознавания». Неподходящая языку модель не выбирается (карточка выключена). */
+export function planModel(choice: 'auto' | ModelId, shown: Speech): Plan {
+  const language = shown.language ?? OTHER_DEFAULT_CODE;
+  if (choice === 'auto') return variantPlan(autoVariant(language), language);
+  if (unfitReason(choice, language)) return { kind: 'nothing' };
+  if (choice === 'gigaam') return variantPlan('ru', language);
+  if (choice === 'whisper-turbo') return variantPlan(turboVariant(language), language);
+  const spec = specOf(choice, shown.provider, shown.model);
+  if (shown.provider === spec.provider && shown.model === spec.model) return { kind: 'nothing' };
+  return { kind: 'manual', spec };
+}
+
+// ─── Вид раздела «Модель распознавания» (чистка настроек 04.12.2026) ───
+
+/** Все модели списка: две основные, дальше остальные. */
+export const ALL_MODELS: readonly ModelId[] = [...MAIN_MODELS, ...OTHER_MODELS];
+
+/**
+ * Переключатель «Выбирать модель автоматически» и список моделей. Ключа у переключателя нет:
+ * включён, если модель совпадает с выбором «Авто» и человек не открыл список сам (`listOpen`,
+ * состояние экрана). Выключил и ничего не выбрал: в хранилище ничего не изменилось, после
+ * перезапуска переключатель снова включён. Список виден, только когда переключатель выключен.
+ */
+export function autoSwitch(choice: ModelChoice, listOpen: boolean): { on: boolean; listVisible: boolean } {
+  const on = choice === 'auto' && !listOpen;
+  return { on, listVisible: !on };
+}
+
+/** Что делает переключатель: включили - модель «Авто» (если стоит своя); выключили - только открыть список. */
+export function onAutoToggle(next: boolean, choice: ModelChoice): { listOpen: boolean; chooseAuto: boolean } {
+  if (next) return { listOpen: false, chooseAuto: choice !== 'auto' };
+  return { listOpen: true, chooseAuto: false };
+}
+
+/** Справа в строке модели одно: размер нескачанной, ход загрузки, «Удалить» ненужной или ничего. */
+export type ModelSide = { kind: 'none' } | { kind: 'size'; mb: number } | { kind: 'progress'; percent: number } | { kind: 'delete' };
+
+export function modelSide(o: {
+  /** Выбрана: её ход загрузки и ошибки под описанием, справа пусто. */
+  selected: boolean;
+  /** Не подходит языку: строка выключена, справа пусто (кроме «Удалить» у скачанной). */
+  unfit: boolean;
+  /** Проверено, скачана ли. Пока не проверено, размер не показываем. */
+  checked: boolean;
+  ready: boolean;
+  /** Качается сейчас (её ждёт «Авто» или ручной выбор). */
+  active: boolean;
+  percent: number;
+  /** deletable(): не распознаёт, не ждёт загрузки, не нужна «Авто», не идёт запись. */
+  canDelete: boolean;
+  mb: number;
+}): ModelSide {
+  if (o.selected) return { kind: 'none' };
+  if (o.active) return { kind: 'progress', percent: Math.max(0, Math.min(100, Math.round(o.percent))) };
+  if (o.ready) return o.canDelete ? { kind: 'delete' } : { kind: 'none' };
+  if (!o.checked || o.unfit) return { kind: 'none' };
+  return { kind: 'size', mb: o.mb };
+}
