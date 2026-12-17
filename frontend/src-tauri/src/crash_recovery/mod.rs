@@ -8,8 +8,8 @@
 //! 1. Ищет в папке записей папки с `metadata.json`, у которых запись не завершена
 //!    (`status` не `completed` или нет `completed_at`) и которых нет в таблице `meetings`
 //!    (ключ: `folder_path`).
-//! 2. Проверяет каждый кусок звука декодером, склеивает годные без перекодирования
-//!    (`-c copy`, как при обычной остановке) в `audio.mp4`, сверяет длительность.
+//! 2. Проверяет каждый кусок звука декодером, склеивает годные без сдвига времени
+//!    (`audio::checkpoint_merge`, как при обычной остановке) в `audio.mp4`, сверяет длительность.
 //! 3. Читает реплики (в том числе из обрезанного файла), создаёт встречу с исходной
 //!    датой, пишет `recovered.json` (метка «восстановлена», частично или нет) и
 //!    доводит `metadata.json` до `completed`.
@@ -246,11 +246,13 @@ fn prepare_audio(folder: &Path, ffmpeg: Option<&Path>, expects_audio: bool) -> A
     }
 
     // Каждый кусок читаем до конца: «битый» это не открывается или декодер жалуется.
+    // Длина куска для сверки: по edit list (без служебных отсчётов AAC, как его возьмёт
+    // склейка), иначе сколько отдал декодер.
     let mut valid: Vec<(PathBuf, f64)> = Vec::new();
     let mut damaged = false;
     for c in &chunks {
         match media::probe(ff, &c.path) {
-            Ok(d) => valid.push((c.path.clone(), d)),
+            Ok(d) => valid.push((c.path.clone(), media::exact_seconds(&c.path).map_or(d, |e| e.min(d)))),
             Err(e) => {
                 warn!("[recovery] кусок {} не читается: {}", c.path.display(), e);
                 damaged = true;
@@ -287,18 +289,15 @@ fn prepare_audio(folder: &Path, ffmpeg: Option<&Path>, expects_audio: bool) -> A
     }
 
     let part = folder.join("audio.mp4.part");
-    let list = ckdir.join("concat_list.txt");
     let files: Vec<PathBuf> = valid.iter().map(|(p, _)| p.clone()).collect();
     let _ = std::fs::remove_file(&part);
-    if let Err(e) = media::concat_copy(ff, &files, &list, &part) {
+    if let Err(e) = media::merge(ff, &files, &part) {
         warn!("[recovery] склейка не удалась: {e}");
         let _ = std::fs::remove_file(&part);
-        let _ = std::fs::remove_file(&list);
         plan.reasons.push("merge-failed".into());
         plan.transient = true;
         return plan;
     }
-    let _ = std::fs::remove_file(&list);
     let merged = match media::probe(ff, &part) {
         Ok(d) => d,
         Err(e) => {
@@ -350,6 +349,7 @@ fn clean_chunks(folder: &Path, plan: &AudioPlan) {
     for p in media::list_parts(&ckdir) {
         let _ = std::fs::remove_file(p);
     }
+    // список склейки `-c copy` от версий до 2026-12-05 мог остаться в папке
     let _ = std::fs::remove_file(ckdir.join("concat_list.txt"));
     let _ = std::fs::remove_dir(&ckdir); // только пустую
     fsio::sync_dir(folder);

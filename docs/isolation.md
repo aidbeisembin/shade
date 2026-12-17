@@ -104,8 +104,9 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 | `frontend/src-tauri/src/lib.rs` | `pub mod crash_recovery;` (стр. 43), команда в `generate_handler!` (стр. 713) | Подключение модуля |
 | `frontend/src-tauri/src/audio/recording_saver.rs` | `write_metadata` и `write_transcripts_json` пишут через `fsio::write_atomic` (временный файл, fsync, rename, fsync папки; те же имена `.metadata.json.tmp`, `.transcripts.json.tmp`) | Без fsync после жёсткого выключения мог остаться пустой или обрезанный файл под настоящим именем |
 | `frontend/src-tauri/src/audio/incremental_saver.rs` | Кусок звука 30 с → `CHECKPOINT_SECONDS = 10`; кусок кодируется в `audio_chunk_NNN.mp4.part`, fsync, затем rename | Потеря при сбое до 10 с вместо 30 с; кусок под настоящим именем всегда целый |
+| `frontend/src-tauri/src/audio/checkpoint_merge.rs` (новый), `incremental_saver.rs` (`merge_checkpoints`, `recover_audio_from_checkpoints`), `crash_recovery/media.rs` | Склейка кусков в `audio.mp4` без сдвига времени: каждый кусок декодируется и обрезается по своему edit list, весь звук кодируется один раз (`aac_at` на macOS, запасной `aac`), итог через `audio.mp4.part` и rename. Формат файла и имена прежние, сигнатуры команд те же. 2026-12-05 | Склейка `-c copy` оставляла служебные отсчёты AAC каждого куска внутри файла: +40 мс на кусок 10,2 с (0,39 %), к концу 36-минутной встречи звук отставал от реплик на 8,5 с, а WebKit обрезал конец |
 
-Не менялось: `finalize` (склейка при обычной остановке), `recover_audio_from_checkpoints` и остальные команды оригинала; старое окно «восстановить?» оригинала (IndexedDB) осталось в коде и в Shade не подключено.
+Не менялось (кроме склейки, строка выше): `finalize`, `recover_audio_from_checkpoints` и остальные команды оригинала; старое окно «восстановить?» оригинала (IndexedDB) осталось в коде и в Shade не подключено.
 
 ## 6. Правки ядра: распознавание речи и его настройки
 
