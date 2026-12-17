@@ -9,10 +9,11 @@
 
 'use client';
 
+import { invoke } from '@tauri-apps/api/core';
 import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { getVersion } from '@tauri-apps/api/app';
-import { BookOpen, Scroll, Sparkle } from '@phosphor-icons/react';
+import { BookOpen, FileText, Scroll, Sparkle } from '@phosphor-icons/react';
 import { Button } from '@/shade/components/ui/button';
 import { Page } from '@/shade/components/Page';
 import { BackButton } from '@/shade/components/BackButton';
@@ -197,6 +198,16 @@ function AboutTab() {
           <Button variant="outline" onClick={() => setLicensesOpen(true)}>
             <Scroll />
             {t('licensesShow')}
+          </Button>
+        </Row>
+        {/* Журнал установленной сборки в файле с ротацией, без текста встреч (src-tauri/src/shade_diag.rs) */}
+        <Row title={t('logTitle')} hint={t('logHint')}>
+          <Button
+            variant="outline"
+            onClick={() => invoke('shade_show_log').catch((error) => shadeToast.error(t('logShowFailed'), { description: String(error) }))}
+          >
+            <FileText />
+            {t('logShow')}
           </Button>
         </Row>
         <LicensesDialog open={licensesOpen} onOpenChange={setLicensesOpen} />

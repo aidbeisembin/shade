@@ -680,6 +680,10 @@ impl SummaryService {
 }
 
 #[cfg(test)]
+#[path = "repro_tests.rs"]
+mod repro_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
