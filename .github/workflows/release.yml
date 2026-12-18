@@ -217,7 +217,7 @@ jobs:
           bash scripts/release/make-latest-json.sh "$VERSION" \
             "$REPO_URL/releases/download/$tag/Shade_aarch64.app.tar.gz" \
             "$OUT/Shade_aarch64.app.tar.gz.sig" \
-            "Shade $VERSION" > "$OUT/latest.json"
+            "$(bash scripts/release/release-summary.sh "$VERSION" text ru)" > "$OUT/latest.json"
           (cd "$OUT" && shasum -a 256 Shade_aarch64.dmg Shade_aarch64.app.tar.gz install.sh latest.json > SHA256SUMS.txt)
           bash scripts/release/release-notes.sh "$VERSION" "$OUT/SHA256SUMS.txt" > "$RUNNER_TEMP/notes.md"
           cat "$OUT/latest.json"

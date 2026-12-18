@@ -20,6 +20,15 @@ import { t } from '@/shade/strings';
 import { useLang } from '@/shade/lib/lang';
 import { noteMeetingCompleted } from '@/shade/lib/feedback/store';
 import { track } from '@/shade/lib/stats';
+import { invoke } from '@tauri-apps/api/core';
+import { modelIdOf, type ModelId } from './speech-choice';
+
+/** Какая модель выбрана для записи (для статистики); не ответило ядро: null, уйдёт «other». */
+async function recordingModel(): Promise<ModelId | null> {
+  const config = await invoke<{ provider?: string; model?: string } | null>('api_get_transcript_config').catch(() => null);
+  return modelIdOf(config?.provider, config?.model);
+}
+
 
 /**
  * Сочетание работает только в окне Shade: глобальному нужен плагин в ядре
@@ -146,7 +155,7 @@ export function ShadeRecordingControls({ children }: { children: ReactNode }) {
   const startedAt = useRef<number | null>(null);
   useEffect(() => {
     // Запись только что началась (любым путём: кнопка, сочетание клавиш, док): событие статистики
-    if (rec.isRecording && startedAt.current === null) track('app_recording_started');
+    if (rec.isRecording && startedAt.current === null) void recordingModel().then((model) => track('app_recording_started', { model }));
     startedAt.current = rec.isRecording ? (startedAt.current ?? Date.now()) : null;
   }, [rec.isRecording]);
 

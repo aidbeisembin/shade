@@ -1,6 +1,8 @@
 // Анонимная статистика (Aptabase, регион EU). Четыре события, больше ничего:
 //   app_started             запуск приложения, один раз за запуск
-//   app_recording_started   началась запись
+//   app_recording_started   началась запись; с моделью распознавания из закрытого списка
+//                           (speech-choice.ts: gigaam, whisper-turbo...; иное - other), которая
+//                           выбрана в настройках (идёт загрузка - работает запасная, событие этого не знает)
 //   app_summary_ready       итоги, о которых человек попросил, готовы
 //   app_summary_failed      итоги, о которых попросили, не получились; с классом ошибки
 //                           (summary-error.ts: model_missing, offline, empty_answer...), без
@@ -22,6 +24,7 @@ import { useSyncExternalStore } from 'react';
 import { getLang } from './lang';
 import { macosFromUserAgent } from './feedback/send';
 import { isSummaryErrorClass, type SummaryErrorClass } from './summary-error';
+import { ALL_MODELS, type ModelId } from './speech-choice';
 import { macosVersion } from './system-info';
 
 export const STATS_URL = 'https://aidbeisembin.com/shade/e';
@@ -32,10 +35,13 @@ export const STATS_TIMEOUT_MS = 8_000;
 export const STATS_EVENTS = ['app_started', 'app_recording_started', 'app_summary_ready', 'app_summary_failed'] as const;
 export type StatsEvent = (typeof STATS_EVENTS)[number];
 
-/** Свойства события: только класс ошибки итогов из закрытого списка. */
+/** Свойства события: класс ошибки итогов и модель записи, оба из закрытых списков. */
 export interface StatsProps {
   cls?: SummaryErrorClass;
+  model?: ModelId | null;
 }
+
+const STATS_MODELS: readonly string[] = ALL_MODELS;
 
 export interface StatsDeps {
   fetch: (url: string, init: RequestInit) => Promise<unknown>;
@@ -62,6 +68,8 @@ export function statsBody(
   const extra: Record<string, string> = {};
   // Класс ошибки только у app_summary_failed и только из списка: сырая строка ядра сюда не попадёт
   if (name === 'app_summary_failed') extra.cls = isSummaryErrorClass(props.cls) ? props.cls : 'unknown';
+  // Модель только у начала записи и только из списка карточек: имя файла модели сюда не попадёт
+  if (name === 'app_recording_started') extra.model = props.model && STATS_MODELS.includes(props.model) ? props.model : 'other';
   return {
     timestamp: deps.now().toISOString(),
     sessionId: deps.session(),
