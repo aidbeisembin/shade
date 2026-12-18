@@ -32,7 +32,7 @@ afterEach(() => {
   delete g.ResizeObserver;
 });
 
-const CARD = <div data-card="update">Доступна версия 0.5.0-beta.6</div>;
+const CARD = <div data-card="update">Обновление 0.5.0-beta.6</div>;
 const mount = (node: React.ReactNode) => {
   let r!: TestRenderer.ReactTestRenderer;
   act(() => {

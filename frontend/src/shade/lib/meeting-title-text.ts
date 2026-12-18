@@ -8,9 +8,9 @@ export type TitleLang = 'ru' | 'en';
 
 /**
  * Сколько слов в названии: от MIN до MAX. История: 2-6 слов (16.11), 2-3 слова (17.11, вдвое короче),
- * 3-6 слов и до 48 знаков (задача 10.12.2026: название по итогам, встречи различимы в списке).
+ * 2-6 значимых слов и до 48 знаков (задача 10.12.2026; с 18.12 от двух: «Подготовка релиза» тоже различима: название по итогам, встречи различимы в списке).
  */
-export const MIN_TITLE_WORDS_IN_NAME = 3;
+export const MIN_TITLE_WORDS_IN_NAME = 2;
 export const MAX_TITLE_WORDS_IN_NAME = 6;
 /** Не длиннее этого (знаков); длиннее - отказ, а не обрезка: обрезанное название теряет смысл. */
 export const MAX_TITLE_CHARS = 48;
@@ -32,7 +32,7 @@ export const PROMPTS: Record<TitleLang, TitlePromptText> = {
     rules: [
       'Придумай название встречи по её итогам и фрагментам расшифровки ниже.',
       'Требования:',
-      '- от 3 до 6 слов, не больше 48 знаков, по-русски;',
+      '- от 2 до 6 слов, не больше 48 знаков, по-русски;',
       '- назови суть разговора, а не жанр; не начинай со слов «Встреча», «Созвон», «Обсуждение»;',
       '- без кавычек, без точки в конце, с заглавной буквы;',
       '- не называй людей по именам и не пиши суммы и цифры денег;',
@@ -48,7 +48,7 @@ export const PROMPTS: Record<TitleLang, TitlePromptText> = {
     rules: [
       'Write a title for the meeting from its summary and the transcript excerpts below.',
       'Requirements:',
-      '- 3 to 6 words, at most 48 characters, in English;',
+      '- 2 to 6 words, at most 48 characters, in English;',
       '- name what the conversation was about, not the genre; do not start with "Meeting", "Call" or "Discussion";',
       '- no quotation marks, no full stop at the end, start with a capital letter;',
       '- do not use people\'s names and do not write sums or amounts of money;',

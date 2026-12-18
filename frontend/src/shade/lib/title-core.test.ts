@@ -104,7 +104,7 @@ describe('название: проход по старым встречам (л�
     expect(w.calls.generate[0].allowCloud).toBe(false);
   });
   test('пустой ответ, общее название, отказ, не на языке: остаётся дата, тихо', async () => {
-    for (const bad of ['', 'Обсуждение', 'Встреча по бюджету на квартал', 'Извините, не могу', 'Release schedule of mobile app', 'Бюджет квартала', 'Сроки\nрелиза приложения']) {
+    for (const bad of ['', 'Обсуждение', 'Встреча по бюджету на квартал', 'Извините, не могу', 'Release schedule of mobile app', 'Бюджет', 'Сроки\nрелиза приложения']) {
       const w = world({ meetings: [meeting()], answers: [bad] });
       const out = await w.titler.titleOne('m1', { mode: 'backfill' });
       expect(out.status === 'skipped' && out.reason).toBe('bad-answer');
