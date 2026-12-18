@@ -1,8 +1,8 @@
 // Карточка обновления сверху по центру окна (TopNotice, RecordDock ставит её туда; решение
 // владельца 10.12.2026), одним устройством сообщения (ui/notice.tsx). Без таймера. Когда она видна и что делает «Обновить»:
 // lib/updates.ts (во время записи не показывается, сбой фоновой проверки молчит).
-//  - ready: «Обновление X» / «Встречи и настройки останутся», «Что нового» (страница выпуска на
-//    лендинге, lib/whats-new-link.ts), «Обновить» и крестик;
+//  - ready: «Обновление X» / «Встречи и настройки останутся · Что нового» (тихая ссылка на страницу
+//    выпуска на лендинге, lib/whats-new-link.ts), одна кнопка «Обновить» и крестик;
 //  - installing: та же карточка, крутилка в кнопке «Обновляю…», без крестика;
 //  - failed: только после нажатия «Обновить»: «Не получилось обновить» / «Текущая версия на
 //    месте», role="alert", крестик.
@@ -40,13 +40,29 @@ export function UpdateCard({ phase, onUpdate, onClose }: { phase: Shown; onUpdat
       icon={failed ? 'problem' : 'update'}
       tone={failed ? 'error' : 'neutral'}
       title={failed ? t('updateFailed') : tf('updateAvailable', { version: phase.version })}
-      hint={failed ? t('updateFailedHint') : t('updateHint')}
+      hint={
+        failed || installing ? (
+          t(failed ? 'updateFailedHint' : 'updateHint')
+        ) : (
+          // «Что нового» тихой ссылкой в подписи: главное действие одно - «Обновить»
+          <span className="flex min-w-0 items-baseline gap-1.5">
+            <span className="truncate">{t('updateHint')}</span>
+            <span aria-hidden className="shrink-0">·</span>
+            <button
+              type="button"
+              data-whats-new
+              onClick={() => openWhatsNew(phase.version)}
+              className="shrink-0 cursor-pointer rounded-sm text-muted-foreground underline decoration-current/40 underline-offset-2 transition-colors hover:text-foreground hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              {t('updateWhatsNew')}
+            </button>
+          </span>
+        )
+      }
+      hintTitle={failed ? undefined : t('updateHint')}
       actions={
         failed ? undefined : (
-          <>
-            {!installing && <NoticeButton action={{ label: t('updateWhatsNew'), onClick: () => openWhatsNew(phase.version) }} />}
-            <NoticeButton action={{ label: installing ? t('updateInstalling') : t('updateAction'), onClick: onUpdate }} disabled={installing} busy={installing} />
-          </>
+          <NoticeButton action={{ label: installing ? t('updateInstalling') : t('updateAction'), onClick: onUpdate }} disabled={installing} busy={installing} />
         )
       }
       onClose={installing ? undefined : onClose}

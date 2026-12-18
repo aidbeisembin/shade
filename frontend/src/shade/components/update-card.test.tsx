@@ -22,6 +22,8 @@ afterEach(() => {
   delete g.document;
 });
 
+const label = (b: TestRenderer.ReactTestInstance) => b.findAll((n) => typeof n.children?.[0] === 'string').map((n) => n.children.join('')).join(' ');
+
 function render(phase: React.ComponentProps<typeof UpdateCard>['phase']) {
   const calls = { update: 0, close: 0 };
   let r!: TestRenderer.ReactTestRenderer;
@@ -31,8 +33,7 @@ function render(phase: React.ComponentProps<typeof UpdateCard>['phase']) {
   const text = () => JSON.stringify(r.toJSON());
   const buttons = () => r.root.findAllByType('button');
   const all = () => buttons().filter((b) => b.props['aria-label'] !== 'Закрыть');
-  const label = (b: TestRenderer.ReactTestInstance) => b.findAll((n) => typeof n.children?.[0] === 'string').map((n) => n.children.join('')).join(' ');
-  const whatsNew = () => all().filter((b) => /Что нового|What’s new/.test(label(b)));
+  const whatsNew = () => all().filter((b) => b.props['data-whats-new'] !== undefined);
   const action = () => all().filter((b) => !whatsNew().includes(b));
   return { r, calls, text, buttons, action, whatsNew };
 }
@@ -73,10 +74,14 @@ test('английский', () => {
   expect(text()).toContain('Update');
 });
 
-test('готово: «Что нового» открывает страницу этой версии и не ставит обновление', () => {
+test('готово: «Что нового» тихой ссылкой, открывает страницу этой версии и не ставит обновление', () => {
   opened.length = 0;
-  const { calls, whatsNew } = render({ kind: 'ready', version: '0.5.0-beta.6' });
+  const { calls, whatsNew, action } = render({ kind: 'ready', version: '0.5.0-beta.6' });
   expect(whatsNew()).toHaveLength(1);
+  expect(label(whatsNew()[0])).toBe('Что нового');
+  // кнопка-пилюля одна: «Обновить»
+  expect(action()).toHaveLength(1);
+  expect(whatsNew()[0].props.className).not.toContain('rounded-full');
   act(() => whatsNew()[0].props.onClick());
   expect(calls.update).toBe(0);
   expect(opened).toEqual([{ cmd: 'open_external_url', args: { url: 'https://aidbeisembin.com/shade/whats-new/0-5-0-beta-6' } }]);

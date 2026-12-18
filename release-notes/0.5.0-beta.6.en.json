@@ -46,7 +46,7 @@
     "Live recognition no longer loses quiet speech.",
     "Meeting audio stays in sync with the text to the end.",
     "Settings: five tabs, meeting language and model separate, “Auto” model by default.",
-    "Update card at the top center, with “What’s new”.",
+    "Update card at the top center, with a “What’s new” link.",
     "Activity log in a file and “Show log” in About; feedback now includes the macOS version.",
     "Anonymous stats: recording start now includes the recognition model (no audio or text)."
   ]
