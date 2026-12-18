@@ -88,6 +88,19 @@ describe('отправка событий', () => {
     expect(statsBody('app_summary_ready', '0.5.0', d, { cls: 'offline' }).props).toEqual({ macos: '14.5' });
   });
 
+  test('начало записи: модель из закрытого списка, иное - other', () => {
+    const { d } = deps();
+    expect(statsBody('app_recording_started', '0.5.0', d, { model: 'gigaam' }).props).toEqual({ macos: '14.5', model: 'gigaam' });
+    expect(statsBody('app_recording_started', '0.5.0', d, { model: 'whisper-turbo' }).props).toEqual({ macos: '14.5', model: 'whisper-turbo' });
+    // имя файла модели или путь не уходят
+    const raw = '/Users/anna/models/ggml-custom.bin' as never;
+    expect(statsBody('app_recording_started', '0.5.0', d, { model: raw }).props).toEqual({ macos: '14.5', model: 'other' });
+    expect(statsBody('app_recording_started', '0.5.0', d, { model: null }).props).toEqual({ macos: '14.5', model: 'other' });
+    expect(statsBody('app_recording_started', '0.5.0', d).props).toEqual({ macos: '14.5', model: 'other' });
+    // у других событий модели нет
+    expect(statsBody('app_started', '0.5.0', d, { model: 'gigaam' }).props).toEqual({ macos: '14.5' });
+  });
+
   test('отказ итогов при выключенной статистике не уходит', async () => {
     const { d, calls } = deps({ enabled: () => false });
     expect(await sendStat('app_summary_failed', d, { cls: 'timeout' })).toBe('off');

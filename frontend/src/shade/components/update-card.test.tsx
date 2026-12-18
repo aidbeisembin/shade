@@ -1,9 +1,12 @@
 // Карточка обновления (UpdateCard): что видно на каждом шаге. bun test src/shade (pnpm test).
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import * as React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { UpdateCard } from './UpdateCard';
 import { resetLangForTests } from '@/shade/lib/lang';
+
+const opened: unknown[] = [];
+mock.module('@tauri-apps/api/core', () => ({ invoke: async (cmd: string, args: unknown) => { opened.push({ cmd, args }); } }));
 
 (globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 const g = globalThis as unknown as Record<string, unknown>;
@@ -27,8 +30,11 @@ function render(phase: React.ComponentProps<typeof UpdateCard>['phase']) {
   });
   const text = () => JSON.stringify(r.toJSON());
   const buttons = () => r.root.findAllByType('button');
-  const action = () => buttons().filter((b) => b.props['aria-label'] !== 'Закрыть');
-  return { r, calls, text, buttons, action };
+  const all = () => buttons().filter((b) => b.props['aria-label'] !== 'Закрыть');
+  const label = (b: TestRenderer.ReactTestInstance) => b.findAll((n) => typeof n.children?.[0] === 'string').map((n) => n.children.join('')).join(' ');
+  const whatsNew = () => all().filter((b) => /Что нового|What’s new/.test(label(b)));
+  const action = () => all().filter((b) => !whatsNew().includes(b));
+  return { r, calls, text, buttons, action, whatsNew };
 }
 
 test('готово: «Обновление X» и «Обновить», ставит только по кнопке', () => {
@@ -65,4 +71,26 @@ test('английский', () => {
   const { text } = render({ kind: 'ready', version: '0.5.0-beta.2' });
   expect(text()).toContain('Update 0.5.0-beta.2');
   expect(text()).toContain('Update');
+});
+
+test('готово: «Что нового» открывает страницу этой версии и не ставит обновление', () => {
+  opened.length = 0;
+  const { calls, whatsNew } = render({ kind: 'ready', version: '0.5.0-beta.6' });
+  expect(whatsNew()).toHaveLength(1);
+  act(() => whatsNew()[0].props.onClick());
+  expect(calls.update).toBe(0);
+  expect(opened).toEqual([{ cmd: 'open_external_url', args: { url: 'https://aidbeisembin.com/shade/whats-new/0-5-0-beta-6' } }]);
+});
+
+test('ставится и не получилось: «Что нового» не мешает', () => {
+  expect(render({ kind: 'installing', version: '0.5.0-beta.6' }).whatsNew()).toHaveLength(0);
+  expect(render({ kind: 'failed', version: '0.5.0-beta.6' }).whatsNew()).toHaveLength(0);
+});
+
+test('английский: «What’s new» ведёт на английскую страницу', () => {
+  resetLangForTests('en');
+  opened.length = 0;
+  const { whatsNew } = render({ kind: 'ready', version: '0.5.0-beta.6' });
+  act(() => whatsNew()[0].props.onClick());
+  expect(opened).toEqual([{ cmd: 'open_external_url', args: { url: 'https://aidbeisembin.com/shade/en/whats-new/0-5-0-beta-6' } }]);
 });

@@ -41,6 +41,9 @@ fake_root() {
   mkdir -p "$WORK/root/frontend/src-tauri" "$WORK/root/frontend/src/shade/lib"
   cp "$ROOT/frontend/src-tauri/tauri.conf.json" "$ROOT/frontend/src-tauri/Cargo.toml" "$WORK/root/frontend/src-tauri/"
   cp "$ROOT/frontend/src/shade/lib/beta-chat.ts" "$WORK/root/frontend/src/shade/lib/"
+  mkdir -p "$WORK/root/release-notes"
+  printf '%s\n' '{"version":"0.5.0-beta.1","title":"Тестовый выпуск","changes":["Первое изменение","Второе изменение"]}' > "$WORK/root/release-notes/0.5.0-beta.1.ru.json"
+  printf '%s\n' '{"version":"0.5.0-beta.1","title":"Test release","changes":["First change"]}' > "$WORK/root/release-notes/0.5.0-beta.1.en.json"
 }
 V=$(jq -r .version "$ROOT/frontend/src-tauri/tauri.conf.json")
 
@@ -163,6 +166,25 @@ check "описание: без чата, когда константа пуст
 sed -i.bak "s|^export const BETA_CHAT_URL = '.*';|export const BETA_CHAT_URL = 'https://t.me/shade_beta_test';|" "$WORK/root/frontend/src/shade/lib/beta-chat.ts"
 run env SHADE_ROOT="$WORK/root" bash "$HERE/release-notes.sh" 0.5.0-beta.1 "$WORK/SHA256SUMS.txt"
 check "описание: чат появляется, когда задан" has "Обсудить в чате беты в Telegram: https://t.me/shade_beta_test"
+check "описание: что нового раньше установки" first_then "## Тестовый выпуск" "## Установка"
+check "описание: изменения списком" has "- Второе изменение"
+check "описание: ссылка на страницу выпуска" has "Подробнее: [https://aidbeisembin.com/shade/whats-new/0-5-0-beta-1]"
+check "описание: не обещает, что статистики нет" bash -c "! grep -q 'статистику Shade не собирает' <<<'$OUT'"
+run env SHADE_ROOT="$WORK/root" bash "$HERE/release-notes.sh" 0.5.0-beta.2 "$WORK/SHA256SUMS.txt"
+check "описание: без текста выпуска сборка падает" test "$CODE" != 0
+
+# --- сводка выпуска для latest.json ---
+run env SHADE_ROOT="$WORK/root" bash "$HERE/release-summary.sh" 0.5.0-beta.1 text ru
+check "сводка: заголовок первой строкой" test "$(head -n1 <<<"$OUT")" = "Тестовый выпуск"
+check "сводка: изменения строками" has "- Первое изменение"
+check "сводка: без ссылки и разметки" bash -c "! grep -q '##\\|http' <<<'$OUT'"
+run env SHADE_ROOT="$WORK/root" bash "$HERE/release-summary.sh" 0.5.0-beta.1 markdown en
+check "сводка: английская страница" has "Details: [https://aidbeisembin.com/shade/en/whats-new/0-5-0-beta-1]"
+run env SHADE_ROOT="$ROOT" bash "$HERE/release-summary.sh" "$V" text ru
+check "сводка: у текущей версии $V есть" test "$CODE" = 0
+NOTES="$OUT"
+run bash "$HERE/make-latest-json.sh" "$V" "https://github.com/aidbeisembin/shade/releases/download/v$V/Shade_aarch64.app.tar.gz" "$WORK/a.sig" "$NOTES"
+check "latest.json: notes - сводка выпуска" test "$(jq -r .notes <<<"$OUT")" = "$NOTES"
 
 # --- README: тот же порядок способов, запасная команда рядом с инструкцией .dmg ---
 # Главный README на английском (страница репозитория), русский в README.ru.md; проверяются оба

@@ -28,6 +28,12 @@ export const STACK_GAP = 8;
  * (замер шрифтом приложения, docs/ui/notifications.md). Было до 400 px со сжатием до 360.
  */
 export const CORNER_WIDTH = 500;
+
+/**
+ * Карточка обновления сверху: две кнопки («Что нового», «Обновить») и полная версия в заголовке
+ * в одну строку на обоих языках. Уже - кнопки второй строкой (globals.css, @container 619px).
+ */
+export const TOP_WIDTH = 620;
 /** Прежнее имя ширины (тесты и стили). */
 export const TOAST_WIDTH = CORNER_WIDTH;
 
@@ -82,7 +88,7 @@ export const TOP_OFFSET = 12;
  */
 export function topNoticeLayout(viewportWidth: number): { width: number; left: number } {
   const side = WINDOW_RAIL + TOAST_EDGE;
-  const width = Math.max(0, Math.min(CORNER_WIDTH, viewportWidth - 2 * side));
+  const width = Math.max(0, Math.min(TOP_WIDTH, viewportWidth - 2 * side));
   return { width, left: Math.round((viewportWidth - width) / 2) };
 }
 

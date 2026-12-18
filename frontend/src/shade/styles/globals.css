@@ -273,10 +273,9 @@
 
 /* Узкий угол (сбоку от кнопки записи меньше 500 px, lib/notice-stack.ts): заголовок и подпись
    в одну строку на всю ширину, действие второй строкой под текстом, крестик справа сверху.
-   Порог - CORNER_WIDTH: шире все строки с кнопкой помещаются в одну. Так же карточка сверху
-   (.shade-top, тот же контейнер): в окне 640 она 464 px. */
+   Порог - CORNER_WIDTH: шире все строки с кнопкой помещаются в одну. */
 @container shade-corner (max-width: 499px) {
-  :is(.shade-corner, .shade-top) [data-shade-notice]:has(> .shade-notice-actions) {
+  .shade-corner [data-shade-notice]:has(> .shade-notice-actions) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
@@ -284,17 +283,43 @@
       '. actions actions';
     row-gap: 12px;
   }
-  :is(.shade-corner, .shade-top) [data-shade-notice] > .shade-notice-mark {
+  .shade-corner [data-shade-notice] > .shade-notice-mark {
     grid-area: mark;
   }
-  :is(.shade-corner, .shade-top) [data-shade-notice] > .shade-notice-text {
+  .shade-corner [data-shade-notice] > .shade-notice-text {
     grid-area: text;
   }
-  :is(.shade-corner, .shade-top) [data-shade-notice] > .shade-notice-actions {
+  .shade-corner [data-shade-notice] > .shade-notice-actions {
     grid-area: actions;
     justify-self: start;
   }
-  :is(.shade-corner, .shade-top) [data-shade-notice] > .shade-notice-close {
+  .shade-corner [data-shade-notice] > .shade-notice-close {
+    grid-area: close;
+  }
+}
+
+/* Карточка сверху (.shade-top, тот же контейнер) так же, но порог TOP_WIDTH: у неё две кнопки
+   («Что нового» и «Обновить»), в одну строку с полной версией они встают от 620 px; в окне 640 она 464 px. */
+@container shade-corner (max-width: 619px) {
+  .shade-top [data-shade-notice]:has(> .shade-notice-actions) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'mark text close'
+      '. actions actions';
+    row-gap: 12px;
+  }
+  .shade-top [data-shade-notice] > .shade-notice-mark {
+    grid-area: mark;
+  }
+  .shade-top [data-shade-notice] > .shade-notice-text {
+    grid-area: text;
+  }
+  .shade-top [data-shade-notice] > .shade-notice-actions {
+    grid-area: actions;
+    justify-self: start;
+  }
+  .shade-top [data-shade-notice] > .shade-notice-close {
     grid-area: close;
   }
 }
@@ -395,16 +420,16 @@ body:has(.shade-dialog-overlay) :is(.shade-corner, .shade-top) {
 
 /* Карточка обновления сверху по центру окна (components/TopNotice.tsx, решение владельца
    10.12.2026, docs/ui/notifications.md). Ширина как topNoticeLayout в lib/notice-stack.ts: не
-   шире 500 px и по бокам не ближе 88 px к краю окна (колонка 72 px со светофором + 16). Выезжает
-   сверху вниз 220 мс с замедлением в конце, уходит вверх 200 мс с ускорением; без размытия
-   (подложка стекла не мигает). Тот же контейнер, что у угла: уже 500 px действие под текстом. */
+   шире 620 px (TOP_WIDTH) и по бокам не ближе 88 px к краю окна (колонка 72 px со светофором + 16).
+   Выезжает сверху вниз 220 мс с замедлением в конце, уходит вверх 200 мс с ускорением; без размытия
+   (подложка стекла не мигает). Тот же контейнер, что у угла: уже 620 px действия под текстом. */
 .shade-top {
   container: shade-corner / inline-size;
   top: 12px;
   left: 0;
   right: 0;
   margin: 0 auto;
-  width: min(500px, calc(100vw - 176px));
+  width: min(620px, calc(100vw - 176px));
 }
 
 .shade-top-item {
