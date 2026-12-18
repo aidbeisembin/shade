@@ -14,6 +14,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { getLang, useLang } from '@/shade/lib/lang';
 import { shadeToast } from '@/shade/lib/toasts';
 import { whatsNewUrl } from '@/shade/lib/whats-new-link';
+import { SHADE_LINK } from '@/shade/lib/link';
+import { cn } from '@/shade/lib/utils';
 import { t, tf } from '@/shade/strings';
 
 type Shown = Extract<UpdatePhase, { kind: 'ready' | 'installing' | 'failed' }>;
@@ -52,7 +54,7 @@ export function UpdateCard({ phase, onUpdate, onClose }: { phase: Shown; onUpdat
               type="button"
               data-whats-new
               onClick={() => openWhatsNew(phase.version)}
-              className="shrink-0 cursor-pointer rounded-sm text-muted-foreground underline decoration-current/40 underline-offset-2 transition-colors hover:text-foreground hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              className={cn('shrink-0', SHADE_LINK)}
             >
               {t('updateWhatsNew')}
             </button>

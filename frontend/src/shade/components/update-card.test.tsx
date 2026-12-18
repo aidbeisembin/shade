@@ -6,7 +6,13 @@ import { UpdateCard } from './UpdateCard';
 import { resetLangForTests } from '@/shade/lib/lang';
 
 const opened: unknown[] = [];
-mock.module('@tauri-apps/api/core', () => ({ invoke: async (cmd: string, args: unknown) => { opened.push({ cmd, args }); } }));
+// Подмена модуля действует на весь прогон bun: остальные команды падают, как без ядра в тестах
+mock.module('@tauri-apps/api/core', () => ({
+  invoke: async (cmd: string, args: unknown) => {
+    if (cmd !== 'open_external_url') throw new Error(`no Tauri in tests: ${cmd}`);
+    opened.push({ cmd, args });
+  },
+}));
 
 (globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 const g = globalThis as unknown as Record<string, unknown>;
@@ -81,7 +87,8 @@ test('готово: «Что нового» тихой ссылкой, откр�
   expect(label(whatsNew()[0])).toBe('Что нового');
   // кнопка-пилюля одна: «Обновить»
   expect(action()).toHaveLength(1);
-  expect(whatsNew()[0].props.className).not.toContain('rounded-full');
+  expect(whatsNew()[0].props.className).toContain('text-link');
+  expect(whatsNew()[0].props.className).not.toMatch(/(^|\s)underline(\s|$)|rounded-full/);
   act(() => whatsNew()[0].props.onClick());
   expect(calls.update).toBe(0);
   expect(opened).toEqual([{ cmd: 'open_external_url', args: { url: 'https://aidbeisembin.com/shade/whats-new/0-5-0-beta-6' } }]);
