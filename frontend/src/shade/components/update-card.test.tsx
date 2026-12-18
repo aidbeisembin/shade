@@ -31,9 +31,9 @@ function render(phase: React.ComponentProps<typeof UpdateCard>['phase']) {
   return { r, calls, text, buttons, action };
 }
 
-test('готово: «Доступна версия X» и «Обновить», ставит только по кнопке', () => {
+test('готово: «Обновление X» и «Обновить», ставит только по кнопке', () => {
   const { text, buttons, calls, action } = render({ kind: 'ready', version: '0.5.0-beta.2' });
-  expect(text()).toContain('Доступна версия 0.5.0-beta.2');
+  expect(text()).toContain('Обновление 0.5.0-beta.2');
   expect(text()).toContain('Обновить');
   expect(action()).toHaveLength(1);
   const update = action()[0];
@@ -63,6 +63,6 @@ test('не получилось: текущая версия на месте, б
 test('английский', () => {
   resetLangForTests('en');
   const { text } = render({ kind: 'ready', version: '0.5.0-beta.2' });
-  expect(text()).toContain('Version 0.5.0-beta.2 is available');
+  expect(text()).toContain('Update 0.5.0-beta.2');
   expect(text()).toContain('Update');
 });

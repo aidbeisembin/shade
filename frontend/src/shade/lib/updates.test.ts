@@ -53,7 +53,7 @@ describe('проверка', () => {
     expect(c.visible()).toBe(false);
   });
 
-  test('новая версия: скачана и проверена, потом карточка «Доступна версия X»', async () => {
+  test('новая версия: скачана и проверена, потом карточка «Обновление X»', async () => {
     const u = handle();
     const c = new UpdateController(deps({ check: async () => u.h }).d);
     expect(await c.check()).toBe('ready');

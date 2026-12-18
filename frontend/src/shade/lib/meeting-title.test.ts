@@ -1,5 +1,5 @@
 // Название встречи: запрос, чистка ответа модели, отказ от пустого, общего, длинного и многострочного
-// (задача 10.12.2026: 3-6 слов, до 48 знаков, мусор не чиним).
+// (задача 10.12.2026: 2-6 слов с 18.12, до 48 знаков, мусор не чиним).
 // Запуск: bun test src/shade (pnpm test).
 import { describe, expect, test } from 'bun:test';
 import {
@@ -79,7 +79,7 @@ describe('язык встречи', () => {
 describe('запрос', () => {
   test('русский: условия названия на месте', () => {
     const p = buildTitlePrompt('Обсуждаем бюджет', 'ru');
-    expect(p.user).toContain('от 3 до 6 слов, не больше 48 знаков');
+    expect(p.user).toContain('от 2 до 6 слов, не больше 48 знаков');
     expect(p.user).toContain('не начинай со слов «Встреча», «Созвон», «Обсуждение»');
     expect(p.user).toContain('без кавычек');
     expect(p.user).toContain('без точки');
@@ -88,7 +88,7 @@ describe('запрос', () => {
   });
   test('английский запрос просит английское название', () => {
     const p = buildTitlePrompt('We discuss the budget', 'en');
-    expect(p.user).toContain('3 to 6 words, at most 48 characters, in English');
+    expect(p.user).toContain('2 to 6 words, at most 48 characters, in English');
     expect(p.user).toContain('do not start with "Meeting", "Call" or "Discussion"');
     expect(p.user).toContain('do not use people');
     expect(p.user).not.toMatch(/[Ѐ-ӿ]/);
@@ -141,9 +141,10 @@ describe('ответ модели: чистка', () => {
     expect(ok('Бюджет на квартал...')).toBe('Бюджет на квартал');
     expect(ok('Бюджет на квартал!')).toBe('Бюджет на квартал');
   });
-  test('предлог в конце уходит; осталось меньше трёх слов - отказ', () => {
+  test('предлог в конце уходит; осталось одно слово - отказ', () => {
     expect(ok('Сроки релиза мобильного приложения для')).toBe('Сроки релиза мобильного приложения');
-    expect(ok('Сроки релиза для')).toBe('×too-short');
+    expect(ok('Сроки релиза для')).toBe('Сроки релиза');
+    expect(ok('Бюджет на')).toBe('×too-short');
   });
   test('английское название', () => {
     expect(ok('"release schedule for the mobile app."', 'en')).toBe('Release schedule for the mobile app');
@@ -151,8 +152,9 @@ describe('ответ модели: чистка', () => {
   });
 });
 
-describe('ответ модели: 3-6 слов и до 48 знаков, длинное не режется', () => {
-  test('ровно 3 и ровно 6 слов проходят', () => {
+describe('ответ модели: 2-6 слов и до 48 знаков, длинное не режется', () => {
+  test('ровно 2 и ровно 6 слов проходят', () => {
+    expect(ok('Подготовка релиза')).toBe('Подготовка релиза');
     expect(ok('Бюджет на квартал')).toBe('Бюджет на квартал');
     expect(ok('Сроки релиза мобильного приложения для клиентов')).toBe('Сроки релиза мобильного приложения для клиентов');
   });
@@ -170,9 +172,9 @@ describe('ответ модели: 3-6 слов и до 48 знаков, дли�
     expect(ok('Бюджет на квартал\nСроки релиза приложения')).toBe('×multiline');
     expect(ok('```\nБюджет на квартал\n```')).toBe('×multiline');
   });
-  test('меньше трёх слов: отказ', () => {
+  test('одно слово: отказ', () => {
     expect(ok('Бюджет')).toBe('×too-short');
-    expect(ok('Бюджет квартала')).toBe('×too-short');
+    expect(ok('Budget', 'en')).toBe('×too-short');
   });
 });
 

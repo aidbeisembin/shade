@@ -93,7 +93,7 @@ export const ru = {
   startFailedShort: 'Попробуйте ещё раз',
   startTimedOut: 'Не удалось начать за 30 секунд',
   idleAskTitle: 'Запись ещё нужна?',
-  idleAskHint: 'Тишина {silence} мин, остановлю через {stop}',
+  idleAskHint: 'Тишина {silence} мин, остановлю через {stop} мин',
   idleKeep: 'Продолжить',
   idleNotifyBody: 'Речи нет {silence} минут. Через {stop} минут запись остановится сама',
   sourceLostMicTitle: 'Микрофон не пишется',
@@ -710,7 +710,7 @@ export const ru = {
   betaChat: 'Обсудить в чате беты',
 
   // Обновления (components/UpdateCard, lib/updates.ts, docs/release.md)
-  updateAvailable: 'Доступна версия {version}',
+  updateAvailable: 'Обновление {version}',
   updateHint: 'Встречи и настройки останутся',
   updateAction: 'Обновить',
   updateInstalling: 'Обновляю…',
@@ -798,7 +798,7 @@ export const en: Mirror<RuDict> = {
   startFailedShort: 'Try again',
   startTimedOut: 'Could not start within 30 seconds',
   idleAskTitle: 'Still recording?',
-  idleAskHint: 'Silent {silence} min, stopping in {stop}',
+  idleAskHint: 'Silent {silence} min, stopping in {stop} min',
   idleKeep: 'Keep recording',
   idleNotifyBody: 'No speech for {silence} minutes. The recording will stop by itself in {stop} minutes',
   sourceLostMicTitle: 'Microphone is not recording',
@@ -1400,7 +1400,7 @@ export const en: Mirror<RuDict> = {
   statsHint: 'Only the facts: launch, recording started, summary ready, the kind of summary error, Shade and macOS version. No audio, text or meeting titles',
   betaChat: 'Discuss in the beta chat',
 
-  updateAvailable: 'Version {version} is available',
+  updateAvailable: 'Update {version}',
   updateHint: 'Meetings and settings stay',
   updateAction: 'Update',
   updateInstalling: 'Updating…',
