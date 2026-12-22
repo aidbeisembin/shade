@@ -1,0 +1,127 @@
+//! Память Metal у Whisper (Shade). whisper.cpp заводит Metal заново на каждое состояние
+//! (`create_state`, то есть на каждый кусок речи). До правки `vendor/whisper-rs-sys` после каждого
+//! раза оставались исходник шейдеров (384 КБ) и сотни временных объектов: за встречи набегали гигабайты.
+//!
+//! Меряет дочерний процесс (этот же файл тестов с одним тестом): соседние тесты не искажают счёт.
+//! Поток без autorelease pool, как рабочие потоки tokio в приложении.
+//! Нет Metal (виртуальная машина): пропуск, `SHADE_REQUIRE_METAL=1` делает его ошибкой.
+//! Whisper целиком: `SHADE_GUARD_MODELS_DIR` (папка с `ggml-tiny.bin`), без неё пропуск,
+//! `SHADE_REQUIRE_WHISPER=1` делает его ошибкой.
+
+use std::ffi::c_void;
+use std::process::Command;
+use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+
+/// Первые циклы заполняют кэши Metal и в счёт не идут.
+const WARMUP: usize = 5;
+const CYCLES: usize = 20;
+/// Утечка была около 400 КБ и 380 блоков на цикл.
+const MAX_BYTES_PER_CYCLE: i64 = 32 * 1024;
+const MAX_BLOCKS_PER_CYCLE: i64 = 40;
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct MallocStatistics {
+    blocks_in_use: u32,
+    size_in_use: usize,
+    max_size_in_use: usize,
+    size_allocated: usize,
+}
+
+extern "C" {
+    fn malloc_zone_statistics(zone: *mut c_void, stats: *mut MallocStatistics);
+    fn ggml_backend_metal_init() -> *mut c_void;
+    fn ggml_backend_free(backend: *mut c_void);
+}
+
+fn in_use() -> (i64, i64) {
+    let mut s = MallocStatistics::default();
+    // SAFETY: нулевая зона значит «все зоны», структура совпадает с malloc_statistics_t
+    unsafe { malloc_zone_statistics(std::ptr::null_mut(), &mut s) };
+    (s.size_in_use as i64, i64::from(s.blocks_in_use))
+}
+
+/// Прирост занятой памяти на один цикл: байты и блоки.
+fn growth(mut cycle: impl FnMut()) -> (i64, i64) {
+    (0..WARMUP).for_each(|_| cycle());
+    let (bytes, blocks) = in_use();
+    (0..CYCLES).for_each(|_| cycle());
+    let (bytes_after, blocks_after) = in_use();
+    ((bytes_after - bytes) / CYCLES as i64, (blocks_after - blocks) / CYCLES as i64)
+}
+
+/// Запускает измерение в своём процессе. `None`: дочерний тест сообщил, что мерить не на чем.
+fn measure(child: &str) -> Option<(i64, i64)> {
+    let out = Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", &format!("whisper_engine::metal_leak_tests::{child}"), "--ignored", "--nocapture"])
+        .output()
+        .expect("child test");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{child} failed:\n{text}\n{}", String::from_utf8_lossy(&out.stderr));
+    if text.contains("NO_METAL") {
+        return None;
+    }
+    let line = text.lines().find_map(|l| l.split("GROWTH ").nth(1)).unwrap_or_else(|| panic!("no result:\n{text}"));
+    let mut it = line.split_whitespace().map(|n| n.parse::<i64>().expect("number"));
+    Some((it.next().unwrap(), it.next().unwrap()))
+}
+
+fn assert_flat(what: &str, (bytes, blocks): (i64, i64)) {
+    println!("{what}: {bytes} bytes, {blocks} blocks per cycle");
+    assert!(bytes <= MAX_BYTES_PER_CYCLE, "{what}: {bytes} bytes stay after each cycle");
+    assert!(blocks <= MAX_BLOCKS_PER_CYCLE, "{what}: {blocks} blocks stay after each cycle");
+}
+
+#[test]
+#[ignore = "measured in its own process by metal_backend_frees_its_memory"]
+fn child_metal_backend() {
+    // SAFETY: функции ggml-metal.h и ggml-backend.h, указатель освобождается один раз
+    unsafe {
+        let first = ggml_backend_metal_init();
+        if first.is_null() {
+            println!("NO_METAL");
+            return;
+        }
+        ggml_backend_free(first);
+        let (bytes, blocks) = growth(|| ggml_backend_free(ggml_backend_metal_init()));
+        println!("GROWTH {bytes} {blocks}");
+    }
+}
+
+#[test]
+#[ignore = "measured in its own process by whisper_piece_frees_its_memory"]
+fn child_whisper_piece() {
+    let model = std::path::Path::new(&std::env::var("SHADE_GUARD_MODELS_DIR").unwrap()).join("ggml-tiny.bin");
+    let ctx = WhisperContext::new_with_params(&model.to_string_lossy(), WhisperContextParameters::default()).expect("model");
+    // Две секунды тона: текст не важен, важен весь путь куска, от состояния до распознавания
+    let audio: Vec<f32> = (0..32_000).map(|i| (i as f32 * 0.17).sin() * 0.2).collect();
+    let (bytes, blocks) = growth(|| {
+        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+        params.set_print_progress(false);
+        params.set_print_realtime(false);
+        params.set_print_timestamps(false);
+        ctx.create_state().expect("state").full(params, &audio).expect("recognition");
+    });
+    println!("GROWTH {bytes} {blocks}");
+}
+
+#[test]
+fn metal_backend_frees_its_memory() {
+    match measure("child_metal_backend") {
+        Some(g) => assert_flat("metal backend", g),
+        None => {
+            assert!(std::env::var("SHADE_REQUIRE_METAL").is_err(), "Metal is required but not available");
+            eprintln!("skipped: no Metal device");
+        }
+    }
+}
+
+#[test]
+fn whisper_piece_frees_its_memory() {
+    if std::env::var("SHADE_GUARD_MODELS_DIR").is_err() {
+        assert!(std::env::var("SHADE_REQUIRE_WHISPER").is_err(), "SHADE_GUARD_MODELS_DIR is required");
+        eprintln!("skipped: SHADE_GUARD_MODELS_DIR is not set");
+        return;
+    }
+    assert_flat("whisper piece", measure("child_whisper_piece").expect("Whisper runs without Metal too"));
+}

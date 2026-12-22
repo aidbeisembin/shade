@@ -446,6 +446,13 @@ static struct ggml_backend_metal_context * ggml_metal_init(ggml_backend_dev_t de
                 //[options setFastMathEnabled:false];
 
                 metal_library = [device newLibraryWithSource:src options:options error:&error];
+
+                // Shade: no ARC here, both are owned by us (+1) and were never released
+                [options release];
+#if GGML_METAL_EMBED_LIBRARY
+                [src release];
+#endif
+
                 if (error) {
                     GGML_LOG_ERROR("%s: error: %s\n", __func__, [[error description] UTF8String]);
                     return NULL;
@@ -3627,7 +3634,13 @@ static ggml_guid_t ggml_backend_metal_guid(void) {
 ggml_backend_t ggml_backend_metal_init(void) {
     ggml_backend_dev_t dev = ggml_backend_reg_dev_get(ggml_backend_metal_reg(), 0);
 
-    struct ggml_backend_metal_context * ctx = ggml_metal_init(dev);
+    struct ggml_backend_metal_context * ctx = NULL;
+
+    // Shade: Metal autoreleases temporaries while it loads the kernels; the calling thread may have no pool
+    @autoreleasepool {
+        ctx = ggml_metal_init(dev);
+    }
+
     if (ctx == NULL) {
         GGML_LOG_ERROR("%s: error: failed to allocate context\n", __func__);
         return NULL;
@@ -3727,7 +3740,13 @@ static void ggml_backend_metal_device_get_props(ggml_backend_dev_t dev, struct g
 }
 
 static ggml_backend_t ggml_backend_metal_device_init(ggml_backend_dev_t dev, const char * params) {
-    struct ggml_backend_metal_context * ctx = ggml_metal_init(dev);
+    struct ggml_backend_metal_context * ctx = NULL;
+
+    // Shade: Metal autoreleases temporaries while it loads the kernels; the calling thread may have no pool
+    @autoreleasepool {
+        ctx = ggml_metal_init(dev);
+    }
+
     if (ctx == NULL) {
         GGML_LOG_ERROR("%s: error: failed to allocate context\n", __func__);
         return NULL;

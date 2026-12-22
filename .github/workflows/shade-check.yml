@@ -180,6 +180,13 @@ jobs:
           CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
         run: 'cargo test -p shade --lib -- summary:: shade_diag'
 
+      # Память Metal после каждого куска речи: docs/isolation.md, раздел 18. Модель не нужна;
+      # состояние Whisper целиком проверяется на Mac (SHADE_GUARD_MODELS_DIR, docs/dev.md).
+      - name: Whisper Metal memory (cargo test -p shade --lib -- whisper_engine::metal_leak)
+        env:
+          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
+        run: cargo test -p shade --lib -- whisper_engine::metal_leak --nocapture
+
       - name: Pinned ffmpeg is the one in the build
         working-directory: frontend/src-tauri
         run: |

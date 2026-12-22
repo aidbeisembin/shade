@@ -288,3 +288,18 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 Новые события ядра: `recording-idle-ask`, `recording-idle-cleared`, `recording-source-lost`, `recording-source-back`, `recording-save-failing`, `recording-auto-stopping`, `recording-auto-stopped`. `recording-error` теперь слушает интерфейс (`frontend/src/shade/lib/use-recording-watch.ts`). После автоостановки ядро шлёт `recording-stop-complete`, как после остановки из трея: встречу сохраняет тот же код.
 
 Замеры идут локально: `docs/dev.md`.
+
+## 18. Правки ядра: утечка памяти Metal у Whisper
+
+Разрешение владельца 2026-12-22 («Исправить утечку»): разовая правка ядра только для этой утечки. Команды, события, форматы данных, миграции, ключи и параметры распознавания не менялись. Замеры и решение: `docs/case/decisions.md`, 2026-12-22.
+
+| Файл | Что | Зачем |
+|---|---|---|
+| `src-tauri/vendor/whisper-rs-sys/` (новый) | Копия `whisper-rs-sys` 0.11.1 с crates.io (SHA-256 архива `76bab42b2c319e3a1e0280137c59368072348d3277873c7588b6466a127dca58`), без `Cargo.toml.orig` | Библиотеку нельзя поправить снаружи |
+| `src-tauri/vendor/whisper-rs-sys/whisper.cpp/ggml/src/ggml-metal.m` | Единственный изменённый файл копии, места помечены `Shade:`. После компиляции шейдеров освобождаются исходник и параметры; подготовка Metal идёт в своём `@autoreleasepool` (временные объекты Metal удаляются сразу) | После каждого состояния Whisper, то есть каждого куска речи, оставалось около 415 КБ до перезапуска |
+| `Cargo.toml` (корень) | `[patch.crates-io]` на копию, `exclude` для неё | `[patch]` в `src-tauri/Cargo.toml` cargo не читает |
+| `frontend/.gitignore` | Исключение для копии | Правило `whisper.cpp/` прятало её от git |
+| `src-tauri/src/whisper_engine/metal_leak_tests.rs` (новый, только тесты), `mod.rs` | Прирост памяти на цикл Metal и на состояние Whisper, в отдельном процессе | Утечка не вернётся незаметно |
+| `.github/workflows/shade-check.yml` | Шаг `cargo test -p shade --lib -- whisper_engine::metal_leak` | То же в CI |
+
+При обновлении `whisper-rs`: удалить копию и `[patch]`, прогнать `metal_leak_tests`. Прошли: копия больше не нужна. Упали: перенести правку.
