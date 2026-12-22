@@ -927,14 +927,15 @@ html body[data-scroll-locked] {
 
 /* Уровень звука в капсуле записи: полосы по событию ядра recording-level
    (lib/recording-level.ts), высоту ставит RecordDock напрямую. Только transform. */
+/* Без transition: на полосах, которые движутся всю запись, WebKit копит анимации в памяти
+   (lib/level-bars.ts). Плавно ложатся только на паузе: это один раз. */
 .shade-level-bar {
   transform-origin: bottom;
-  transition: transform 0.12s linear;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .shade-level-bar {
-    transition: none;
+@media (prefers-reduced-motion: no-preference) {
+  [data-paused] > .shade-level-bar {
+    transition: transform 0.12s linear;
   }
 }
 
