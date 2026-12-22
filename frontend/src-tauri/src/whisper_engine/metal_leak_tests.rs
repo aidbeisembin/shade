@@ -32,6 +32,8 @@ extern "C" {
     fn malloc_zone_statistics(zone: *mut c_void, stats: *mut MallocStatistics);
     fn ggml_backend_metal_init() -> *mut c_void;
     fn ggml_backend_free(backend: *mut c_void);
+    fn ggml_backend_metal_buffer_type() -> *mut c_void;
+    fn ggml_backend_buft_get_max_size(buft: *mut c_void) -> usize;
 }
 
 fn in_use() -> (i64, i64) {
@@ -50,7 +52,8 @@ fn growth(mut cycle: impl FnMut()) -> (i64, i64) {
     ((bytes_after - bytes) / CYCLES as i64, (blocks_after - blocks) / CYCLES as i64)
 }
 
-/// Запускает измерение в своём процессе. `None`: дочерний тест сообщил, что мерить не на чем.
+/// Запускает измерение в своём процессе: два числа после `GROWTH`. `None`: дочерний тест сообщил,
+/// что мерить не на чем.
 fn measure(child: &str) -> Option<(i64, i64)> {
     let out = Command::new(std::env::current_exe().expect("test binary"))
         .args(["--exact", &format!("whisper_engine::metal_leak_tests::{child}"), "--ignored", "--nocapture"])
@@ -88,6 +91,34 @@ fn child_metal_backend() {
     }
 }
 
+/// Две модели Whisper грузятся или выгружаются одновременно: каждая берёт и отпускает видеокарту.
+/// До правки счётчик был без замка, и вторая видела «пустую» видеокарту (размер буфера 0).
+#[test]
+#[ignore = "run in its own process by metal_device_is_shared_safely"]
+fn child_metal_device_threads() {
+    // SAFETY: функции ggml-metal.h и ggml-backend.h; тип буфера живёт до конца процесса.
+    // Первый запуск регистрирует видеокарту: до него тип буфера ссылается в никуда
+    unsafe {
+        let first = ggml_backend_metal_init();
+        if first.is_null() {
+            println!("NO_METAL");
+            return;
+        }
+        ggml_backend_free(first);
+    }
+    let threads: Vec<_> = (0..4)
+        .map(|_| {
+            std::thread::spawn(|| {
+                (0..5_000)
+                    .filter(|_| unsafe { ggml_backend_buft_get_max_size(ggml_backend_metal_buffer_type()) } == 0)
+                    .count() as i64
+            })
+        })
+        .collect();
+    let lost: i64 = threads.into_iter().map(|t| t.join().expect("thread")).sum();
+    println!("GROWTH {lost} 0");
+}
+
 #[test]
 #[ignore = "measured in its own process by whisper_piece_frees_its_memory"]
 fn child_whisper_piece() {
@@ -109,6 +140,17 @@ fn child_whisper_piece() {
 fn metal_backend_frees_its_memory() {
     match measure("child_metal_backend") {
         Some(g) => assert_flat("metal backend", g),
+        None => {
+            assert!(std::env::var("SHADE_REQUIRE_METAL").is_err(), "Metal is required but not available");
+            eprintln!("skipped: no Metal device");
+        }
+    }
+}
+
+#[test]
+fn metal_device_is_shared_safely() {
+    match measure("child_metal_device_threads") {
+        Some((lost, _)) => assert_eq!(lost, 0, "the Metal device disappeared {lost} times under parallel use"),
         None => {
             assert!(std::env::var("SHADE_REQUIRE_METAL").is_err(), "Metal is required but not available");
             eprintln!("skipped: no Metal device");

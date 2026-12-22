@@ -212,6 +212,15 @@ pub fn observe(audio: &[f32]) {
     }
 }
 
+/** Запись закончилась: модель определителя больше не нужна. Счёт (`TALLY`) остаётся: интерфейс
+    спрашивает о нём после остановки. Следующая запись загрузит модель снова в `observe`. */
+pub fn release() {
+    let freed = GUARD.lock().unwrap_or_else(|e| e.into_inner()).take().is_some();
+    if freed {
+        log::info!("[shade] lang guard: model unloaded");
+    }
+}
+
 /** Счёт записи одной строкой журнала (после каждой записи на GigaAM, worker.rs). Без текста речи. */
 pub fn tally_line(t: &EnglishTally) -> String {
     format!(
@@ -229,6 +238,24 @@ pub async fn lang_guard_english_heard() -> EnglishTally {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Настоящая модель: `SHADE_GUARD_MODELS_DIR` (папка с `ggml-tiny.bin`), без неё пропуск.
+    #[test]
+    fn release_frees_the_model_and_keeps_the_tally() {
+        let Ok(dir) = std::env::var("SHADE_GUARD_MODELS_DIR") else {
+            assert!(std::env::var("SHADE_REQUIRE_WHISPER").is_err(), "SHADE_GUARD_MODELS_DIR is required");
+            eprintln!("skipped: SHADE_GUARD_MODELS_DIR is not set");
+            return;
+        };
+        let path = Path::new(&dir).join(format!("ggml-{GUARD_MODEL}.bin"));
+        *GUARD.lock().unwrap() = Some(LangGuard::load(&path, true).unwrap());
+        *TALLY.lock().unwrap() = Some(EnglishTally { en_seconds: 7.0, ..Default::default() });
+
+        release();
+
+        assert!(GUARD.lock().unwrap().is_none(), "the detector stays in memory after the recording");
+        assert_eq!(tally().en_seconds, 7.0, "the interface asks for the tally after the stop");
+    }
 
     fn tally_of(chunks: &[(GuardVerdict, f32)]) -> EnglishTally {
         let mut t = EnglishTally::default();

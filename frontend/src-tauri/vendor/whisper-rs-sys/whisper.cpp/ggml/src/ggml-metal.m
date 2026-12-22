@@ -7,6 +7,8 @@
 
 #import <Metal/Metal.h>
 
+#include <os/lock.h> // Shade: see g_ggml_ctx_dev_main_lock
+
 #undef MIN
 #undef MAX
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -48,9 +50,15 @@ static struct ggml_backend_metal_device_context {
     /*.name                        =*/ "",
 };
 
+// Shade: two models may load or unload at the same time; the counter below had no lock,
+// so one thread could release the device while another was taking it
+static os_unfair_lock g_ggml_ctx_dev_main_lock = OS_UNFAIR_LOCK_INIT;
+
 // acquire
 static id<MTLDevice> ggml_backend_metal_device_acq(struct ggml_backend_metal_device_context * ctx) {
     assert(ctx != NULL);
+
+    os_unfair_lock_lock(&g_ggml_ctx_dev_main_lock);
 
     if (ctx->mtl_device == nil) {
         ctx->mtl_device = MTLCreateSystemDefaultDevice();
@@ -65,12 +73,19 @@ static id<MTLDevice> ggml_backend_metal_device_acq(struct ggml_backend_metal_dev
 
     ctx->mtl_device_ref_count++;
 
-    return ctx->mtl_device;
+    id<MTLDevice> device = ctx->mtl_device;
+
+    os_unfair_lock_unlock(&g_ggml_ctx_dev_main_lock);
+
+    return device;
 }
 
 // release
 static void ggml_backend_metal_device_rel(struct ggml_backend_metal_device_context * ctx) {
     assert(ctx != NULL);
+
+    os_unfair_lock_lock(&g_ggml_ctx_dev_main_lock);
+
     assert(ctx->mtl_device_ref_count > 0);
 
     ctx->mtl_device_ref_count--;
@@ -79,6 +94,8 @@ static void ggml_backend_metal_device_rel(struct ggml_backend_metal_device_conte
         [ctx->mtl_device release];
         ctx->mtl_device = nil;
     }
+
+    os_unfair_lock_unlock(&g_ggml_ctx_dev_main_lock);
 }
 
 // kernels

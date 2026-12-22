@@ -115,6 +115,11 @@ fn main() {
         });
     }
 
+    // Shade: the sources above are copied once, so an edit of this file never reached a warm target dir
+    let patched = "whisper.cpp/ggml/src/ggml-metal.m";
+    println!("cargo:rerun-if-changed={}", patched);
+    std::fs::copy(patched, out.join(patched)).expect("Failed to copy ggml-metal.m");
+
     if env::var("WHISPER_DONT_GENERATE_BINDINGS").is_ok() {
         let _: u64 = std::fs::copy("src/bindings.rs", out.join("bindings.rs"))
             .expect("Failed to copy bindings.rs");
