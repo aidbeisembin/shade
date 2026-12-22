@@ -8,6 +8,7 @@
 //! Whisper целиком: `SHADE_GUARD_MODELS_DIR` (папка с `ggml-tiny.bin`), без неё пропуск,
 //! `SHADE_REQUIRE_WHISPER=1` делает его ошибкой.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::process::Command;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
@@ -43,13 +44,49 @@ fn in_use() -> (i64, i64) {
     (s.size_in_use as i64, i64::from(s.blocks_in_use))
 }
 
-/// Прирост занятой памяти на один цикл: байты и блоки.
+/// Прирост занятой памяти на один цикл: байты и блоки. Много осталось: печатает, что именно.
 fn growth(mut cycle: impl FnMut()) -> (i64, i64) {
     (0..WARMUP).for_each(|_| cycle());
+    let before = heap_classes();
     let (bytes, blocks) = in_use();
     (0..CYCLES).for_each(|_| cycle());
     let (bytes_after, blocks_after) = in_use();
-    ((bytes_after - bytes) / CYCLES as i64, (blocks_after - blocks) / CYCLES as i64)
+    let g = ((bytes_after - bytes) / CYCLES as i64, (blocks_after - blocks) / CYCLES as i64);
+    if g.0 > MAX_BYTES_PER_CYCLE || g.1 > MAX_BLOCKS_PER_CYCLE {
+        print_heap_growth(&before);
+    }
+    g
+}
+
+/// Объекты в памяти процесса по классам (системная утилита `heap`): имя → (штук, байт).
+fn heap_classes() -> HashMap<String, (i64, i64)> {
+    let Ok(out) = Command::new("/usr/bin/heap").arg(std::process::id().to_string()).output() else {
+        return HashMap::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut it = line.split_whitespace();
+            let (count, bytes) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?);
+            it.next()?.parse::<f64>().ok()?;
+            Some((it.collect::<Vec<_>>().join(" "), (count, bytes)))
+        })
+        .collect()
+}
+
+fn print_heap_growth(before: &HashMap<String, (i64, i64)>) {
+    let mut grown: Vec<_> = heap_classes()
+        .into_iter()
+        .map(|(class, (count, bytes))| {
+            let (c0, b0) = before.get(&class).copied().unwrap_or_default();
+            (bytes - b0, count - c0, class)
+        })
+        .filter(|(_, count, _)| *count >= CYCLES as i64 / 2)
+        .collect();
+    grown.sort_by_key(|g| -g.0);
+    for (bytes, count, class) in grown.iter().take(25) {
+        println!("STAYS +{bytes} bytes, +{count} objects in {CYCLES} cycles: {class}");
+    }
 }
 
 /// Запускает измерение в своём процессе: два числа после `GROWTH`. `None`: дочерний тест сообщил,
@@ -65,6 +102,9 @@ fn measure(child: &str) -> Option<(i64, i64)> {
         return None;
     }
     let line = text.lines().find_map(|l| l.split("GROWTH ").nth(1)).unwrap_or_else(|| panic!("no result:\n{text}"));
+    text.lines().filter(|l| l.contains("STAYS ")).for_each(|l| println!("{l}"));
+    let gpu = String::from_utf8_lossy(&out.stderr).lines().find_map(|l| l.split("GPU name:").nth(1).map(str::trim).map(String::from));
+    println!("{child}: GPU {}", gpu.as_deref().unwrap_or("unknown"));
     let mut it = line.split_whitespace().map(|n| n.parse::<i64>().expect("number"));
     Some((it.next().unwrap(), it.next().unwrap()))
 }
