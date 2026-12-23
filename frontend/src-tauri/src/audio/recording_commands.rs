@@ -295,6 +295,11 @@ async fn prepare_audio_for_recording(
 ) -> Result<(), String> {
     use cpal::traits::{DeviceTrait, HostTrait};
 
+    #[cfg(test)]
+    if super::file_mic::current().is_some() {
+        return Ok(());
+    }
+
     let wake_name = system_device
         .map(|s| s.name.clone())
         .or_else(|| {

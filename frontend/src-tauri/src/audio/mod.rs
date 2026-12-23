@@ -61,6 +61,14 @@ mod vad_bench;
 #[cfg(test)]
 mod start_stop_bench;
 
+// Файл вместо микрофона и прогон записи целиком (Shade, вручную, docs/dev.md)
+#[cfg(test)]
+pub(crate) mod file_mic;
+#[cfg(test)]
+mod recording_bench;
+#[cfg(test)]
+mod recording_parts_bench;
+
 // Retranscription module (re-process stored audio with different settings)
 pub mod retranscription;
 

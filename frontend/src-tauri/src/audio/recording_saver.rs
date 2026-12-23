@@ -68,6 +68,12 @@ impl RecordingSaver {
         }
     }
 
+    /// Папка встречи без звука: замер цены `transcripts.json` (`recording_parts_bench.rs`).
+    #[cfg(test)]
+    pub(crate) fn for_bench(folder: PathBuf) -> Self {
+        Self { meeting_folder: Some(folder), ..Self::new() }
+    }
+
     /// Set the meeting name for this recording session
     pub fn set_meeting_name(&mut self, name: Option<String>) {
         self.meeting_name = name;

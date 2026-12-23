@@ -449,6 +449,14 @@ async fn set_language_preference(language: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Язык встречи для прогона записи (`audio/recording_bench.rs`): команда закрыта внутри модуля.
+#[cfg(test)]
+pub(crate) fn set_language_for_bench(language: &str) {
+    if let Ok(mut p) = RECOGNITION_PREFS.lock() {
+        p.set_language(language.to_string(), false);
+    }
+}
+
 // Internal helper function to get language preference (for use within Rust code):
 // действующее значение, то есть то, с чем началась идущая запись
 pub fn get_language_preference_internal() -> Option<String> {
