@@ -9,6 +9,9 @@ import { cn } from '@/shade/lib/utils';
 export const mainButtonClass = (busy: boolean, extra?: string) =>
   cn('w-full', busy ? 'disabled:opacity-100' : 'disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100', extra);
 
+/** Кнопки шага: в низком окне прилипают к нижнему краю, «Продолжить» видно без прокрутки (globals.css). */
+export const ACTIONS_CLASS = 'shade-ob-actions';
+
 /** Заголовок шага: 22/28, ровные строки (balance), колонка около 30 символов. */
 export const TITLE_CLASS = 'max-w-[30ch] text-balance text-[22px] font-bold leading-7';
 

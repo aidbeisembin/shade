@@ -239,7 +239,8 @@ export function ShadeOnboarding({ onComplete }: { onComplete: () => void }) {
         <div data-tauri-drag-region className="absolute left-2 top-2">
           <WindowBar />
         </div>
-        <div data-tauri-drag-region className="flex min-h-0 flex-1 overflow-y-auto px-4 py-4">
+        {/* Прокрутка начинается под кнопками окна (36 px): в низком окне содержимое не заезжает под них */}
+        <div data-tauri-drag-region className="shade-scroll mt-9 flex min-h-0 flex-1 pb-4 pl-4 pr-1.5 pt-1">
           <div className={cn('m-auto w-full max-w-[600px]', exiting && 'shade-ob-exit')}>
             <StepDots count={steps.length} current={Math.max(0, steps.indexOf(step))} />
             <section className="mt-4 rounded-tile bg-card p-5">

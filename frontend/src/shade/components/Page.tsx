@@ -11,10 +11,10 @@
 // - наверху остаётся компактная полоса (PageHeader): слева «Назад», название 17 px
 //   полужирное в одну строку (появляется, когда большой заголовок ушёл под полосу), справа
 //   действия. В покое без подложки;
-// - контент под полосой размывается, а не затемняется: прогрессивное размытие из трёх слоёв
-//   backdrop-filter с масками, сильное у верха и сходит на нет к нижнему краю полосы
-//   (.shade-head-blur). Ни тона, ни градиентов поверх контента. Слои лежат рядом с полосой, а
-//   не внутри элемента с фильтром: иначе размытие видело бы только саму полосу.
+// - контент под полосой размывается: прогрессивное размытие из трёх слоёв backdrop-filter с
+//   масками, сильное у верха и сходит на нет к нижнему краю полосы (.shade-head-blur), у
+//   сильного слоя тон поверхности, чтобы строки не просвечивали пятнами. Слои лежат рядом с
+//   полосой, а не внутри элемента с фильтром: иначе размытие видело бы только саму полосу.
 // Полоса прокрутки начинается под полосой (--head-h). Область прокрутки обрезана по радиусу
 // плитки (overflow hidden: в tile у самой плитки, в bento у обёртки области прокрутки).
 // Снизу запас --dock-space: над контентом плавает капсула записи (RecordDock), и контент
@@ -165,7 +165,7 @@ export function Page({ leading, title, actions, hero, children, layout = 'tile',
             радиусу каркаса (--frame-radius) через overflow hidden у обёртки, а не маской: маска и clip-path у
             области прокрутки отрезают размытию полосы всё, что под ней (контент оставался резким) */}
         <div className="-mr-2 h-full overflow-hidden rounded-frame">
-        <div ref={ref} className="shade-scroll shade-scroll-edge shade-scroll-under-head flex h-full flex-col gap-2 overflow-y-auto">
+        <div ref={ref} className="shade-scroll shade-scroll-edge shade-scroll-under-head flex h-full flex-col gap-2">
           {head}
           {heroBlock}
           {/* Последняя нейтральная плитка тянется до низа окна, под капсулу записи, с запасом снизу.
@@ -183,7 +183,7 @@ export function Page({ leading, title, actions, hero, children, layout = 'tile',
 
   return (
     <main data-layout="tile" className={cn('shade-page-in relative h-full min-w-0 flex-1 overflow-hidden rounded-frame bg-card', className)}>
-      <div ref={ref} className="shade-scroll shade-scroll-under-head h-full overflow-y-auto">
+      <div ref={ref} className="shade-scroll shade-scroll-under-head h-full">
         {head}
         {heroBlock}
         <div className={cn('shade-page-content w-full px-5 pb-[var(--dock-pad)]', header || hero ? 'pt-1' : 'pt-5')}>{children}</div>
@@ -220,7 +220,7 @@ export function PageHeader({
         <span />
       </div>
       {/* data-tauri-drag-region: поля полосы перетаскивают окно, двойной клик разворачивает */}
-      <header data-tauri-drag-region className="shade-sticky-head shade-gutter relative flex min-h-[88px] items-center gap-3 px-5 pb-3 pt-5">
+      <header data-tauri-drag-region className="shade-sticky-head relative flex min-h-[88px] items-center gap-3 px-5 pb-3 pt-5">
         {leading && <div className="flex shrink-0 items-center">{leading}</div>}
         <p
           className={cn('shade-head-title min-w-0 flex-1 truncate text-[17px] font-semibold leading-6', collapsed && 'is-on')}

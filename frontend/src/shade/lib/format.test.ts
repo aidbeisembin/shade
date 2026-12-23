@@ -1,6 +1,6 @@
 // Тесты форматов по языку (Intl): bun test src/shade (pnpm test).
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { dateGroup, displayTitle, displayTitleBrief, formatDateTime, formatDuration, formatFileSize, formatNumber, formatOffset, formatShortDate, formatTime, formatVolume, isAutoTitle } from './format';
+import { dateGroup, displayTitle, displayTitleBrief, formatDateTime, formatDuration, formatFileSize, formatNumber, formatOffset, formatShortDate, formatTime, formatVolume, isAutoTitle, quotedName } from './format';
 import { resetLangForTests, setLang } from './lang';
 
 const g = globalThis as unknown as Record<string, unknown>;
@@ -133,5 +133,24 @@ describe('объём встречи', () => {
   });
   test('нет данных: null', () => {
     expect(formatVolume(null, 0)).toBeNull();
+  });
+});
+
+describe('название в кавычках: вложенные не двоятся', () => {
+  test('ru: «…», внутри „…“', () => {
+    expect(quotedName('Планёрка')).toBe('«Планёрка»');
+    expect(quotedName('Дейли команды «Северный ветер»')).toBe('«Дейли команды „Северный ветер“»');
+    expect(quotedName('«Маяк»')).toBe('«„Маяк“»');
+    expect(quotedName('Созвон "Маяк" и “Orion”')).toBe('«Созвон „Маяк“ и „Orion“»');
+  });
+  test('en: “…”, внутри ‘…’, без русских кавычек', () => {
+    setLang('en');
+    expect(quotedName('Standup')).toBe('“Standup”');
+    expect(quotedName('Дейли «Ветер» и "Orion"')).toBe('“Дейли ‘Ветер’ и ‘Orion’”');
+  });
+  test('непарная кавычка и апостроф остаются, пробелы по краям убираются, $ не ломает подстановку', () => {
+    expect(quotedName(' Экран 27" ')).toBe('«Экран 27"»');
+    expect(quotedName("Anna's plan")).toBe("«Anna's plan»");
+    expect(quotedName('Бюджет $1 и $&')).toBe('«Бюджет $1 и $&»');
   });
 });
