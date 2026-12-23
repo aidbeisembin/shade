@@ -18,6 +18,8 @@ transcripts/
 chroma/
 models/
 whisper.cpp/
+# Копия библиотеки с правкой утечки Metal (docs/isolation.md): без неё ядро не соберётся
+!src-tauri/vendor/whisper-rs-sys/whisper.cpp/
 whisper-server*
 whisper-server-package/
 

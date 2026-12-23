@@ -47,7 +47,7 @@ pub fn live_engine_kind() -> Option<EngineKind> {
     *LIVE_ENGINE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn set_live_engine_kind(kind: Option<EngineKind>) {
+pub(crate) fn set_live_engine_kind(kind: Option<EngineKind>) {
     *LIVE_ENGINE.lock().unwrap_or_else(|e| e.into_inner()) = kind;
 }
 

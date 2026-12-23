@@ -12,6 +12,8 @@ mod ru_en_tests;
 mod lang_guard_tests;
 #[cfg(test)]
 mod pad_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod metal_leak_tests;
 #[cfg(test)]
 mod ru_en_bench;
 // pub mod stderr_suppressor;

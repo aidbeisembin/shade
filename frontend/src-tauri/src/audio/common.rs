@@ -62,6 +62,31 @@ pub(crate) async fn unload_engine(kind: EngineKind) {
     log::info!("{:?} model unload: {}", kind, if unloaded { "done" } else { "nothing was loaded" });
 }
 
+/// Модель нужна кому-то ещё: идёт запись (второй старт отклонён) или пакетная задача,
+/// которая выгрузит модель сама.
+fn model_is_in_use(recording: bool, batch: bool) -> bool {
+    recording || batch
+}
+
+/// Старт записи не удался: модель могла уже загрузиться (она грузится одновременно со звуком),
+/// и до следующей записи её никто не выгрузит. Замок движка: новый старт либо уже закончился
+/// (тогда идёт запись и модель не трогаем), либо начнётся после выгрузки и загрузит её снова.
+pub(crate) async fn unload_after_failed_start() {
+    use crate::audio::transcription::engine::{clear_live_engine_kind, live_engine_kind};
+    let _engine_lifecycle_guard = acquire_engine_lifecycle_lock().await;
+
+    let recording = crate::audio::recording_commands::is_recording().await;
+    let batch = crate::audio::import::is_import_in_progress()
+        || crate::audio::retranscription::is_retranscription_in_progress();
+    if model_is_in_use(recording, batch) {
+        log::info!("Failed start: model kept (recording: {recording}, batch: {batch})");
+        return;
+    }
+    let Some(kind) = live_engine_kind() else { return };
+    unload_engine(kind).await;
+    clear_live_engine_kind();
+}
+
 /// GigaAM для «Распознать заново» и импорта: скачана, цела, загружена. Иначе ошибка с причиной,
 /// и пакетная задача ничего не меняет (прежний текст остаётся).
 /// Не скачана или повреждена: `model-missing:<имя>` (как у Whisper), окно «Распознать заново»
@@ -268,5 +293,36 @@ mod tests {
 
         acquired_rx.await.unwrap();
         waiter.await.unwrap();
+    }
+
+    #[test]
+    fn failed_start_keeps_a_model_someone_else_uses() {
+        assert!(!model_is_in_use(false, false), "nobody uses it: unload");
+        assert!(model_is_in_use(true, false), "refused because a recording is running");
+        assert!(model_is_in_use(false, true), "import or retranscription is running");
+        assert!(model_is_in_use(true, true));
+    }
+
+    /// Настоящая модель: `SHADE_GUARD_MODELS_DIR` (папка с `ggml-tiny.bin`), без неё пропуск.
+    #[tokio::test]
+    async fn failed_start_unloads_the_loaded_model() {
+        use crate::audio::transcription::engine::{live_engine_kind, set_live_engine_kind};
+        use crate::whisper_engine::{commands::WHISPER_ENGINE, WhisperEngine};
+        let Ok(dir) = std::env::var("SHADE_GUARD_MODELS_DIR") else {
+            assert!(std::env::var("SHADE_REQUIRE_WHISPER").is_err(), "SHADE_GUARD_MODELS_DIR is required");
+            eprintln!("skipped: SHADE_GUARD_MODELS_DIR is not set");
+            return;
+        };
+        let engine = Arc::new(WhisperEngine::new_with_models_dir(Some(dir.into())).unwrap());
+        engine.discover_models().await.unwrap();
+        engine.load_model("tiny").await.unwrap();
+        *WHISPER_ENGINE.lock().unwrap() = Some(engine.clone());
+        set_live_engine_kind(Some(EngineKind::Whisper));
+
+        unload_after_failed_start().await;
+
+        assert!(!engine.is_model_loaded().await, "the model stays in memory after a failed start");
+        assert_eq!(live_engine_kind(), None);
+        *WHISPER_ENGINE.lock().unwrap() = None;
     }
 }
