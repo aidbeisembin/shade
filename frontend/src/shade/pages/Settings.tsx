@@ -25,7 +25,7 @@ import { t, type StringKey } from '@/shade/strings';
 import { useConfig, type NotificationSettings } from '@/contexts/ConfigContext';
 import { LANGS, setLang, useLang, type Lang } from '@/shade/lib/lang';
 import { MEETING_LANGUAGE_ID, MeetingLanguage, ModelChoice } from '@/shade/components/SpeechChoice';
-import { Row, Section, SelectField } from '@/shade/components/settings/kit';
+import { Row, Section, Segmented } from '@/shade/components/settings/kit';
 import { RecordingTab } from '@/shade/components/settings/RecordingTab';
 import { SummaryTab } from '@/shade/components/settings/SummaryTab';
 import { SpeechWords } from '@/shade/components/SpeechWords';
@@ -103,22 +103,21 @@ function NotificationsRow() {
 
 const LANG_NAME: Record<Lang, StringKey> = { ru: 'langRu', en: 'langEn' };
 
-/** Язык интерфейса: выбор запоминается и применяется сразу, без перезапуска (lib/lang.ts). */
+/**
+ * Язык интерфейса: выбор запоминается и применяется сразу, без перезапуска (lib/lang.ts). Теми же
+ * таблетками, что «Язык встреч» строкой ниже: список нужен, когда пунктов больше четырёх.
+ */
 function InterfaceLanguageRow() {
   const lang = useLang();
   return (
-    <Row title={t('interfaceLanguageRow')} hint={t('interfaceLanguageHint')}>
-      <SelectField
-        aria-label={t('interfaceLanguageRow')}
+    <Row title={t('interfaceLanguageRow')} hint={t('interfaceLanguageHint')} wide>
+      <Segmented
+        id="interface-language"
+        label={t('interfaceLanguageRow')}
         value={lang}
-        onChange={(e) => setLang(e.target.value as Lang)}
-      >
-        {LANGS.map((code) => (
-          <option key={code} value={code} lang={code}>
-            {t(LANG_NAME[code])}
-          </option>
-        ))}
-      </SelectField>
+        options={LANGS.map((code) => ({ value: code, label: t(LANG_NAME[code]) }))}
+        onChange={setLang}
+      />
     </Row>
   );
 }
