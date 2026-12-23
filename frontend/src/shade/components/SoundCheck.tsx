@@ -13,6 +13,7 @@ import { cn } from '@/shade/lib/utils';
 import { t } from '@/shade/strings';
 import { openPrivacySettings } from '@/shade/lib/onboarding';
 import { useConfig } from '@/contexts/ConfigContext';
+import { quotedName } from '@/shade/lib/format';
 import { useLang } from '@/shade/lib/lang';
 import { CheckIcon } from '@/shade/components/icons';
 
@@ -57,9 +58,9 @@ export function useSoundState(enabled: boolean): SoundState | null {
 export function silenceCause(s: SoundState | null): string {
   if (!s) return t('silenceCauseGeneric');
   if (s.inputs.length === 0) return t('silenceCauseNoAccess');
-  if (s.mic && !s.inputs.includes(s.mic)) return `${t('silenceCauseMicMissing')} «${s.mic}»`;
-  const mic = s.mic ? `${t('microphone')} «${s.mic}»` : t('defaultMicCap');
-  const system = s.system ? `${t('systemAudioLower')} «${s.system}»` : t('systemAudioDefaultLower');
+  if (s.mic && !s.inputs.includes(s.mic)) return `${t('silenceCauseMicMissing')} ${quotedName(s.mic)}`;
+  const mic = s.mic ? `${t('microphone')} ${quotedName(s.mic)}` : t('defaultMicCap');
+  const system = s.system ? `${t('systemAudioLower')} ${quotedName(s.system)}` : t('systemAudioDefaultLower');
   // Только устройства: вместе с «Проверьте…» подпись выходила в три строки, а проверку даёт кнопка рядом
   return `${mic}, ${system}`;
 }
@@ -94,12 +95,12 @@ export function SoundCheckDialog({ open, onOpenChange }: { open: boolean; onOpen
             <Row
               ok={access && micFound}
               title={t('microphone')}
-              value={micFound ? `«${s.mic ?? t('defaultMic')}»` : `«${s.mic}» ${t('notFound')}`}
+              value={micFound ? quotedName(s.mic ?? t('defaultMic')) : `${quotedName(s.mic ?? '')} ${t('notFound')}`}
             />
             <Row
               ok={Boolean(s.system) || s.outputs.length > 0}
               title={t('systemAudio')}
-              value={s.system ? `«${s.system}»` : t('systemAudioDefault')}
+              value={s.system ? quotedName(s.system) : t('systemAudioDefault')}
             />
           </ul>
         ) : (

@@ -80,7 +80,9 @@ export function Row({
         )}
       </div>
       {children !== undefined && children !== null && (
-        <div className={cn('flex shrink-0 items-center justify-end', wide ? 'max-w-full' : CONTROL_W, '[&>button:not([role=switch])]:w-full')}>{children}</div>
+        // Переключатель по своей ширине: в колонке 240 px он не помещался рядом с подписью в узком
+        // окне, уходил под неё и повисал посреди строки
+        <div className={cn('flex shrink-0 items-center justify-end has-[>[role=switch]]:w-auto has-[>[data-switch-slot]]:w-auto', wide ? 'max-w-full' : CONTROL_W, '[&>button:not([role=switch])]:w-full')}>{children}</div>
       )}
     </div>
   );

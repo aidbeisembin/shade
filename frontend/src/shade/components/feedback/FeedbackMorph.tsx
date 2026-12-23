@@ -21,6 +21,7 @@ import { START, canSend, flowReducer, type Flow } from '@/shade/lib/feedback/flo
 import { submitFeedback } from '@/shade/lib/feedback/store';
 import { after, spring } from '@/shade/lib/motion/spring';
 import { MORPH, THANKS_HOLD_MS } from '@/shade/lib/motion/shade-springs';
+import { morphPlace } from '@/shade/lib/feedback/morph-layout';
 import { shadeToast } from '@/shade/lib/toasts';
 import { cn } from '@/shade/lib/utils';
 import { useLang } from '@/shade/lib/lang';
@@ -29,7 +30,7 @@ import { CheckIcon } from '@/shade/components/icons';
 
 const useIsoLayoutEffect = typeof window === 'undefined' ? React.useEffect : React.useLayoutEffect;
 
-/** Ширина раскрытой формы и внутренний отступ, px. */
+/** Ширина раскрытой формы, когда места хватает (morph-layout.ts), и внутренний отступ, px. */
 const FORM_W = 380;
 const PAD = 20;
 /** Высота кнопки (h-12) и строки заголовка, px. */
@@ -79,7 +80,7 @@ function Morph({ onDone }: { onDone: () => void }) {
   stepRef.current = flow.step;
   const doneRef = React.useRef(onDone);
   doneRef.current = onDone;
-  const geo = React.useRef({ w0: 200, labelW: 120, h1: 280, r1: 28 });
+  const geo = React.useRef({ w0: 200, labelW: 120, h1: 280, r1: 28, w1: FORM_W, x1: 200 - FORM_W });
   const phaseRef = React.useRef(phase);
   phaseRef.current = phase;
   const scroller = React.useRef<HTMLElement | null>(null);
@@ -89,7 +90,8 @@ function Morph({ onDone }: { onDone: () => void }) {
     const el = shell.current;
     if (!el) return;
     const q = clamp01(p);
-    el.style.width = `${lerp(g.w0, FORM_W, p).toFixed(1)}px`;
+    el.style.left = `${lerp(0, g.x1, p).toFixed(1)}px`;
+    el.style.width = `${lerp(g.w0, g.w1, p).toFixed(1)}px`;
     el.style.height = `${Math.max(BTN_H, lerp(BTN_H, g.h1, p)).toFixed(1)}px`;
     el.style.borderRadius = `${lerp(BTN_R, g.r1, q).toFixed(1)}px`;
     if (muted.current) muted.current.style.opacity = (1 - q).toFixed(3);
@@ -134,7 +136,17 @@ function Morph({ onDone }: { onDone: () => void }) {
 
   const measure = React.useCallback(() => {
     const g = geo.current;
-    if (anchor.current) g.w0 = anchor.current.offsetWidth;
+    if (anchor.current) {
+      const a = anchor.current.getBoundingClientRect();
+      g.w0 = anchor.current.offsetWidth;
+      // Плитка Настроек без полей: форма не выходит за неё ни в каком окне
+      const tile = (scroller.current ?? document.documentElement).getBoundingClientRect();
+      const place = morphPlace(a, { left: tile.left + PAD, right: tile.right - PAD }, FORM_W);
+      g.w1 = place.width;
+      g.x1 = place.x;
+    }
+    // Ширина содержимого до замера высоты: от неё зависят переносы
+    if (body.current) body.current.style.width = `${g.w1 - 2 * PAD}px`;
     if (label.current) g.labelW = label.current.offsetWidth;
     if (body.current) g.h1 = PAD + HEAD_H + HEAD_GAP + body.current.offsetHeight + PAD;
     if (shell.current) {
@@ -146,23 +158,28 @@ function Morph({ onDone }: { onDone: () => void }) {
   // Открыли: замер, кадр в виде кнопки, пружина к форме; фокус в поле
   useIsoLayoutEffect(() => {
     if (phase !== 'open') return;
+    scroller.current = scrollParent(anchor.current);
     measure();
     draw(s.value);
     s.to(1);
-    scroller.current = scrollParent(anchor.current);
     // Фокус без своей прокрутки: она шла бы к полю в ещё не раскрытой оболочке (докрутку делает draw)
     textRef.current?.focus({ preventScroll: true });
   }, [phase]);
 
-  // Высота формы меняется (счётчик знаков, перенос): следим, пока открыта
+  // Высота формы меняется (счётчик знаков, перенос) или окно: следим, пока открыта
   React.useEffect(() => {
     if (phase !== 'open' || !body.current) return;
-    const ro = new ResizeObserver(() => {
+    const refit = () => {
       measure();
       draw(s.value);
-    });
+    };
+    const ro = new ResizeObserver(refit);
     ro.observe(body.current);
-    return () => ro.disconnect();
+    window.addEventListener('resize', refit);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', refit);
+    };
   }, [phase, measure, draw, s]);
 
   const close = React.useCallback(() => {
@@ -239,9 +256,9 @@ function Morph({ onDone }: { onDone: () => void }) {
           role="dialog"
           aria-modal="false"
           aria-labelledby="shade-feedback-morph-title"
-          // Размер и радиус только из draw (layout-эффект до первой отрисовки): стиль в разметке
+          // Место, размер и радиус только из draw (layout-эффект до первой отрисовки): стиль в разметке
           // React переписал бы при перерисовке посреди хода пружины (щелчок по звезде сжимал форму)
-          className="absolute right-0 top-0 z-30 overflow-hidden"
+          className="absolute left-0 top-0 z-30 overflow-hidden"
           onKeyDown={(e) => {
             if (e.key === 'Escape' && !e.defaultPrevented) {
               e.preventDefault();
@@ -282,7 +299,6 @@ function Morph({ onDone }: { onDone: () => void }) {
             style={{
               left: PAD,
               top: PAD + HEAD_H + HEAD_GAP,
-              width: FORM_W - 2 * PAD,
             }}
           >
             <div className="flex flex-col gap-3">

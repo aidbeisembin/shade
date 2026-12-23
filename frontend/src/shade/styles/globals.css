@@ -327,6 +327,23 @@
   }
 }
 
+/* Карточки дока (DOCK_CARD): пока ширины хватает, заголовок и подпись в одну строку; в узком окне
+   переходят на вторую, а не обрезаются: «Нет доступа к микр…» не говорит, что делать */
+.shade-dock-card.shade-dock-card > .shade-notice-text > p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  text-wrap: pretty;
+}
+
+.shade-dock-card.shade-dock-card > .shade-notice-text .shade-fg-text {
+  overflow: visible;
+  white-space: normal;
+  text-wrap: pretty;
+}
+
 /* Пока открыт диалог, угол и карточка сверху ждут под его затемнением, а не ложатся поверх окна */
 body:has(.shade-dialog-overlay) :is(.shade-corner, .shade-top) {
   z-index: 40;
@@ -472,7 +489,8 @@ body:has(.shade-dialog-overlay) :is(.shade-corner, .shade-top) {
 
 /* Пока открыт первый запуск (components/onboarding), прогресс загрузки моделей виден
    на самом экране; карточки загрузки (toast.custom оригинала) его дублируют. */
-body:has(.shade-onboarding) .shade-corner-item[data-corner-custom] {
+body:has(.shade-onboarding) .shade-corner-item[data-corner-custom],
+body:has(.shade-onboarding) .shade-corner-item:has([data-corner-id^='download-']) {
   display: none;
 }
 
@@ -490,25 +508,34 @@ body {
 }
 
 /*
- * Прокрутка контента. scrollbar-gutter: stable держит место под полосу всегда,
- * поэтому ширина не меняется, когда содержимое начинает прокручиваться.
+ * Прокрутка контента. Место под полосу есть всегда (overflow-y: scroll), и всегда одно, 10 px:
+ * ширина не меняется, когда содержимое начинает прокручиваться. Не scrollbar-gutter: stable:
+ * WebKit резервирует под него ширину системной полосы (17 px), а своя полоса 10 или 8 px, и
+ * плитка с кнопками прыгала на 7-9 px между короткой и длинной страницей.
  * Полоса: 10 px места, бегунок 4 px (рамка 3 px прозрачная), дорожки нет,
  * бегунок полупрозрачный и проявляется при прокрутке (is-scrolling) и наведении.
  * Только ::-webkit-scrollbar: его понимают WebKit (WKWebView в Tauri на macOS)
  * и Chromium; scrollbar-width/scrollbar-color не задаём, иначе Chromium
  * игнорирует ::-webkit-scrollbar.
  */
-.shade-scroll,
-.shade-gutter {
-  scrollbar-gutter: stable;
-}
-
-.shade-gutter {
-  overflow: hidden;
-}
-
 .shade-scroll {
+  /* Ширина полосы: на неё меньше правое поле плитки (ниже), чтобы поля слева и справа были равны */
+  --scrollbar-w: 10px;
+  overflow-x: hidden;
+  overflow-y: scroll;
   overscroll-behavior: contain;
+}
+
+/* Фокус (клавиатура, кнопка исправления в сообщении об ошибке) докручивает элемент выше кнопки
+   записи и растворения над ней, а не под них: 184 px растворения и 8 px воздуха */
+:root:not([data-dock-off]) main[data-layout] .shade-scroll-under-head:not([data-fits]) {
+  scroll-padding-bottom: 192px;
+}
+
+/* Плитка (главная, настройки): полоса живёт в правом поле, до контента те же 20 px, что слева */
+main[data-layout='tile'] .shade-scroll > :is(.shade-page-content, .shade-hero),
+main[data-layout='tile'] .shade-sticky-head {
+  padding-right: calc(var(--tile-pad) - var(--scrollbar-w));
 }
 
 .shade-scroll::-webkit-scrollbar {
@@ -553,6 +580,10 @@ body {
 /* Колонка плиток (Page layout="bento"): прокрутка заходит в правое поле окна
    на 8 px, полоса шириной 8 px (бегунок 4 px) живёт там, края плиток совпадают
    с краем шапки. */
+.shade-scroll-edge {
+  --scrollbar-w: 8px;
+}
+
 .shade-scroll-edge::-webkit-scrollbar {
   width: 8px;
 }
@@ -564,6 +595,13 @@ body {
 /* Запас под капсулу записи (Page layout="bento"): полный, только если контент до неё
    доходит; иначе обычный отступ плитки, и прокрутки нет (data-fits ставит Page) */
 .shade-scroll {
+  /* 188 px: на 4 px больше растворения над кнопкой (.shade-edge-fade-bottom, 184 px), иначе в самом
+     низу прокрутки последняя строка оставалась полупрозрачной */
+  --dock-pad: calc(var(--dock-space) + 36px);
+}
+
+/* Со свечением голоса низ растворяется на --dock-space, запас прежний */
+:where(main:has(.shade-glow)) .shade-scroll {
   --dock-pad: var(--dock-space);
 }
 
@@ -1043,8 +1081,9 @@ html body[data-scroll-locked] {
 /* Полоса страницы (PageHeader в Page.tsx), одна на все экраны, как large title у Apple:
    большой заголовок прокручивается с контентом, наверху компактная полоса без подложки.
    Под полосой контент размывается, а не затемняется: три слоя backdrop-filter с масками
-   (прогрессивное размытие), сильное у верха и сходит на нет к нижнему краю полосы. Ни тона,
-   ни градиента поверх контента; слои проявляются, когда страницу прокрутили. */
+   (прогрессивное размытие), сильное у верха и сходит на нет к нижнему краю полосы. У третьего
+   слоя тон поверхности 86 %: без него под полосой просвечивали серые пятна и обрезки цифр
+   (ревью 23.12.2026). Слои проявляются, когда страницу прокрутили. */
 .shade-head-blur {
   position: absolute;
   inset: 0;
@@ -1081,6 +1120,7 @@ html body[data-scroll-locked] {
   backdrop-filter: blur(32px);
   -webkit-mask: linear-gradient(#000 0%, #000 50%, transparent 85%);
   mask: linear-gradient(#000 0%, #000 50%, transparent 85%);
+  background: hsl(var(--head-surface) / 0.86);
 }
 
 /* Корневой экран: большой заголовок поднят в строку полосы (Page, marginTop); он и подпись
@@ -1173,29 +1213,33 @@ main[data-layout='bento'] .shade-hero .hover\:bg-muted:hover {
   background-color: hsl(var(--foreground) / var(--glass-btn));
 }
 
-/* Низ под кнопкой записи: контент растворяется к низу так же, как под шапкой (то же
-   стекло и маска, без цветного градиента), на высоту зоны капсулы --dock-space. Лежит
-   поверх области прокрутки в main. Только когда контент длиннее экрана: при data-fits
-   запаса нет и прятать нечего; без кнопки и капсулы (data-dock-off) тоже нет. */
+/* Низ под кнопкой записи: контент растворяется в тон поверхности. Сплошной тон начинается у
+   верха кнопки (28 + 104 = 132 px от низа, с запасом 8), переход 44 px над ней: ни одна строка не проходит
+   за кнопкой наполовину видимой (до 23.12.2026 у верха кнопки было 13 % тона, строки и
+   «Подробности» ошибки оказывались под ней). Без размытия: под сплошным тоном оно не видно, а
+   считается каждый кадр прокрутки. Лежит поверх области прокрутки в main. Только когда контент
+   длиннее экрана: при data-fits запаса нет и прятать нечего; без кнопки и капсулы (data-dock-off)
+   тоже нет. */
 .shade-edge-fade-bottom {
   position: absolute;
   z-index: 19;
   left: 0;
   right: 0;
   bottom: 0;
-  height: var(--dock-space);
+  height: 184px;
   pointer-events: none;
-  background: hsl(var(--head-surface) / 0.72);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-mask: linear-gradient(transparent, #000);
-  mask: linear-gradient(transparent, #000);
+  background: linear-gradient(hsl(var(--head-surface) / 0), hsl(var(--head-surface) / 0.78) 24px, hsl(var(--head-surface)) 44px);
 }
 
 /* Со свечением голоса (VoiceGlow) низ только размывается, без тона поверхности:
    тон на 72 % гасил бы свечение у капсулы, когда транскрипт длиннее экрана */
 main:has(.shade-glow) > .shade-edge-fade-bottom {
+  height: var(--dock-space);
   background: none;
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-mask: linear-gradient(transparent, #000);
+  mask: linear-gradient(transparent, #000);
 }
 
 main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
@@ -1210,7 +1254,7 @@ main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .shade-edge-fade-bottom {
+  main:has(.shade-glow) > .shade-edge-fade-bottom {
     background: hsl(var(--head-surface));
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -1855,6 +1899,33 @@ main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
     opacity: 0;
     transform: none;
     filter: blur(4px);
+  }
+}
+
+/* Кнопки шага внизу: окно ниже содержимого (640 × 520) прокручивается под ними, сама кнопка видна
+   всегда. Поля вниз (20 px плитки и 16 px окна) закрашены тоном плитки, сверху короткий переход. */
+.shade-ob-actions {
+  position: sticky;
+  /* WebKit прижимает к внутреннему краю поля прокрутки (16 px), кнопке нужен край окна */
+  bottom: -16px;
+  z-index: 1;
+  margin: 8px 0 -20px;
+  padding: 16px 0 20px;
+  background: linear-gradient(hsl(var(--card) / 0), hsl(var(--card)) 16px);
+}
+
+/* Показ запроса отдаёт высоту тексту и кнопкам: 512 px занимает остальное на шаге 2. Ниже 660 px
+   окно показа не вмещает, и его нет: что нажать, сказано в заголовке и подписи. */
+.shade-ob-prompt {
+  max-height: calc(100vh - 512px);
+}
+
+@media (max-height: 659px) {
+  .shade-ob-prompt {
+    display: none;
+  }
+  .shade-ob-prompt-title {
+    margin-top: 0;
   }
 }
 

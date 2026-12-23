@@ -184,6 +184,16 @@ export function editableTitle(title: string | null | undefined, _fromContent?: s
   return displayTitle(title);
 }
 
+/**
+ * Название или имя устройства в кавычках языка интерфейса: «Планёрка» / “Standup”. Кавычки внутри
+ * названия становятся вложенными: «Созвон „Маяк“», а не «Созвон «Маяк»». Непарные остаются как есть.
+ */
+export function quotedName(name: string): string {
+  const [open, close] = getLang() === 'ru' ? ['„', '“'] : ['‘', '’'];
+  const inner = name.trim().replace(/«([^«»]*)»|„([^„“]*)“|“([^“”]*)”|"([^"]*)"/g, (_, a, b, c, d) => `${open}${a ?? b ?? c ?? d}${close}`);
+  return tf('quoted', { name: inner });
+}
+
 /** «12 мин · 340 слов» для строки списка. */
 export function formatVolume(durationSec: number | null | undefined, words: number | null | undefined): string | null {
   const parts = [formatDuration(durationSec), words ? tp('wordsCount', words) : null].filter(Boolean);
