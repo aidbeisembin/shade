@@ -23,7 +23,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useOnboarding } from '@/contexts/OnboardingContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import type { TranscriptModelProps } from '@/components/TranscriptSettings';
+import type { TranscriptModelProps } from '@/types/settings';
 import { ShadeIcons } from '@/shade/components/ShadeIcons';
 import { WindowBar } from '@/shade/components/WindowBar';
 import { Button } from '@/shade/components/ui/button';

@@ -6,15 +6,11 @@ import { AudioLevelMeter, CompactAudioLevelMeter } from './AudioLevelMeter';
 import { AudioBackendSelector } from './AudioBackendSelector';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
+import type { SelectedDevices } from '@/types/settings';
 
 export interface AudioDevice {
   name: string;
   device_type: 'Input' | 'Output';
-}
-
-export interface SelectedDevices {
-  micDevice: string | null;
-  systemDevice: string | null;
 }
 
 export interface AudioLevelData {
