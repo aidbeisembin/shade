@@ -1,7 +1,8 @@
 // Шаг 1: обложка с живым показом работы, под ней логотип, одна строка и «Начать».
-// Показ (цикл 6 с, .shade-ob-demo-* в globals.css): кнопка «Записать» появляется и нажимается,
-// превращается в капсулу с таймером, над ней по очереди появляются три реплики, затем их
-// сменяют итоги Indigo; итоговый кадр стоит 1,7 с и плавно гаснет перед повтором.
+// Показ (6 с, один раз, .shade-ob-demo-* в globals.css): сразу стоит итоговый кадр, капсула и итоги
+// Indigo; через 0,9 с он сменяется кнопкой записи, она нажимается и превращается в капсулу с
+// таймером, над ней по очереди появляются три реплики, их сменяют итоги, и кадр остаётся.
+// Знак на кнопке тот же, что на кнопке записи в приложении: её человек и увидит на главной.
 // Реплики, капсула и итоги собраны в одну группу по оптическому центру обложки (около 65 %
 // её высоты), без пустой середины. Загрузка моделей стартует уже на этом шаге (ShadeOnboarding).
 // Полоски в капсуле украшение, а не уровень звука: его ядро во время записи не отдаёт.
@@ -14,15 +15,14 @@ import { Spinner } from '@/shade/components/ui/spinner';
 import { t, type StringKey } from '@/shade/strings';
 import { TITLE_CLASS, mainButtonClass } from './ui';
 import { useLang } from '@/shade/lib/lang';
-import { Microphone } from '@/shade/components/icons';
+import { RecordGlyph } from '@/shade/components/icons';
 
 const LOGO_SRC = '/brand/shade.svg';
-/** Длина цикла показа, мс; как у анимаций .shade-ob-demo-* в globals.css. */
-const CYCLE_MS = 6000;
-/** Капсула появляется на 0,9–1,2 с: с этого момента идёт таймер. */
-const TIMER_START_MS = 1000;
-/** Капсула гаснет на 5 с: таймер дальше не идёт. */
-const TIMER_STOP_MS = 5000;
+/**
+ * Таймер капсулы: когда какая секунда на нём, мс от начала показа. До первого шага стоит
+ * итоговый кадр с 00:04, капсула появляется снова на 2 с (.shade-ob-demo-cap в globals.css).
+ */
+const TIMER_STEPS: ReadonlyArray<readonly [ms: number, sec: number]> = [[1200, 0], [2950, 1], [3950, 2], [4950, 3], [5950, 4]];
 
 // Вымышленный разговор для показа (имя, реплика): тексты в словаре
 const LINES: [StringKey, StringKey][] = [
@@ -64,12 +64,8 @@ function useDemoSeconds() {
   const [sec, setSec] = useState(4);
   useEffect(() => {
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-    const t0 = performance.now();
-    const id = window.setInterval(() => {
-      const phase = (performance.now() - t0) % CYCLE_MS;
-      setSec(phase < TIMER_START_MS ? 0 : Math.min(Math.floor((Math.min(phase, TIMER_STOP_MS) - TIMER_START_MS) / 1000) + 1, 4));
-    }, 100);
-    return () => window.clearInterval(id);
+    const timers = TIMER_STEPS.map(([ms, s]) => window.setTimeout(() => setSec(s), ms));
+    return () => timers.forEach((id) => window.clearTimeout(id));
   }, []);
   return sec;
 }
@@ -98,7 +94,7 @@ function DemoRecording() {
             <p className="mt-1 text-balance text-[15px] font-medium leading-6">{t('obDemoSummaryText')}</p>
           </div>
         </div>
-        {/* Кнопка «Записать» и капсула на одном месте */}
+        {/* Кнопка записи и капсула на одном месте */}
         <div className="relative flex h-12 w-full items-center justify-center">
           <div className="shade-ob-demo-cap flex h-12 items-center gap-3 rounded-full bg-card pl-4 pr-2 shadow-sm">
             <span className="size-2.5 rounded-full bg-record" />
@@ -109,7 +105,7 @@ function DemoRecording() {
             </span>
           </div>
           <span className="shade-ob-demo-rec absolute flex size-12 items-center justify-center rounded-full bg-primary text-on-role">
-            <Microphone className="size-5" />
+            <RecordGlyph className="size-6" />
           </span>
         </div>
       </div>

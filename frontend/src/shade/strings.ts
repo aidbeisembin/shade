@@ -85,7 +85,8 @@ export const ru = {
   groupWeek: 'На этой неделе',
   groupEarlier: 'Раньше',
   noMeetings: 'Пока нет ни одной встречи',
-  noMeetingsHint: 'Нажмите «Записать» внизу. Текст появится по ходу разговора и останется на этом компьютере',
+  noMeetingsHint: 'Начните запись кнопкой внизу. Текст появится по\u00A0ходу разговора и\u00A0останется на\u00A0этом компьютере',
+  noMeetingsRecording: 'Запись идёт, встреча появится здесь после остановки',
   startFailed: 'Запись не началась',
   startFailedHint: 'Попробуйте ещё раз. Если не помогает, перезапустите приложение',
   // сторож записи: старт, потеря источника, тишина, автоостановка (recording-watch.ts)
@@ -534,7 +535,7 @@ export const ru = {
   // первый запуск (components/onboarding)
   obStepOf: 'Шаг {n} из {total}',
   obStart: 'Начать',
-  obHelloLine: 'Нажмите «Записать», остальное сделает\u00A0Shade',
+  obHelloLine: 'Начните запись, остальное сделает\u00A0Shade',
   obAccessTitle: 'Доступ к звуку',
   obAccessHint: 'Нажмите «Разрешить», когда macOS\u00A0спросит',
   obSystem: 'Звук с компьютера',
@@ -801,7 +802,8 @@ export const en: Mirror<RuDict> = {
   groupWeek: 'This week',
   groupEarlier: 'Earlier',
   noMeetings: 'No meetings yet',
-  noMeetingsHint: 'Click “Record” below. Text appears as people speak and stays on this computer',
+  noMeetingsHint: 'Start recording with the button below. Text appears as people speak and stays on this computer',
+  noMeetingsRecording: 'Recording now, the meeting will appear here once you stop',
   startFailed: 'Recording did not start',
   startFailedHint: 'Try again. If that does not help, restart the app',
   // recording watch: start, lost source, silence, automatic stop (recording-watch.ts)
@@ -1238,7 +1240,7 @@ export const en: Mirror<RuDict> = {
   // первый запуск
   obStepOf: 'Step {n} of {total}',
   obStart: 'Start',
-  obHelloLine: 'Click “Record”, Shade does the rest',
+  obHelloLine: 'Start recording, Shade does the rest',
   obAccessTitle: 'Audio access',
   obAccessHint: 'Click “Allow” when macOS asks',
   obSystem: 'Computer audio',

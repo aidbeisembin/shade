@@ -57,10 +57,11 @@ export function ReadyStep({
   return (
     <div className="flex flex-col">
       <h1 className={TITLE_CLASS}>{t('obReadyTitle')}</h1>
-      <p className={`mt-2 ${HINT_CLASS}`}>{t('obReadyHint')}</p>
+      {/* В окне ниже 660 px подсказка в одну строку и отступ меньше: шаг помещается без прокрутки */}
+      <p className={cn(HINT_CLASS, 'mt-2 [@media(max-height:659px)]:max-w-none')}>{t('obReadyHint')}</p>
 
-      <div className="mt-6">
-        <span className="mb-2 block pl-4 text-[15px] font-semibold leading-6">{t('meetingLangsTitle')}</span>
+      <div className="mt-6 [@media(max-height:659px)]:mt-4">
+        <span className="mb-2 block text-[15px] font-semibold leading-6">{t('meetingLangsTitle')}</span>
         <LangOptions
           value={langKind(targetOf(variant, null).language)}
           disabled={busy}
@@ -69,7 +70,7 @@ export function ReadyStep({
         />
       </div>
 
-      <div className="mt-4 rounded-nested bg-muted py-4 pl-4 pr-3">
+      <div className="mt-3 rounded-nested bg-muted py-4 pl-4 pr-3">
         <div className="flex items-center gap-3">
           <UserSound className="size-5 shrink-0 text-foreground" aria-hidden />
           <div className="min-w-0 flex-1">
@@ -105,7 +106,7 @@ export function ReadyStep({
         </div>
       </div>
 
-      <p className="mt-3 flex items-center gap-2 pl-4 text-[13px] leading-5 text-muted-foreground">
+      <p className="mt-3 flex items-center gap-2 text-[13px] leading-5 text-muted-foreground">
         <Sparkle className="size-4 shrink-0 text-indigo-ink" aria-hidden />
         {summaryReady ? t('obSummaryReady') : t('obSummaryLater')}
       </p>
