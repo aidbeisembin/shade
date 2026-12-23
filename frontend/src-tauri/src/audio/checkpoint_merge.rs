@@ -47,7 +47,7 @@ enum Failure {
     Encoder(anyhow::Error),
 }
 
-fn command(ffmpeg: &Path) -> Command {
+pub(super) fn command(ffmpeg: &Path) -> Command {
     #[allow(unused_mut)]
     let mut c = Command::new(ffmpeg);
     // Без окна консоли на Windows, как у остальных вызовов ffmpeg
@@ -60,7 +60,7 @@ fn command(ffmpeg: &Path) -> Command {
     c
 }
 
-fn first_line(stderr: &str) -> String {
+pub(super) fn first_line(stderr: &str) -> String {
     stderr
         .lines()
         .map(str::trim)
@@ -218,16 +218,21 @@ pub(crate) fn merge_with(
     Err(last)
 }
 
-fn encode(ffmpeg: &Path, files: &[PathBuf], sample_rate: u32, out: &Path, encoder: &str) -> Result<u64, Failure> {
-    let rate = sample_rate.to_string();
-    let mut args: Vec<&str> = vec!["-v", "error", "-f", "f32le", "-ar", &rate, "-ac", "1", "-i", "pipe:0"];
+/// Аргументы ffmpeg до имени файла: звук f32 моно со входа, итог в формате записи.
+pub(super) fn encode_args<'a>(encoder: &'a str, rate: &'a str) -> Vec<&'a str> {
+    let mut args = vec!["-v", "error", "-f", "f32le", "-ar", rate, "-ac", "1", "-i", "pipe:0"];
     args.extend(["-c:a", encoder, "-b:a", "192k"]);
     if encoder == "aac" {
         args.extend(["-profile:a", "aac_low"]);
     }
     args.extend(["-movflags", "+faststart", "-f", "mp4", "-y"]);
+    args
+}
+
+fn encode(ffmpeg: &Path, files: &[PathBuf], sample_rate: u32, out: &Path, encoder: &str) -> Result<u64, Failure> {
+    let rate = sample_rate.to_string();
     let mut child = command(ffmpeg)
-        .args(&args)
+        .args(encode_args(encoder, &rate))
         .arg(out)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

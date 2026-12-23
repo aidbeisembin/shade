@@ -26,6 +26,7 @@ pub mod recording_preferences;
 pub mod recording_saver;
 pub mod incremental_saver;  // NEW: Incremental audio saving with checkpoints
 pub mod checkpoint_merge;  // склейка кусков в audio.mp4 без сдвига времени
+mod final_writer;  // audio.mp4 по ходу записи, чтобы остановка не ждала склейку
 pub mod level_monitor;
 pub mod simple_level_monitor;
 pub mod buffer_pool;
@@ -60,6 +61,14 @@ mod vad_bench;
 // Замер загрузки и выгрузки моделей распознавания (Shade, вручную)
 #[cfg(test)]
 mod start_stop_bench;
+
+// Файл вместо микрофона и прогон записи целиком (Shade, вручную, docs/dev.md)
+#[cfg(test)]
+pub(crate) mod file_mic;
+#[cfg(test)]
+mod recording_bench;
+#[cfg(test)]
+mod recording_parts_bench;
 
 // Retranscription module (re-process stored audio with different settings)
 pub mod retranscription;
