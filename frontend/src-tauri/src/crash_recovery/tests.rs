@@ -533,7 +533,10 @@ fn recording_child_writes_until_killed() {
                     sequence_id: seq,
                 });
                 // реплика на диске (add вернулся после fsync и rename): записать счёт
-                std::fs::write(&progress, (seq + 1).to_string()).unwrap();
+                // Через переименование: kill -9 посреди записи оставлял пустой файл, и падал сам тест
+                let next = progress.with_extension("next");
+                std::fs::write(&next, (seq + 1).to_string()).unwrap();
+                std::fs::rename(&next, &progress).unwrap();
             }
             tokio::time::sleep(Duration::from_millis(pace)).await;
         }
