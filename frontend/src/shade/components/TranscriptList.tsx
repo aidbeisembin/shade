@@ -10,7 +10,7 @@
 // показывает её появление; длинная реплика печатается быстрее (не дольше 1,6 с),
 // чтобы текст не отставал от разговора. Реплики, которые уже были на экране при
 // открытии, не перепечатываются. prefers-reduced-motion показывает текст сразу.
-// Диктор получает реплику целиком один раз (скрытый текст), а не по буквам.
+// Диктор получает реплику целиком один раз (скрытый текст, пока она печатается), а не по буквам.
 // hearingLabel: голос уже слышен, а текста по нему ещё нет (lib/hearing.ts): под последней
 // репликой три точки, чтобы было видно, что запись идёт.
 
@@ -27,8 +27,13 @@ function prefersReducedMotion() {
   return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 }
 
+/** Окно свёрнуто или закрыто другим: кадров нет, печатать некому, реплика встаёт сразу. */
+function isWindowHidden() {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
 function TypedText({ text, animate, onDone }: { text: string; animate: boolean; onDone?: () => void }) {
-  const [shown, setShown] = useState(() => (animate && !prefersReducedMotion() ? 0 : text.length));
+  const [shown, setShown] = useState(() => (animate && !prefersReducedMotion() && !isWindowHidden() ? 0 : text.length));
   const done = useRef(onDone);
   done.current = onDone;
   useEffect(() => {
@@ -48,10 +53,14 @@ function TypedText({ text, animate, onDone }: { text: string; animate: boolean; 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text]);
   if (!animate) return <>{text}</>;
+  // Допечатана: скрытый текст становится видимым в том же элементе (диктор не читает его второй раз).
+  // Оставлять .sr-only нельзя: это position: absolute, и над холстом свечения WebKit заводит на каждый
+  // такой элемент отдельный слой. На встрече в 1000 реплик это 1000 слоёв и вдвое больше процессора
+  const typing = shown < text.length;
   return (
     <>
-      <span className="sr-only">{text}</span>
-      <span aria-hidden>{text.slice(0, shown)}</span>
+      <span className={typing ? 'sr-only' : undefined}>{text}</span>
+      {typing && <span aria-hidden>{text.slice(0, shown)}</span>}
     </>
   );
 }
