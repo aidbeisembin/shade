@@ -71,10 +71,8 @@ import { ArrowClockwise, ArrowCounterClockwise, CheckIcon, DotsThreeIcon, Microp
 // Колонка текста: строки реплик не длиннее 760 px, дальше читать тяжело
 const MEASURE = 'max-w-[760px]';
 
-// Кнопки на цветной плитке роли: главная тёмная таблетка (#111, белый текст),
-// вторичные полупрозрачным затемнением, текст #111
+// Главная кнопка на цветной плитке роли: тёмная таблетка (#111, белый текст)
 const ON_ROLE_MAIN = 'bg-on-role text-white hover:bg-on-role/90';
-const ON_ROLE_SOFT = 'bg-black/10 text-on-role hover:bg-black/15';
 
 function BackLink() {
   useLang();
@@ -140,14 +138,18 @@ function Title({ id, shown, editable, onRename }: { id: string; shown: string; e
       <button
         type="button"
         onClick={begin}
-        title={t('renameHint')}
+        title={reveal.pending ? t('renameHint') : `${shown}\n${t('renameHint')}`}
         aria-label={`${reveal.pending ? t('titleGenerating') : shown}. ${t('renameHint')}`}
         aria-busy={reveal.pending || undefined}
-        className="-mx-2 line-clamp-2 max-w-full cursor-text rounded-nested px-2 py-1 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="-mx-2 block w-fit max-w-[calc(100%+16px)] cursor-text rounded-nested px-2 py-1 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        {/* Холст проявления лежит на этом span, а не на кнопке: так он привязан к самому тексту */}
-        <span ref={reveal.ref} className="relative">
-          {reveal.content}
+        {/* Две строки держит span, а не кнопка: WebKit не выполняет line-clamp на <button>, и длинное
+            название занимало пять строк. Целиком оно в подсказке и в поле переименования */}
+        <span className="line-clamp-2 [overflow-wrap:anywhere]">
+          {/* Холст проявления лежит на этом span, а не на кнопке: так он привязан к самому тексту */}
+          <span ref={reveal.ref} className="relative">
+            {reveal.content}
+          </span>
         </span>
       </button>
     </h1>
@@ -174,14 +176,10 @@ function SilentRecording({
   folder,
   canRetranscribe,
   onRetranscribe,
-  onOpenFolder,
-  onDelete,
 }: {
   folder: string | null;
   canRetranscribe: boolean;
   onRetranscribe: () => void;
-  onOpenFolder: () => void;
-  onDelete: () => void;
 }) {
   useLang();
   const { checkPermissions } = usePermissionCheck();
@@ -215,28 +213,19 @@ function SilentRecording({
         {t('silentTitle')}
       </h2>
       <p className="mt-1 max-w-xl text-[15px] text-muted-foreground">{cause ? t(CAUSE[cause]) : t('loading')}</p>
-      <div className="mt-5 flex flex-wrap gap-2">
-        {needModel ? (
-          <Button asChild size="main" className={ON_ROLE_MAIN}>
-            <Link href="/settings?tab=transcription">{t('downloadModel')}</Link>
+      {/* Одно действие: «Открыть папку» и «Удалить» уже есть в шапке этой же страницы */}
+      {needModel ? (
+        <Button asChild size="main" className={cn(ON_ROLE_MAIN, 'mt-5')}>
+          <Link href="/settings?tab=transcription">{t('downloadModel')}</Link>
+        </Button>
+      ) : (
+        canRetranscribe && (
+          <Button size="main" className={cn(ON_ROLE_MAIN, 'mt-5')} onClick={onRetranscribe}>
+            <ArrowClockwise />
+            {t('retranscribe')}
           </Button>
-        ) : (
-          canRetranscribe && (
-            <Button size="main" className={ON_ROLE_MAIN} onClick={onRetranscribe}>
-              <ArrowClockwise />
-              {t('retranscribe')}
-            </Button>
-          )
-        )}
-        <Button variant="ghost" size="main" className={ON_ROLE_SOFT} onClick={onOpenFolder}>
-          <FolderOpen />
-          {t('openRecordingFolder')}
-        </Button>
-        <Button variant="ghost" size="main" className={ON_ROLE_SOFT} onClick={onDelete}>
-          <Trash />
-          {t('delete')}
-        </Button>
-      </div>
+        )
+      )}
     </section>
   );
 }
@@ -385,12 +374,13 @@ function CopyButton({ disabled, getText }: { disabled: boolean; getText: () => P
       onClick={() => void run()}
       aria-keyshortcuts="Meta+Shift+C Control+Shift+C"
       aria-label={disabled ? `${t('copy')}: ${t('nothingToCopy')}` : undefined}
-      className="min-w-[180px]"
+      // Узкое окно: остаётся значок (слово читает диктор), место отдаётся названию в полосе
+      className="min-w-[180px] max-[899px]:size-14 max-[899px]:min-w-0 max-[899px]:p-0"
     >
       {/* Галочка тоньше общей линии (20 вместо ICON_LINE 24): рядом с текстом 15/500 в кнопке 56 px
           полная толщина читается жирнее букв, 20 по штриху совпадает с ними (владелец 26.11.2026) */}
       {state === 'busy' ? <Spinner tone="inherit" /> : state === 'done' ? <CheckIcon line={20} /> : <CopyIcon />}
-      <span aria-live="polite">{state === 'done' ? t('copiedShort') : t('copy')}</span>
+      <span aria-live="polite" className="max-[899px]:sr-only">{state === 'done' ? t('copiedShort') : t('copy')}</span>
     </Button>
   );
   return (
@@ -734,8 +724,6 @@ function MeetingDetailsContent() {
           folder={meta.folder_path ?? null}
           canRetranscribe={canRetranscribe}
           onRetranscribe={() => setRetranscribe(true)}
-          onOpenFolder={openFolder}
-          onDelete={() => setConfirmDelete(true)}
         />
       ) : (
         <>

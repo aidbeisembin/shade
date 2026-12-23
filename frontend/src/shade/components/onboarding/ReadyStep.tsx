@@ -9,7 +9,7 @@ import { Spinner } from '@/shade/components/ui/spinner';
 import { cn } from '@/shade/lib/utils';
 import { t, tf } from '@/shade/strings';
 import { formatNumber } from '@/shade/lib/format';
-import { HINT_CLASS, TITLE_CLASS, mainButtonClass } from './ui';
+import { ACTIONS_CLASS, HINT_CLASS, TITLE_CLASS, mainButtonClass } from './ui';
 import { useLang } from '@/shade/lib/lang';
 import { UserSound } from '@/shade/components/icons';
 import { LangOptions } from '@/shade/components/SpeechChoice';
@@ -110,10 +110,12 @@ export function ReadyStep({
         {summaryReady ? t('obSummaryReady') : t('obSummaryLater')}
       </p>
 
-      <Button size="main" className={mainButtonClass(busy, 'mt-6')} aria-busy={busy} disabled={!speech.ready || busy} onClick={onOpen}>
-        {busy && <Spinner size={20} tone="inherit" />}
-        {busy ? t('obOpening') : t('obOpenApp')}
-      </Button>
+      <div className={ACTIONS_CLASS}>
+        <Button size="main" className={mainButtonClass(busy)} aria-busy={busy} disabled={!speech.ready || busy} onClick={onOpen}>
+          {busy && <Spinner size={20} tone="inherit" />}
+          {busy ? t('obOpening') : t('obOpenApp')}
+        </Button>
+      </div>
     </div>
   );
 }
