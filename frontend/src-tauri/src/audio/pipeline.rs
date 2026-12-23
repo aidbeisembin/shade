@@ -153,6 +153,19 @@ impl AudioMixerRingBuffer {
         Some((mic_window, sys_window))
     }
 
+    /// Остаток короче окна, когда звука больше не будет: оба источника до общей длины.
+    fn extract_rest(&mut self) -> Option<(Vec<f32>, Vec<f32>)> {
+        let len = self.mic_buffer.len().max(self.system_buffer.len());
+        if len == 0 {
+            return None;
+        }
+        let padded = |buffer: &mut VecDeque<f32>| {
+            let mut samples: Vec<f32> = buffer.drain(..).collect();
+            samples.resize(len, 0.0);
+            samples
+        };
+        Some((padded(&mut self.mic_buffer), padded(&mut self.system_buffer)))
+    }
 }
 
 /// Simple audio mixer without aggressive ducking
@@ -865,62 +878,7 @@ impl AudioPipeline {
                     // STEP 2: Mix audio in fixed windows when both streams have sufficient data
                     while self.ring_buffer.can_mix() {
                         if let Some((mic_window, sys_window)) = self.ring_buffer.extract_window() {
-                            // Simple mixing without aggressive ducking
-                            let mixed_clean = self.mixer.mix_window(&mic_window, &sys_window);
-
-                            // NO POST-GAIN NEEDED: Microphone already normalized by EBU R128 to -23 LUFS
-                            // This is broadcast-standard loudness (Netflix/YouTube/Spotify level)
-                            // System audio at natural levels
-                            // Previous 2x gain was causing excessive limiting/distortion
-                            let mixed_with_gain = mixed_clean;
-
-                            // STEP 3: Send mixed audio for transcription (VAD + Whisper)
-                            match self.vad_processor.process_audio(&mixed_with_gain) {
-                                Ok(speech_segments) => {
-                                    for segment in speech_segments {
-                                        let duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
-
-                                        if segment.samples.len() >= 800 {  // Minimum 50ms at 16kHz - matches Parakeet capability
-                                            info!("📤 Sending VAD segment: {:.1}ms, {} samples",
-                                                  duration_ms, segment.samples.len());
-
-                                            let transcription_chunk = AudioChunk {
-                                                data: segment.samples,
-                                                sample_rate: 16000,
-                                                timestamp: segment.start_timestamp_ms / 1000.0,
-                                                chunk_id: self.chunk_id_counter,
-                                                device_type: DeviceType::Microphone,  // Mixed audio
-                                            };
-
-                                            // Речь в смеси микрофона и звука компьютера: счёт тишины с нуля
-                                            self.state.note_speech();
-                                            if let Err(e) = self.transcription_sender.send(transcription_chunk) {
-                                                warn!("Failed to send VAD segment: {}", e);
-                                            } else {
-                                                self.chunk_id_counter += 1;
-                                            }
-                                        } else {
-                                            debug!("⏭️ Dropping short VAD segment: {:.1}ms ({} samples < 800)",
-                                                   duration_ms, segment.samples.len());
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    warn!("⚠️ VAD error: {}", e);
-                                }
-                            }
-
-                            // STEP 4: Send mixed audio for recording (WAV file)
-                            if let Some(ref sender) = self.recording_sender_for_mixed {
-                                let recording_chunk = AudioChunk {
-                                    data: mixed_with_gain.clone(),
-                                    sample_rate: self.sample_rate,
-                                    timestamp: chunk.timestamp,
-                                    chunk_id: self.chunk_id_counter,
-                                    device_type: DeviceType::Microphone,  // Mixed audio
-                                };
-                                let _ = sender.send(recording_chunk);
-                            }
+                            self.process_window(&mic_window, &sys_window, chunk.timestamp);
                         }
                     }
                 }
@@ -942,8 +900,75 @@ impl AudioPipeline {
         Ok(())
     }
 
+    /// Смешать окно двух источников, отдать его детектору речи и в запись.
+    fn process_window(&mut self, mic_window: &[f32], sys_window: &[f32], timestamp: f64) {
+        // Simple mixing without aggressive ducking
+        let mixed_clean = self.mixer.mix_window(mic_window, sys_window);
+
+        // NO POST-GAIN NEEDED: Microphone already normalized by EBU R128 to -23 LUFS
+        // This is broadcast-standard loudness (Netflix/YouTube/Spotify level)
+        // System audio at natural levels
+        // Previous 2x gain was causing excessive limiting/distortion
+        let mixed_with_gain = mixed_clean;
+
+        // STEP 3: Send mixed audio for transcription (VAD + Whisper)
+        match self.vad_processor.process_audio(&mixed_with_gain) {
+            Ok(speech_segments) => {
+                for segment in speech_segments {
+                    let duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
+
+                    if segment.samples.len() >= 800 {  // Minimum 50ms at 16kHz - matches Parakeet capability
+                        info!("📤 Sending VAD segment: {:.1}ms, {} samples",
+                              duration_ms, segment.samples.len());
+
+                        let transcription_chunk = AudioChunk {
+                            data: segment.samples,
+                            sample_rate: 16000,
+                            timestamp: segment.start_timestamp_ms / 1000.0,
+                            chunk_id: self.chunk_id_counter,
+                            device_type: DeviceType::Microphone,  // Mixed audio
+                        };
+
+                        // Речь в смеси микрофона и звука компьютера: счёт тишины с нуля
+                        self.state.note_speech();
+                        if let Err(e) = self.transcription_sender.send(transcription_chunk) {
+                            warn!("Failed to send VAD segment: {}", e);
+                        } else {
+                            self.chunk_id_counter += 1;
+                        }
+                    } else {
+                        debug!("⏭️ Dropping short VAD segment: {:.1}ms ({} samples < 800)",
+                               duration_ms, segment.samples.len());
+                    }
+                }
+            }
+            Err(e) => {
+                warn!("⚠️ VAD error: {}", e);
+            }
+        }
+
+        // STEP 4: Send mixed audio for recording (WAV file)
+        if let Some(ref sender) = self.recording_sender_for_mixed {
+            let recording_chunk = AudioChunk {
+                data: mixed_with_gain.clone(),
+                sample_rate: self.sample_rate,
+                timestamp,
+                chunk_id: self.chunk_id_counter,
+                device_type: DeviceType::Microphone,  // Mixed audio
+            };
+            let _ = sender.send(recording_chunk);
+        }
+    }
+
     fn flush_remaining_audio(&mut self) -> Result<()> {
         info!("Flushing remaining audio from pipeline (processed {} chunks)", self.processed_chunks);
+
+        // Последние доли секунды не набрали окна смешивания (600 мс): без этого конец последнего
+        // слова не попадал ни в файл, ни в распознавание. Сигнал сброса приходит только на
+        // остановке, когда потоки уже закрыты
+        if let Some((mic, sys)) = self.ring_buffer.extract_rest() {
+            self.process_window(&mic, &sys, 0.0);
+        }
 
         // Flush any remaining audio from VAD processor and send segments to transcription
         match self.vad_processor.flush() {
@@ -1140,5 +1165,39 @@ mod tests {
         let limits = LiveLimits::DEFAULT;
         assert!(limits.cut_at_first_gap);
         assert!(limits.soft_ms <= 6_000 && limits.hard_ms <= 8_000);
+    }
+
+    /// Остановка: последние доли секунды короче окна смешивания (600 мс) тоже в записи.
+    #[tokio::test]
+    async fn stop_keeps_the_last_partial_window() {
+        use super::super::device_detection::InputDeviceKind;
+        let (audio, receiver) = mpsc::unbounded_channel::<AudioChunk>();
+        let (speech, _speech_out) = mpsc::unbounded_channel::<AudioChunk>();
+        let (saved, mut saved_out) = mpsc::unbounded_channel::<AudioChunk>();
+        let mut pipeline = AudioPipeline::new(
+            receiver, speech, RecordingState::new(), 0, 48_000,
+            "mic".into(), InputDeviceKind::Wired, "sys".into(), InputDeviceKind::Wired,
+        )
+        .unwrap();
+        pipeline.recording_sender_for_mixed = Some(saved);
+        let run = tokio::spawn(pipeline.run());
+        // 1,25 с с микрофона и чуть меньше со звука компьютера: два окна и остаток
+        let send = |device_type: DeviceType, len: usize, level: f32| {
+            for part in vec![level; len].chunks(480) {
+                audio
+                    .send(AudioChunk { data: part.to_vec(), sample_rate: 48_000, timestamp: 0.0, chunk_id: 1, device_type: device_type.clone() })
+                    .unwrap();
+            }
+        };
+        send(DeviceType::System, 59_520, 0.1);
+        send(DeviceType::Microphone, 60_000, 0.2);
+        drop(audio);
+        run.await.unwrap().unwrap();
+        let mut out = Vec::new();
+        while let Some(c) = saved_out.recv().await {
+            out.extend(c.data);
+        }
+        assert!(out.len() >= 60_000, "в записи {} отсчётов из 60000", out.len());
+        assert_eq!(out.iter().filter(|v| **v >= 0.19).count(), 60_000, "звук микрофона не весь");
     }
 }

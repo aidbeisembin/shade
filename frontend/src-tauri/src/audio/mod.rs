@@ -26,6 +26,7 @@ pub mod recording_preferences;
 pub mod recording_saver;
 pub mod incremental_saver;  // NEW: Incremental audio saving with checkpoints
 pub mod checkpoint_merge;  // склейка кусков в audio.mp4 без сдвига времени
+mod final_writer;  // audio.mp4 по ходу записи, чтобы остановка не ждала склейку
 pub mod level_monitor;
 pub mod simple_level_monitor;
 pub mod buffer_pool;

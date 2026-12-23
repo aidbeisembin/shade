@@ -150,22 +150,29 @@ pub(crate) fn bench_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
-/// Приложение с настоящей базой и настоящими командами, но без окна и трея.
-pub(crate) async fn app(provider: &str, model: &str, lang: &str) -> App {
+/// Приложение с базой в `data`, без окна и трея.
+pub(crate) async fn app_at(data: Option<&std::path::Path>) -> App {
     let mut context = tauri::test::mock_context(tauri::test::noop_assets());
     context.config_mut().identifier = "com.aidbeisembin.shade.bench".into();
     let app = tauri::test::mock_builder()
         .plugin(tauri_plugin_store::Builder::default().build())
         .build(context)
         .expect("app");
-    let data = app.path().app_data_dir().expect("data dir");
+    let data = data.map_or_else(|| app.path().app_data_dir().expect("data dir"), |d| d.to_path_buf());
     std::fs::create_dir_all(&data).expect("data dir");
     let db = data.join("meeting_minutes.sqlite");
     let db_manager = crate::database::manager::DatabaseManager::new(db.to_str().unwrap(), "").await.expect("db");
-    crate::database::repositories::setting::SettingsRepository::save_transcript_config(db_manager.pool(), provider, model)
+    app.manage(crate::state::AppState { db_manager });
+    app
+}
+
+/// Приложение прогона: база, модели и настройки в домашнем каталоге прогона.
+async fn app(provider: &str, model: &str, lang: &str) -> App {
+    let app = app_at(None).await;
+    let state = app.state::<crate::state::AppState>();
+    crate::database::repositories::setting::SettingsRepository::save_transcript_config(state.db_manager.pool(), provider, model)
         .await
         .expect("transcript config");
-    app.manage(crate::state::AppState { db_manager });
     crate::whisper_engine::commands::set_models_directory(app.handle());
     crate::parakeet_engine::commands::set_models_directory(app.handle());
     crate::set_language_for_bench(lang);

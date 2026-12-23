@@ -565,6 +565,7 @@ async fn start_session<R: Runtime>(
     // A background task will process device events (hot-swap) without frontend polling.
     let device_event_receiver = manager.take_device_event_receiver();
     let session = manager.get_state().clone();
+    let transcripts = manager.transcript_sink();
 
     // Store the manager globally to keep it alive
     {
@@ -593,38 +594,7 @@ async fn start_session<R: Runtime>(
         *global_task = Some(task_handle);
     }
 
-    // CRITICAL: Listen for transcript-update events and save to recording manager
-    // This enables transcript history persistence for page reload sync
-    // Store listener ID for cleanup during stop_recording to ensure microphone is released
-    {
-        use tauri::Listener;
-        let listener_id = app.listen("transcript-update", move |event: tauri::Event| {
-            // Parse the transcript update from the event payload
-            if let Ok(update) = serde_json::from_str::<TranscriptUpdate>(event.payload()) {
-                // Create structured transcript segment
-                let segment = crate::audio::recording_saver::TranscriptSegment {
-                    id: format!("seg_{}", update.sequence_id),
-                    text: update.text.clone(),
-                    audio_start_time: update.audio_start_time,
-                    audio_end_time: update.audio_end_time,
-                    duration: update.duration,
-                    display_time: update.timestamp.clone(), // Use wall-clock timestamp for display
-                    confidence: update.confidence,
-                    sequence_id: update.sequence_id,
-                };
-
-                // Save to recording manager
-                if let Ok(manager_guard) = RECORDING_MANAGER.lock() {
-                    if let Some(manager) = manager_guard.as_ref() {
-                        manager.add_transcript_segment(segment);
-                    }
-                }
-            }
-        });
-        let mut global_listener = TRANSCRIPT_LISTENER_ID.lock().unwrap();
-        *global_listener = Some(listener_id);
-        info!("✅ Transcript-update event listener registered for history persistence");
-    }
+    listen_for_transcripts(&app, transcripts);
 
     // Emit success event
     app.emit("recording-started", serde_json::json!({
@@ -652,7 +622,38 @@ async fn start_session<R: Runtime>(
     Ok(())
 }
 
+/// Реплики из события `transcript-update` пишутся в папку записи (история для перезагрузки
+/// страницы и восстановление после сбоя). Слушатель держит сами реплики, а не менеджер записи:
+/// на остановке менеджер уходит из общего слота, а хвост ещё распознаётся.
+/// Снимает слушателя `stop_recording`, когда хвост дописан.
+fn listen_for_transcripts<R: Runtime>(app: &AppHandle<R>, transcripts: super::recording_saver::TranscriptSink) {
+    use tauri::Listener;
+    let listener_id = app.listen("transcript-update", move |event: tauri::Event| {
+        if let Ok(update) = serde_json::from_str::<TranscriptUpdate>(event.payload()) {
+            transcripts.add(super::recording_saver::TranscriptSegment {
+                id: format!("seg_{}", update.sequence_id),
+                text: update.text,
+                audio_start_time: update.audio_start_time,
+                audio_end_time: update.audio_end_time,
+                duration: update.duration,
+                display_time: update.timestamp, // Use wall-clock timestamp for display
+                confidence: update.confidence,
+                sequence_id: update.sequence_id,
+            });
+        }
+    });
+    let previous = TRANSCRIPT_LISTENER_ID.lock().unwrap_or_else(|e| e.into_inner()).replace(listener_id);
+    if let Some(previous) = previous {
+        app.unlisten(previous);
+    }
+    info!("✅ Transcript-update event listener registered for history persistence");
+}
+
 /// Stop recording with optimized graceful shutdown ensuring NO transcript chunks are lost
+///
+/// Порядок (Shade, 23.12.2026): потоки остановлены, дальше звук ложится на диск одновременно с
+/// распознаванием хвоста. Раньше звук сохранялся последним: до 10 с записи лежали только в
+/// памяти, пока шёл хвост (до 10 минут на медленной модели), и сбой в это время их терял.
 pub async fn stop_recording<R: Runtime>(
     app: AppHandle<R>,
     _args: RecordingArgs,
@@ -716,7 +717,7 @@ pub async fn stop_recording<R: Runtime>(
         (Ok(()), None)
     };
 
-    let (stop_result, manager_for_cleanup) = stop_result;
+    let (stop_result, mut manager_for_cleanup) = stop_result;
 
     let streams_took = stop_started.elapsed();
     match stop_result {
@@ -726,16 +727,6 @@ pub async fn stop_recording<R: Runtime>(
         Err(e) => {
             error!("❌ Failed to stop audio streams: {}", e);
             return Err(format!("Failed to stop audio streams: {}", e)); // _stopping_guard clears on return
-        }
-    }
-
-    // Step 1.5: Clean up transcript listener to release microphone
-    // Unlisten transcript-update event to prevent lingering references
-    {
-        use tauri::Listener;
-        if let Some(listener_id) = TRANSCRIPT_LISTENER_ID.lock().unwrap().take() {
-            app.unlisten(listener_id);
-            info!("✅ Transcript-update listener removed");
         }
     }
 
@@ -755,57 +746,85 @@ pub async fn stop_recording<R: Runtime>(
         global_task.take()
     };
 
-    if let Some(task_handle) = transcription_task {
-        info!("⏳ Waiting for ALL transcription chunks to be processed (no timeout - preserving every chunk)");
+    // Звук: одновременно с хвостом распознавания, в той же задаче
+    let save_audio = async {
+        let started = std::time::Instant::now();
+        let saved = match manager_for_cleanup.as_mut() {
+            Some(manager) => tokio::time::timeout(
+                tokio::time::Duration::from_secs(300), // 5 minutes max for file I/O
+                manager.finish_audio(),
+            )
+            .await
+            .unwrap_or_else(|_| Err("Audio save timed out (5 minutes)".to_string())),
+            None => Ok(None),
+        };
+        (saved, started.elapsed())
+    };
 
-        // Enhanced progress monitoring during shutdown
-        let progress_app = app.clone();
-        let progress_task = tokio::spawn(async move {
-            let last_update = std::time::Instant::now();
+    let finish_transcripts = async {
+        if let Some(task_handle) = transcription_task {
+            info!("⏳ Waiting for ALL transcription chunks to be processed (no timeout - preserving every chunk)");
 
-            loop {
-                tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+            // Enhanced progress monitoring during shutdown
+            let progress_app = app.clone();
+            let progress_task = tokio::spawn(async move {
+                let last_update = std::time::Instant::now();
 
-                // Emit periodic progress updates during shutdown
-                let elapsed = last_update.elapsed().as_secs();
-                let _ = progress_app.emit(
-                    "recording-shutdown-progress",
-                    serde_json::json!({
-                        "stage": "processing_transcripts",
-                        "message": format!("Processing transcripts... ({}s elapsed)", elapsed),
-                        "progress": 40,
-                        "detailed": true,
-                        "elapsed_seconds": elapsed
-                    }),
-                );
-            }
-        });
+                loop {
+                    tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
 
-        // Wait up to 10 minutes for transcription completion to prevent indefinite hangs
-        match tokio::time::timeout(
-            tokio::time::Duration::from_secs(600), // 10 minutes max
-            task_handle
-        ).await {
-            Ok(Ok(())) => {
-                info!("✅ ALL transcription chunks processed successfully - no data lost");
+                    // Emit periodic progress updates during shutdown
+                    let elapsed = last_update.elapsed().as_secs();
+                    let _ = progress_app.emit(
+                        "recording-shutdown-progress",
+                        serde_json::json!({
+                            "stage": "processing_transcripts",
+                            "message": format!("Processing transcripts... ({}s elapsed)", elapsed),
+                            "progress": 40,
+                            "detailed": true,
+                            "elapsed_seconds": elapsed
+                        }),
+                    );
+                }
+            });
+
+            // Wait up to 10 minutes for transcription completion to prevent indefinite hangs
+            match tokio::time::timeout(
+                tokio::time::Duration::from_secs(600), // 10 minutes max
+                task_handle
+            ).await {
+                Ok(Ok(())) => {
+                    info!("✅ ALL transcription chunks processed successfully - no data lost");
+                }
+                Ok(Err(e)) => {
+                    warn!("⚠️ Transcription task completed with error: {:?}", e);
+                    // Continue anyway - the worker may have processed most chunks
+                }
+                Err(_) => {
+                    warn!("⏱️ Transcription timeout (10 minutes) reached, continuing shutdown to prevent indefinite hang");
+                    // Continue shutdown even on timeout - better to lose some chunks than hang forever
+                }
             }
-            Ok(Err(e)) => {
-                warn!("⚠️ Transcription task completed with error: {:?}", e);
-                // Continue anyway - the worker may have processed most chunks
-            }
-            Err(_) => {
-                warn!("⏱️ Transcription timeout (10 minutes) reached, continuing shutdown to prevent indefinite hang");
-                // Continue shutdown even on timeout - better to lose some chunks than hang forever
-            }
+
+            // Stop progress monitoring
+            progress_task.abort();
+        } else {
+            info!("ℹ️ No transcription task found to wait for");
         }
+        stop_started.elapsed() - streams_took
+    };
 
-        // Stop progress monitoring
-        progress_task.abort();
-    } else {
-        info!("ℹ️ No transcription task found to wait for");
+    let (transcribe_took, (saved_audio, audio_took)) = tokio::join!(finish_transcripts, save_audio);
+
+    // Хвост дописан: слушатель реплик больше не нужен
+    {
+        use tauri::Listener;
+        if let Some(listener_id) = TRANSCRIPT_LISTENER_ID.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            app.unlisten(listener_id);
+            info!("✅ Transcript-update listener removed");
+        }
     }
 
-    let transcribe_took = stop_started.elapsed() - streams_took;
     let unload_started = std::time::Instant::now();
 
     // Step 3: Now safely unload Whisper model after ALL chunks are processed
@@ -874,7 +893,7 @@ pub async fn stop_recording<R: Runtime>(
 
         match tokio::time::timeout(
             tokio::time::Duration::from_secs(300), // 5 minutes max for file I/O
-            manager.save_recording_only(&app)
+            manager.save_recording_only(&app, saved_audio)
         ).await {
             Ok(Ok(_)) => {
                 info!("✅ Recording data saved successfully during cleanup");
@@ -905,10 +924,11 @@ pub async fn stop_recording<R: Runtime>(
 
     // Стадии стопа в журнал: по этим строкам видно, из чего сложилось ожидание
     info!(
-        "[STOP] total {} ms: streams {} ms, remaining transcription {} ms, model unload {} ms, save {} ms",
+        "[STOP] total {} ms: streams {} ms, remaining transcription {} ms, audio {} ms (in parallel), model unload {} ms, save {} ms",
         stop_started.elapsed().as_millis(),
         streams_took.as_millis(),
         transcribe_took.as_millis(),
+        audio_took.as_millis(),
         unload_took.as_millis(),
         save_started.elapsed().as_millis()
     );
@@ -1850,3 +1870,7 @@ async fn recover_system_audio(session: &Arc<super::RecordingState>) -> Result<St
         }
     }
 }
+
+#[cfg(test)]
+#[path = "stop_tests.rs"]
+mod stop_tests;
