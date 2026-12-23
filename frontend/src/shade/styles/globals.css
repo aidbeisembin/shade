@@ -595,6 +595,13 @@ main[data-layout='tile'] .shade-sticky-head {
 /* Запас под капсулу записи (Page layout="bento"): полный, только если контент до неё
    доходит; иначе обычный отступ плитки, и прокрутки нет (data-fits ставит Page) */
 .shade-scroll {
+  /* 188 px: на 4 px больше растворения над кнопкой (.shade-edge-fade-bottom, 184 px), иначе в самом
+     низу прокрутки последняя строка оставалась полупрозрачной */
+  --dock-pad: calc(var(--dock-space) + 36px);
+}
+
+/* Со свечением голоса низ растворяется на --dock-space, запас прежний */
+:where(main:has(.shade-glow)) .shade-scroll {
   --dock-pad: var(--dock-space);
 }
 
