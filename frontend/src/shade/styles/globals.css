@@ -763,10 +763,64 @@ html body[data-scroll-locked] {
   --icon-btn-hover: var(--nest-icon-btn-hover);
 }
 
+/* Живое стекло: упругое нажатие и свет по кромке у круглых кнопок и капсулы записи (.shade-glass-live).
+   Нажатие быстрое, отпускание с лёгким перелётом. Свойство scale, а не transform: складывается со сдвигами
+   и входом .shade-dock-in. Кромка живёт в --tw-shadow, поэтому кольцо фокуса ложится поверх, а не вместо. */
+:root {
+  --live-press: 0.09s;
+  --live-release: 0.42s;
+  --live-spring: cubic-bezier(0.3, 1.7, 0.5, 1);
+  --live-rim: inset 0 1px 0 0 hsl(0 0% 100% / 0.75), inset 0 -8px 12px -10px hsl(0 0% 0% / 0.12);
+}
+
+.dark {
+  --live-rim: inset 0 1px 0 0 hsl(0 0% 100% / 0.2), inset 0 -8px 12px -10px hsl(0 0% 0% / 0.55);
+}
+
 .shade-icon-btn,
 .shade-icon-btn-ghost,
-.shade-icon-btn-glass {
-  transition: background-color 0.15s ease;
+.shade-icon-btn-glass,
+.shade-head-actions .shade-btn {
+  transition:
+    background-color 0.15s ease,
+    scale var(--live-release) var(--live-spring);
+}
+
+.shade-icon-btn,
+.shade-icon-btn-glass,
+.shade-icon-btn-ghost:hover:not(:disabled),
+.shade-head-actions .shade-btn {
+  --tw-shadow: var(--live-rim);
+  box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow);
+}
+
+.shade-icon-btn:active:not(:disabled),
+.shade-icon-btn-ghost:active:not(:disabled),
+.shade-icon-btn-glass:active:not(:disabled) {
+  scale: 0.92;
+  transition-duration: 0.15s, var(--live-press);
+}
+
+/* Широкой кнопке та же мера в пикселях, а не в долях: 8 % от её ширины выглядели бы рывком */
+.shade-head-actions .shade-btn:not(.shade-btn-icon):active:not(:disabled) {
+  scale: 0.97;
+  transition-duration: 0.15s, var(--live-press);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shade-icon-btn,
+  .shade-icon-btn-ghost,
+  .shade-icon-btn-glass,
+  .shade-head-actions .shade-btn {
+    transition: background-color 0.15s ease;
+  }
+
+  .shade-icon-btn:active:not(:disabled),
+  .shade-icon-btn-ghost:active:not(:disabled),
+  .shade-icon-btn-glass:active:not(:disabled),
+  .shade-head-actions .shade-btn:not(.shade-btn-icon):active:not(:disabled) {
+    scale: none;
+  }
 }
 
 .shade-icon-btn {
@@ -1068,6 +1122,62 @@ html body[data-scroll-locked] {
 
 .dark .shade-glass::before {
   opacity: 0.35;
+}
+
+/* Живое стекло капсулы записи: тон прозрачнее, кромка толще, блик идёт по ней при наведении, нажатие
+   кнопки внутри чуть сплющивает всю капсулу. Меню, диалоги и карточки (.shade-glass-pop, -dense) не
+   трогает: их подложка сплошная. Бесконечных анимаций нет, столбики уровня звука живут отдельно. */
+@property --glint {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 140deg;
+}
+
+:root {
+  --live-alpha: 0.55;
+}
+
+.shade-glass-live {
+  --glass-alpha: var(--live-alpha);
+  box-shadow:
+    inset 0 1px 0 0 hsl(0 0% 100% / var(--glass-rim)),
+    0 0 0 1px hsl(var(--glass-edge)),
+    inset 0 10px 14px -12px hsl(0 0% 100% / var(--glass-rim)),
+    inset 0 -12px 16px -12px hsl(0 0% 0% / 0.1),
+    0 12px 32px -12px hsl(var(--glass-shadow));
+  transition: scale var(--live-release) var(--live-spring);
+}
+
+.shade-glass-live::before {
+  --glint: 140deg;
+  padding: 1.5px;
+  opacity: 1;
+  background: linear-gradient(var(--glint), hsl(0 0% 100%), hsl(0 0% 100% / 0.12) 34%, hsl(0 0% 100% / 0.12) 66%, hsl(0 0% 100% / 0.75));
+  transition: --glint 0.5s ease;
+}
+
+.dark .shade-glass-live::before {
+  opacity: 0.45;
+}
+
+.shade-glass-live:hover::before {
+  --glint: 215deg;
+}
+
+.shade-glass-live:has(button:active:not(:disabled)) {
+  scale: 1.012 0.972;
+  transition-duration: var(--live-press);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shade-glass-live,
+  .shade-glass-live::before {
+    transition: none;
+  }
+
+  .shade-glass-live:has(button:active:not(:disabled)) {
+    scale: none;
+  }
 }
 
 @media (prefers-reduced-transparency: reduce) {

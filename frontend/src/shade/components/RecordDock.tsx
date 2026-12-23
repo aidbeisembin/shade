@@ -581,7 +581,7 @@ export function RecordDock() {
         )}
 
         {state === 'recording' && (
-          <div role="group" aria-label={c.isPaused ? t('paused') : t('recording')} className="shade-glass relative flex items-center gap-2 rounded-full p-2">
+          <div role="group" aria-label={c.isPaused ? t('paused') : t('recording')} className="shade-glass shade-glass-live relative flex items-center gap-2 rounded-full p-2">
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
