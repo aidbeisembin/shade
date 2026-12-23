@@ -95,6 +95,8 @@ const SETTINGS_PAIRS = [
   ['badge-ink', 'badge', 75, 'метка «Рекомендуем»'],
   ['primary-edge', 'card', 45, 'рамка выбранной таблетки, кружок выбора'],
   ['control-edge', 'card', 30, 'рамка невыбранного кружка'],
+  ['link', 'card', 60, 'текстовая ссылка (lib/link.ts)'],
+  ['link', 'popover', 60, 'текстовая ссылка в карточке уведомления'],
 ];
 for (const [theme, tokens] of Object.entries(themes)) {
   for (const [fg, bg, min, what] of SETTINGS_PAIRS) {

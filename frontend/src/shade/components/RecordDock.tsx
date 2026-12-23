@@ -40,6 +40,7 @@ import { useRecordingOutcome } from '@/shade/lib/recording-outcome';
 import { useNoticeStackAnchor } from '@/shade/lib/notice-stack';
 import { Notice, NoticeButton } from '@/shade/components/ui/notice';
 import { formatTimer } from '@/shade/lib/format';
+import { createLevelBars } from '@/shade/lib/level-bars';
 import { onRecordingLevel, voiceAmount } from '@/shade/lib/recording-level';
 import { cn } from '@/shade/lib/utils';
 import { t } from '@/shade/strings';
@@ -69,8 +70,6 @@ import { tf } from '@/shade/strings';
 export const NO_SPEECH_HINT_SEC = 20;
 
 const LEVEL_BARS = 9;
-/** Шаг полос уровня, мс: новая полоса раз в 100 мс. */
-const LEVEL_STEP_MS = 100;
 
 const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
@@ -86,8 +85,9 @@ function ActivityDot({ pulse, paused }: { pulse: number; paused: boolean }) {
 
 /**
  * Уровень звука: 9 полос, последние ~0,9 с по событию ядра recording-level (пик за каждые
- * 100 мс, новая полоса справа). Высоты ставятся прямо в DOM, без перерисовки React на
- * каждое событие; отдельного цикла кадров нет, ведёт само событие (~30 раз в секунду).
+ * 100 мс, новая полоса справа). Высоты ставятся прямо в DOM, без перерисовки React и без
+ * CSS-перехода (он копил анимации в памяти, lib/level-bars.ts); отдельного цикла кадров нет,
+ * ведёт само событие (~30 раз в секунду). Окно скрыто: уровень считается, DOM не трогаем.
  * На паузе ядро молчит: полосы ложатся.
  */
 function LevelBars({ paused }: { paused: boolean }) {
@@ -96,32 +96,25 @@ function LevelBars({ paused }: { paused: boolean }) {
     const root = barsRef.current;
     if (!root) return;
     const bars = Array.from(root.children) as HTMLElement[];
-    const history: number[] = Array(LEVEL_BARS).fill(0);
-    const paint = () =>
-      history.forEach((v, i) => {
-        const bar = bars[i];
-        if (!bar) return;
-        bar.style.transform = `scaleY(${paused ? 0.12 : 0.18 + v * 0.82})`;
-        bar.style.opacity = !paused && v > 0.05 ? '1' : '0.35';
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const model = createLevelBars(LEVEL_BARS, performance.now(), calm ? 0 : undefined);
+    const paint = () => {
+      const heights = model.heights(performance.now());
+      const targets = model.targets();
+      bars.forEach((bar, i) => {
+        bar.style.transform = `scaleY(${paused ? 0.12 : 0.18 + heights[i] * 0.82})`;
+        bar.style.opacity = !paused && targets[i] > 0.05 ? '1' : '0.35';
       });
+    };
     paint();
     if (paused) return;
-    let peak = 0;
-    let windowStart = performance.now();
-    const off = onRecordingLevel((level) => {
-      peak = Math.max(peak, voiceAmount(level));
-      const now = performance.now();
-      if (now - windowStart < LEVEL_STEP_MS) return;
-      windowStart = now;
-      history.shift();
-      history.push(peak);
-      peak = 0;
-      paint();
+    return onRecordingLevel((level) => {
+      model.push(voiceAmount(level), performance.now());
+      if (document.visibilityState !== 'hidden') paint();
     });
-    return off;
   }, [paused]);
   return (
-    <span ref={barsRef} className="flex h-7 items-end gap-[3px] px-1" aria-hidden>
+    <span ref={barsRef} data-paused={paused || undefined} className="flex h-7 items-end gap-[3px] px-1" aria-hidden>
       {Array.from({ length: LEVEL_BARS }, (_, i) => (
         <span key={i} className="shade-level-bar h-full w-1 rounded-full bg-foreground" />
       ))}

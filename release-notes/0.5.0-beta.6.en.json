@@ -1,0 +1,58 @@
+{
+  "version": "0.5.0-beta.6",
+  "title": "Recordings no longer stop silently",
+  "intro": "This version is about reliability. If sound stops coming in, Shade notices and tells you instead of pretending to record. Meetings get clear titles based on what was discussed, summaries work from the first launch, and Settings got shorter. Long recordings no longer make Shade grow in memory.",
+  "features": [
+    {
+      "title": "Shade checks that recording really runs",
+      "body": "Every second Shade checks that sound is coming in. If the microphone or system audio goes quiet, for example after switching headphones, Shade reconnects it. If that fails, you get a card and a system notification, even when you are in another window. If both sources are lost, recording stops and saves everything so far.\n\nA forgotten recording no longer runs forever: after 10 minutes of silence Shade asks whether you still need it, and without an answer it stops 5 minutes later and saves the meeting. The other person's voice on a call counts as speech, so listening quietly is fine."
+    },
+    {
+      "title": "Meetings with clear titles",
+      "body": "Until there is a summary, a meeting is named by date and time: “Meeting, Dec 10, 2:30 PM”. Once the summary is ready, Shade names it by what was discussed in 2-6 words, like “Release preparation” or “Pilot terms”. A title you changed yourself is never touched.\n\nOlder meetings with summaries are renamed once, in the background. The “Meetings renamed” card has an “Undo” button."
+    },
+    {
+      "title": "Summaries work from the first launch",
+      "body": "If no summary model is chosen or a cloud provider has no key, the built-in model makes the summary and its download starts on its own. Shade retries temporary failures. If part of a long meeting fails, the summary is built from the rest and marked.\n\nErrors are now clear: what happened and one button to fix it. Details for the developer are under “Details”."
+    }
+  ],
+  "more": [
+    "Shade no longer builds up memory on long recordings. It could pile up more than two gigabytes, and only a restart gave them back.",
+    "The recording window stays light as lines come in, even on meetings longer than an hour.",
+    "No more English phrases nobody said: Whisper sometimes took short Russian lines for English and wrote a translation.",
+    "Speech is no longer lost while recording: some quiet words used to disappear.",
+    "Meeting audio stays in sync with the text to the end. On long meetings it used to lag by a few seconds.",
+    "Shorter Settings: five tabs instead of six, meeting language and recognition model separate, the model picked automatically by default.",
+    "“Starting…” shows right after you press Record, and saving stages right after Stop.",
+    "The update card appears at the top center and has “What’s new”.",
+    "Activity log: Settings → About → Show log. It stays on your Mac."
+  ],
+  "limitations": [
+    "Shade does not tell speakers apart yet.",
+    "A meeting gets a title by topic only after its summary.",
+    "Audio of older recordings keeps its lag; only new ones are fixed.",
+    "On a long meeting, saving after Stop takes a few seconds."
+  ],
+  "changes": [
+    "Shade checks every second that sound is coming in; a source that goes quiet is reconnected.",
+    "Reconnecting failed: a card and a system notification; both sources lost - recording stops and saves.",
+    "After 10 minutes of silence Shade asks “Still recording?”; without an answer it stops and saves 5 minutes later.",
+    "“Starting…” right after you press Record, a 30-second start limit; stop stages show at once.",
+    "Recognition memory is freed after every piece of speech instead of piling up until a restart.",
+    "The recording window no longer gains memory in the background or slows down on a long meeting.",
+    "If a recording did not start, the recognition model does not stay in memory; loading two models at once no longer crashes Shade.",
+    "The recognition model loads while audio is prepared, so recording starts faster.",
+    "A meeting without a summary is named by date and time; after the summary, by topic in 2-6 words. Your own titles stay.",
+    "Older meetings with summaries are renamed once, with an “Undo” button.",
+    "With no model or key chosen, the built-in model makes summaries; its download starts on its own.",
+    "Temporary summary failures are retried; if part of a long meeting fails, the summary uses the rest and is marked.",
+    "Clear summary error cards with one action and “Details”.",
+    "Removed English phrases Whisper wrote instead of short Russian lines.",
+    "Live recognition no longer loses quiet speech.",
+    "Meeting audio stays in sync with the text to the end.",
+    "Settings: five tabs, meeting language and model separate, “Auto” model by default.",
+    "Update card at the top center, with a “What’s new” link.",
+    "Activity log in a file and “Show log” in About; feedback now includes the macOS version.",
+    "Anonymous stats: recording start now includes the recognition model (no audio or text)."
+  ]
+}

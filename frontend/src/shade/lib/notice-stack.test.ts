@@ -1,6 +1,6 @@
 // Ширина угла и когда он поднимается над доком записи: bun test src/shade (pnpm test).
 import { describe, expect, test } from 'bun:test';
-import { CORNER_MIN, CORNER_WIDTH, cornerLayout, cornerVisibleTop, SIDE_GAP, STACK_GAP, TOAST_EDGE, TOP_OFFSET, topNoticeLayout, topReserve, WINDOW_RAIL } from './notice-stack';
+import { CORNER_MIN, CORNER_WIDTH, cornerLayout, cornerVisibleTop, SIDE_GAP, STACK_GAP, TOAST_EDGE, TOP_OFFSET, TOP_WIDTH, topNoticeLayout, topReserve, WINDOW_RAIL } from './notice-stack';
 
 // Колонка 0..R, свободное место справа от содержимого дока: R - 16 - (right + 24)
 const R = 1200;
@@ -62,10 +62,11 @@ describe('topNoticeLayout: сверху по центру, мимо светоф
     expect(r.left + r.width).toBeLessThanOrEqual(640 - (WINDOW_RAIL + TOAST_EDGE));
     expect(r.left * 2 + r.width).toBe(640);
   });
-  test('окно 1100 и шире: 500 px по центру окна', () => {
+  test('окно 1100 и шире: 620 px по центру окна (две кнопки и полная версия в одну строку)', () => {
+    expect(TOP_WIDTH).toBe(620);
     for (const vw of [1100, 1300, 1920]) {
       const r = topNoticeLayout(vw);
-      expect(r.width).toBe(CORNER_WIDTH);
+      expect(r.width).toBe(TOP_WIDTH);
       expect(Math.abs(r.left * 2 + r.width - vw)).toBeLessThanOrEqual(1);
     }
   });

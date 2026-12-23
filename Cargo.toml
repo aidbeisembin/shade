@@ -4,6 +4,8 @@ members = [
     "frontend/src-tauri",
     "llama-helper"
 ]
+# Копия библиотеки с правкой, не часть рабочей области
+exclude = ["frontend/src-tauri/vendor"]
 
 # Shared workspace settings
 [workspace.package]
@@ -24,3 +26,8 @@ tokio = { version = "1.32.0", features = ["full"] }
 # из корневого Cargo.toml рабочей области.
 [profile.dev.package."*"]
 opt-level = 3
+
+# Правки чужих библиотек работают только отсюда: [patch] в frontend/src-tauri/Cargo.toml cargo не читает.
+# whisper-rs-sys: та же 0.11.1 с правкой утечки памяти Metal (docs/isolation.md, раздел 18)
+[patch.crates-io]
+whisper-rs-sys = { path = "frontend/src-tauri/vendor/whisper-rs-sys" }

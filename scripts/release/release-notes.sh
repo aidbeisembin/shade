@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Описание GitHub Release: два способа установки в порядке README (Терминал, затем .dmg),
+# Описание GitHub Release: что нового (release-summary.sh, тот же текст, что на странице выпуска),
+# два способа установки в порядке README (Терминал, затем .dmg),
 # обратная связь, суммы SHA-256.
 # Ссылка на чат беты берётся из frontend/src/shade/lib/beta-chat.ts; пустая строка: строки нет.
 # Запуск: bash scripts/release/release-notes.sh <версия> <SHA256SUMS.txt>
@@ -9,10 +10,13 @@ set -euo pipefail
 root="${SHADE_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
 version="${1:?версия}" sums="${2:?SHA256SUMS.txt}"
 readme="https://github.com/aidbeisembin/shade/blob/shade/README.ru.md#установка"
+summary=$(bash "$(dirname "$0")/release-summary.sh" "$version" markdown ru)
 chat=$(sed -n "s/^export const BETA_CHAT_URL = '\(.*\)';.*/\1/p" "$root/frontend/src/shade/lib/beta-chat.ts")
 
 cat <<EOF
-Shade $version, открытая бета для Mac с Apple Silicon (M1 и новее). Записи, расшифровки и итоги остаются на вашем Mac, статистику Shade не собирает.
+$summary
+
+Shade $version, открытая бета для Mac с Apple Silicon (M1 и новее). Записи, расшифровки и итоги остаются на вашем Mac. Анонимная статистика без звука и текста встреч выключается в настройках.
 
 ## Установка
 

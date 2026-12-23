@@ -60,7 +60,7 @@
 - Тело `POST` на основной адрес `https://aidbeisembin.com/shade/api/feedback` (портфолио владельца пересылает его на проект Vercel «shade»), при сетевой ошибке или ответе 404 и 405 на запасной `https://meetily-tau.vercel.app/api/feedback` (`FEEDBACK_URLS` в `lib/feedback/send.ts`). Ответ функции на основном (2xx, 4xx, 429, 5xx) окончательный. Тело `{rating, text, appVersion, macos, locale}` и необязательное `summaryError` (`frontend/api/_contract.ts`, общий с функцией; приложение берёт его через `lib/feedback/contract.ts`). Текст до 2000 знаков (по кодовым точкам, эмодзи не рвутся), поле приложение обрезает само.
 - `macos`: версия от ядра (команда `shade_system_info`, `sysinfo`), потому что WebKit замораживает версию в User-Agent на 10.15.7 и раньше выходило `unknown`. Команда недоступна: запасной путь через User-Agent, иначе `unknown`. Записи и текст встреч не отправляются никогда.
 - `summaryError`: класс последней ошибки итогов за 14 дней (`lib/summary-report.ts`, ключ `shade.summary.lastError`), одно слово `[a-z_]{1,24}`. Нет ошибки: поля нет.
-- Анонимная статистика отдельно от отзыва: четыре события (четвёртое `app_summary_failed` с классом ошибки), переключатель «Анонимная статистика» в том же разделе (`lib/stats.ts`, `PRIVACY_POLICY.md`).
+- Анонимная статистика отдельно от отзыва: четыре события (`app_recording_started` с моделью распознавания из закрытого списка, иное `other`; `app_summary_failed` с классом ошибки), переключатель «Анонимная статистика» в том же разделе (`lib/stats.ts`, `PRIVACY_POLICY.md`).
 - Домены в CSP ядра: `connect-src` в `src-tauri/tauri.conf.json`, оба адреса (`docs/isolation.md`, разделы 9 и 10).
 
 ## Отказы (`lib/feedback/send.ts`)

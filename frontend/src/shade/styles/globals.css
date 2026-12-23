@@ -55,6 +55,8 @@
        не ниже 75); прежние насыщенные #B49DF8 и #EA6E38 давали Lc 57 и 46 */
     --indigo: 255 89% 88%;
     --indigo-ink: 254 64% 57%;
+    /* Текстовая ссылка (lib/link.ts, docs/ui/foundations.md «Ссылки»): синяя, без подчёркивания */
+    --link: 214 90% 44%;
     --giants: 18 81% 82%;
     --giants-ink: 18 76% 37%;
     /* Оценка и итог отзыва (components/feedback): звёзды жёлтые, при 1-2 мягко-красные;
@@ -154,6 +156,7 @@
 
     --mikado-ink: 70 94% 73%;
     --indigo-ink: 255 89% 79%;
+    --link: 210 100% 78%;
     --giants-ink: 18 81% 57%;
     --star: 45 100% 58%;
     --star-low: 4 92% 70%;
@@ -273,10 +276,9 @@
 
 /* Узкий угол (сбоку от кнопки записи меньше 500 px, lib/notice-stack.ts): заголовок и подпись
    в одну строку на всю ширину, действие второй строкой под текстом, крестик справа сверху.
-   Порог - CORNER_WIDTH: шире все строки с кнопкой помещаются в одну. Так же карточка сверху
-   (.shade-top, тот же контейнер): в окне 640 она 464 px. */
+   Порог - CORNER_WIDTH: шире все строки с кнопкой помещаются в одну. */
 @container shade-corner (max-width: 499px) {
-  :is(.shade-corner, .shade-top) [data-shade-notice]:has(> .shade-notice-actions) {
+  .shade-corner [data-shade-notice]:has(> .shade-notice-actions) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
@@ -284,17 +286,43 @@
       '. actions actions';
     row-gap: 12px;
   }
-  :is(.shade-corner, .shade-top) [data-shade-notice] > .shade-notice-mark {
+  .shade-corner [data-shade-notice] > .shade-notice-mark {
     grid-area: mark;
   }
-  :is(.shade-corner, .shade-top) [data-shade-notice] > .shade-notice-text {
+  .shade-corner [data-shade-notice] > .shade-notice-text {
     grid-area: text;
   }
-  :is(.shade-corner, .shade-top) [data-shade-notice] > .shade-notice-actions {
+  .shade-corner [data-shade-notice] > .shade-notice-actions {
     grid-area: actions;
     justify-self: start;
   }
-  :is(.shade-corner, .shade-top) [data-shade-notice] > .shade-notice-close {
+  .shade-corner [data-shade-notice] > .shade-notice-close {
+    grid-area: close;
+  }
+}
+
+/* Карточка сверху (.shade-top, тот же контейнер) так же, но порог TOP_WIDTH: в подписи ещё ссылка
+   «Что нового», с полной версией и «Обновить» в одну строку от 620 px; в окне 640 она 464 px. */
+@container shade-corner (max-width: 619px) {
+  .shade-top [data-shade-notice]:has(> .shade-notice-actions) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'mark text close'
+      '. actions actions';
+    row-gap: 12px;
+  }
+  .shade-top [data-shade-notice] > .shade-notice-mark {
+    grid-area: mark;
+  }
+  .shade-top [data-shade-notice] > .shade-notice-text {
+    grid-area: text;
+  }
+  .shade-top [data-shade-notice] > .shade-notice-actions {
+    grid-area: actions;
+    justify-self: start;
+  }
+  .shade-top [data-shade-notice] > .shade-notice-close {
     grid-area: close;
   }
 }
@@ -395,16 +423,16 @@ body:has(.shade-dialog-overlay) :is(.shade-corner, .shade-top) {
 
 /* Карточка обновления сверху по центру окна (components/TopNotice.tsx, решение владельца
    10.12.2026, docs/ui/notifications.md). Ширина как topNoticeLayout в lib/notice-stack.ts: не
-   шире 500 px и по бокам не ближе 88 px к краю окна (колонка 72 px со светофором + 16). Выезжает
-   сверху вниз 220 мс с замедлением в конце, уходит вверх 200 мс с ускорением; без размытия
-   (подложка стекла не мигает). Тот же контейнер, что у угла: уже 500 px действие под текстом. */
+   шире 620 px (TOP_WIDTH) и по бокам не ближе 88 px к краю окна (колонка 72 px со светофором + 16).
+   Выезжает сверху вниз 220 мс с замедлением в конце, уходит вверх 200 мс с ускорением; без размытия
+   (подложка стекла не мигает). Тот же контейнер, что у угла: уже 620 px действие под текстом. */
 .shade-top {
   container: shade-corner / inline-size;
   top: 12px;
   left: 0;
   right: 0;
   margin: 0 auto;
-  width: min(500px, calc(100vw - 176px));
+  width: min(620px, calc(100vw - 176px));
 }
 
 .shade-top-item {
@@ -927,14 +955,15 @@ html body[data-scroll-locked] {
 
 /* Уровень звука в капсуле записи: полосы по событию ядра recording-level
    (lib/recording-level.ts), высоту ставит RecordDock напрямую. Только transform. */
+/* Без transition: на полосах, которые движутся всю запись, WebKit копит анимации в памяти
+   (lib/level-bars.ts). Плавно ложатся только на паузе: это один раз. */
 .shade-level-bar {
   transform-origin: bottom;
-  transition: transform 0.12s linear;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .shade-level-bar {
-    transition: none;
+@media (prefers-reduced-motion: no-preference) {
+  [data-paused] > .shade-level-bar {
+    transition: transform 0.12s linear;
   }
 }
 

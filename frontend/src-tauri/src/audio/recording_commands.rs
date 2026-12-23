@@ -389,8 +389,14 @@ async fn start_within_limit<R: Runtime>(
     meeting_name: Option<String>,
 ) -> Result<(), String> {
     match tokio::time::timeout(START_LIMIT, start_session(app.clone(), devices, meeting_name)).await {
-        Ok(result) => result,
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => {
+            // Отдельной задачей: ошибка доходит до интерфейса сразу, не дожидаясь выгрузки
+            tokio::spawn(super::common::unload_after_failed_start());
+            Err(error)
+        }
         Err(_) => {
+            tokio::spawn(super::common::unload_after_failed_start());
             error!("[START] Recording start did not finish in {} s", START_LIMIT.as_secs());
             crate::tray::update_tray_menu(&app);
             Err(format!("{} after {}s", START_TIMED_OUT, START_LIMIT.as_secs()))
@@ -439,9 +445,15 @@ async fn start_session<R: Runtime>(
     // Модель: отдельной задачей, пока готовится звук
     info!("🔍 Validating transcription model availability (in parallel with audio preparation)...");
     let model_app = app.clone();
+    // Старт могут бросить по пределу ожидания, а эта задача живёт дальше и догрузит модель,
+    // которую никто не ждёт: тогда она выгружает её сама
+    let (start_waits, _start_alive) = tokio::sync::oneshot::channel::<()>();
     let model_task = tokio::spawn(async move {
         let t = std::time::Instant::now();
         let result = transcription::validate_transcription_model_ready(&model_app).await;
+        if start_waits.is_closed() {
+            super::common::unload_after_failed_start().await;
+        }
         (result, t.elapsed())
     });
 
