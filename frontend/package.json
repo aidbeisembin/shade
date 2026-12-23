@@ -29,7 +29,7 @@
         "check:contrast": "node scripts/check-contrast.mjs",
         "check:i18n": "node scripts/check-i18n.mjs",
         "check": "tsc --noEmit && pnpm check:contrast && pnpm check:i18n && pnpm test",
-        "test": "bun test src/shade"
+        "test": "bun test --isolate src/shade"
     },
     "dependencies": {
         "@phosphor-icons/react": "2.1.7",
