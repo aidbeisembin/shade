@@ -706,12 +706,13 @@ export const ru = {
   feedbackAskRow: 'Иногда спрашивать оценку',
   feedbackAskHint: 'После записи от 10 минут: через неделю ещё раз, потом раз в месяц',
   statsRow: 'Анонимная статистика',
-  statsHint: 'Только факты: запуск, начало записи, готовые итоги, вид ошибки итогов, версия Shade и macOS. Без звука, текста и названий встреч',
+  statsHint: 'Только факты: запуск, начало записи и модель, готовые итоги, вид ошибки итогов, версия Shade и macOS. Без звука, текста и названий встреч',
   betaChat: 'Обсудить в чате беты',
 
   // Обновления (components/UpdateCard, lib/updates.ts, docs/release.md)
   updateAvailable: 'Обновление {version}',
   updateHint: 'Встречи и настройки останутся',
+  updateWhatsNew: 'Что нового',
   updateAction: 'Обновить',
   updateInstalling: 'Обновляю…',
   updateFailed: 'Не получилось обновить',
@@ -1397,11 +1398,12 @@ export const en: Mirror<RuDict> = {
   feedbackAskRow: 'Sometimes ask for a rating',
   feedbackAskHint: 'After a recording of 10+ minutes: again a week later, then monthly',
   statsRow: 'Anonymous statistics',
-  statsHint: 'Only the facts: launch, recording started, summary ready, the kind of summary error, Shade and macOS version. No audio, text or meeting titles',
+  statsHint: 'Only the facts: launch, recording start and model, summary ready, summary error kind, Shade and macOS version. No audio, text or meeting titles',
   betaChat: 'Discuss in the beta chat',
 
   updateAvailable: 'Update {version}',
   updateHint: 'Meetings and settings stay',
+  updateWhatsNew: 'What’s new',
   updateAction: 'Update',
   updateInstalling: 'Updating…',
   updateFailed: 'Couldn’t update',

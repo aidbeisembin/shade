@@ -48,6 +48,7 @@ import { chooseVariant, clearPending, pendingModel, readPending, usePendingVaria
 import type { SpeechModelSpec, SpeechTarget } from '@/shade/lib/speech-variant';
 import { cn } from '@/shade/lib/utils';
 import { t, tf, type StringKey } from '@/shade/strings';
+import { SHADE_LINK } from '@/shade/lib/link';
 
 const log = (message: string, extra?: unknown) =>
   extra === undefined ? console.info('[shade] язык и модель:', message) : console.info('[shade] язык и модель:', message, extra);
@@ -479,7 +480,7 @@ export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void
             <p>
               {tf('modelNowName', { name: nowName })}
               {' · '}
-              <button type="button" className="font-medium text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onChangeLanguage}>
+              <button type="button" className={SHADE_LINK} onClick={onChangeLanguage}>
                 {t('modelChangeLang')}
               </button>
             </p>
