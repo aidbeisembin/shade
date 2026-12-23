@@ -19,7 +19,7 @@ import ShadeSettings from '@/shade/pages/Settings';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shade/components/ui/tooltip';
 import { DeleteMeetingDialog } from '@/shade/components/DeleteMeetingDialog';
 import { MeetingRow, PendingRow, type MeetingListItem } from '@/shade/components/MeetingRow';
-import { activeFilter, nothingYet } from '@/shade/lib/home-start';
+import { activeFilter, emptyHint, nothingYet } from '@/shade/lib/home-start';
 import { daysLeft, deleteForever, emptyTrash, isTrashed, loadTrash, onTrashChange, restoreMeeting, trashedMeetings, type TrashedMeeting } from '@/shade/lib/meeting-trash';
 import { cachedDetails, cachedLines, loadDetails, normalizeForSearch } from '@/shade/lib/meeting-details-cache';
 import { findInTranscript, type TranscriptMatch } from '@/shade/lib/transcript-search';
@@ -700,7 +700,7 @@ function HomeView({ finish, onStart, blocker, onDismissBlocker, startError, reco
           )}
 
           {state.kind === 'ready' && groups.main.length === 0 && !pending && (
-            <EmptyFilter title={t('noMeetings')} hint={t(recording ? 'noMeetingsRecording' : 'noMeetingsHint')} start={bare ? (blocker || startError ? 'under-alert' : 'alone') : undefined} />
+            <EmptyFilter title={t('noMeetings')} hint={t(emptyHint(recording))} start={bare ? (blocker || startError ? 'under-alert' : 'alone') : undefined} />
           )}
           {state.kind === 'ready' && filter === 'summary' && !search && groups.main.length > 0 && dated.length === 0 && (
             <EmptyFilter title={t('noSummaries')} hint={t('noSummariesHint')} icon={Sparkle} />

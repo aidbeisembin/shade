@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { activeFilter, nothingYet } from './home-start';
+import { activeFilter, emptyHint, nothingYet } from './home-start';
 
 describe('Пустая главная', () => {
   const cases: Array<[string, Parameters<typeof nothingYet>[0], boolean]> = [
@@ -15,6 +15,10 @@ describe('Пустая главная', () => {
 
   test('удалил насовсем последнее из «Корзины»: чипов нет, показан общий список', () => {
     expect(activeFilter('trash', 'all', { ready: true, meetings: 0, trashed: 0 })).toBe('all');
+  });
+  test('запись уже идёт: кнопку не зовём, она превратилась в капсулу', () => {
+    expect(emptyHint(true)).toBe('noMeetingsRecording');
+    expect(emptyHint(false)).toBe('noMeetingsHint');
   });
   test('выбранный фильтр не сбивается, пока чипы на месте', () => {
     expect(activeFilter('trash', 'all', { ready: true, meetings: 0, trashed: 3 })).toBe('trash');

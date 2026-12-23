@@ -21,3 +21,8 @@ export function nothingYet({ ready, meetings, trashed }: HomeState): boolean {
 export function activeFilter<F extends string>(chosen: F, all: F, state: HomeState): F {
   return nothingYet(state) ? all : chosen;
 }
+
+/** Фраза под заголовком: идущая запись уже началась, звать нажать кнопку нельзя, её на экране нет. */
+export function emptyHint(recording: boolean): 'noMeetingsRecording' | 'noMeetingsHint' {
+  return recording ? 'noMeetingsRecording' : 'noMeetingsHint';
+}
