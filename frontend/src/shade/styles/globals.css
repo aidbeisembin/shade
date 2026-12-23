@@ -526,6 +526,12 @@ body {
   overscroll-behavior: contain;
 }
 
+/* Фокус (клавиатура, кнопка исправления в сообщении об ошибке) докручивает элемент выше кнопки
+   записи и растворения над ней, а не под них: 184 px растворения и 8 px воздуха */
+:root:not([data-dock-off]) main[data-layout] .shade-scroll-under-head:not([data-fits]) {
+  scroll-padding-bottom: 192px;
+}
+
 /* Плитка (главная, настройки): полоса живёт в правом поле, до контента те же 20 px, что слева */
 main[data-layout='tile'] .shade-scroll > :is(.shade-page-content, .shade-hero),
 main[data-layout='tile'] .shade-sticky-head {
