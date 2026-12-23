@@ -6,6 +6,7 @@ use super::recording_state::AudioChunk;
 use serde::{Serialize, Deserialize};
 
 use super::checkpoint_merge;
+use super::final_writer::FinalWriter;
 use super::ffmpeg::find_ffmpeg_path;
 
 /// Audio data without device type (we only store mixed audio)
@@ -33,6 +34,11 @@ pub struct IncrementalAudioSaver {
     checkpoints_dir: PathBuf,
     meeting_folder: PathBuf,
     sample_rate: u32,
+    /// Итоговый файл, который пишется по ходу записи. `None`: ещё нет ни одного куска или
+    /// кодировщик отказал, тогда на остановке куски склеиваются
+    final_writer: Option<FinalWriter>,
+    /// Сколько отсчётов лежит в кусках: столько же обязано быть в итоговом файле
+    saved_samples: u64,
 }
 
 impl IncrementalAudioSaver {
@@ -56,6 +62,8 @@ impl IncrementalAudioSaver {
             checkpoints_dir,
             meeting_folder,
             sample_rate,
+            final_writer: None,
+            saved_samples: 0,
         })
     }
 
@@ -81,6 +89,8 @@ impl IncrementalAudioSaver {
             // пишется со следующим куском, а сторож записи говорит об этом человеку
             if let Err(e) = self.save_checkpoint() {
                 SAVE_FAILURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                // Место могло кончиться: недописанный итоговый файл отдаёт его кускам
+                self.final_writer = None;
                 return Err(e);
             }
             self.checkpoint_buffer.clear();
@@ -132,7 +142,67 @@ impl IncrementalAudioSaver {
               duration_seconds,
               audio_data.len());
 
+        self.saved_samples += audio_data.len() as u64;
+        self.feed_final(audio_data);
         Ok(())
+    }
+
+    /// Тот же звук, что лёг в кусок, уходит в итоговый файл. Начинается с первого куска, а не
+    /// со старта записи: старт не ждёт запуска ffmpeg. Отказ не ошибка записи: итог соберётся
+    /// из кусков.
+    fn feed_final(&mut self, samples: Vec<f32>) {
+        if self.final_writer.is_none() && self.checkpoint_count == 1 {
+            let started = find_ffmpeg_path()
+                .ok_or_else(|| anyhow!("FFmpeg not found"))
+                .and_then(|ffmpeg| FinalWriter::start(&ffmpeg, self.sample_rate, &self.final_part()));
+            match started {
+                Ok(writer) => self.final_writer = Some(writer),
+                Err(e) => warn!("Final file is not written during the recording, chunks will be merged on stop: {:#}", e),
+            }
+        }
+        if let Some(writer) = self.final_writer.as_mut() {
+            if let Err(e) = writer.push(samples) {
+                warn!("Final file abandoned, chunks will be merged on stop: {:#}", e);
+                self.final_writer = None;
+            }
+        }
+    }
+
+    fn final_part(&self) -> PathBuf {
+        self.meeting_folder.join("audio.mp4.part")
+    }
+
+    /// Закрыть файл, который писался по ходу записи, и поставить его на место `audio.mp4`.
+    /// `false`: такого файла нет или он не сошёлся с кусками, нужна склейка.
+    async fn finish_final(&mut self, output: &PathBuf) -> bool {
+        let Some(writer) = self.final_writer.take() else { return false };
+        if writer.samples() != self.saved_samples {
+            warn!("Final file has {} samples, chunks have {}: merging chunks", writer.samples(), self.saved_samples);
+            return false;
+        }
+        let started = std::time::Instant::now();
+        let part = self.final_part();
+        let done = tokio::task::spawn_blocking(move || writer.finish())
+            .await
+            .map_err(|e| anyhow!("Final file task failed: {}", e))
+            .and_then(|r| r)
+            .and_then(|m| {
+                crate::crash_recovery::fsio::sync_file(&part)?;
+                crate::crash_recovery::fsio::rename_durable(&part, output)?;
+                Ok(m)
+            });
+        match done {
+            Ok(m) => {
+                info!("Final file closed: {} ({:.2}s of audio, {}, {} ms)",
+                      output.display(), m.samples as f64 / self.sample_rate as f64, m.encoder, started.elapsed().as_millis());
+                true
+            }
+            Err(e) => {
+                warn!("Final file is not usable, merging chunks: {:#}", e);
+                let _ = std::fs::remove_file(self.final_part());
+                false
+            }
+        }
     }
 
     /// Finalize the recording: save final checkpoint, merge all checkpoints, cleanup
@@ -152,9 +222,11 @@ impl IncrementalAudioSaver {
             return Err(anyhow!("No audio checkpoints to merge - recording may have failed"));
         }
 
-        // Merge all checkpoints using FFmpeg concat
+        // The file written along with the chunks only has to be closed; without it, merge the chunks
         let final_audio_path = self.meeting_folder.join("audio.mp4");
-        self.merge_checkpoints(&final_audio_path).await?;
+        if !self.finish_final(&final_audio_path).await {
+            self.merge_checkpoints(&final_audio_path).await?;
+        }
 
         // Clean up checkpoints directory
         info!("Cleaning up {} checkpoint files", self.checkpoint_count);
@@ -584,13 +656,88 @@ mod tests {
         saver
     }
 
-    /// Кусок испорчен к моменту остановки: ошибка, куски на месте для восстановления,
-    /// ни `audio.mp4`, ни `audio.mp4.part`.
+    fn add_window(saver: &mut IncrementalAudioSaver, i: usize, data: &[f32]) {
+        saver
+            .add_chunk(AudioChunk {
+                data: data.to_vec(),
+                sample_rate: SR,
+                timestamp: i as f64 * 0.6,
+                chunk_id: i as u64,
+                device_type: DeviceType::Microphone,
+            })
+            .unwrap();
+    }
+
+    /// Итог пишется по ходу записи: на остановке куски уже не читаются. Испорченный кусок
+    /// не мешает: весь звук есть в файле, который писался рядом.
+    #[tokio::test]
+    async fn final_file_is_written_during_the_recording() {
+        let temp_dir = tempdir().unwrap();
+        let folder = temp_dir.path().join("Live");
+        let mut saver = saver_with_windows(&folder, 17 * 3 + 5);
+        assert!(saver.final_writer.is_some());
+        std::fs::write(folder.join(".checkpoints/audio_chunk_001.mp4"), b"broken").unwrap();
+        let path = saver.finalize().await.unwrap();
+        let (_, marks) = marked_signal((17 * 3 + 5) * WINDOW);
+        assert_length_and_marks("ffmpeg", &decode_ffmpeg(&path), (17 * 3 + 5) * WINDOW, &marks);
+        assert!(!folder.join("audio.mp4.part").exists() && !folder.join(".checkpoints").exists());
+    }
+
+    /// Кодировщик итога упал посреди записи: запись идёт дальше, на остановке куски склеены,
+    /// длина и время те же.
+    #[tokio::test]
+    async fn dead_final_encoder_falls_back_to_merging_chunks() {
+        let temp_dir = tempdir().unwrap();
+        let folder = temp_dir.path().join("Fallback");
+        let windows = 17 * 5;
+        std::fs::create_dir_all(folder.join(".checkpoints")).unwrap();
+        let mut saver = IncrementalAudioSaver::new(folder.clone(), SR).unwrap();
+        let (signal, marks) = marked_signal(windows * WINDOW);
+        for (i, w) in signal.chunks(WINDOW).enumerate() {
+            add_window(&mut saver, i, w);
+            if i == 17 * 2 {
+                saver.final_writer.as_mut().expect("итог пишется").kill_encoder();
+            }
+        }
+        let path = saver.finalize().await.unwrap();
+        assert_length_and_marks("ffmpeg", &decode_ffmpeg(&path), windows * WINDOW, &marks);
+        assert!(!folder.join("audio.mp4.part").exists() && !folder.join(".checkpoints").exists());
+    }
+
+    /// Кусок не записался (места нет): недописанный итог удалён и место отдано кускам, звук
+    /// остаётся в памяти и ложится на диск, как только запись снова удаётся.
+    #[tokio::test]
+    async fn failed_chunk_drops_the_final_file_and_keeps_the_sound() {
+        let temp_dir = tempdir().unwrap();
+        let folder = temp_dir.path().join("Full");
+        let mut saver = saver_with_windows(&folder, 17 * 2);
+        let (signal, marks) = marked_signal(17 * 4 * WINDOW);
+        let windows: Vec<&[f32]> = signal.chunks(WINDOW).collect();
+        // Папки кусков нет: ffmpeg не может создать файл, как при нехватке места
+        let away = folder.join("away");
+        std::fs::rename(folder.join(".checkpoints"), &away).unwrap();
+        for i in 17 * 2..17 * 3 {
+            let chunk = AudioChunk { data: windows[i].to_vec(), sample_rate: SR, timestamp: 0.0, chunk_id: i as u64, device_type: DeviceType::Microphone };
+            let result = saver.add_chunk(chunk);
+            assert_eq!(result.is_err(), i == 17 * 3 - 1, "окно {i}");
+        }
+        assert!(saver.final_writer.is_none() && !folder.join("audio.mp4.part").exists());
+        std::fs::rename(&away, folder.join(".checkpoints")).unwrap();
+        for i in 17 * 3..17 * 4 {
+            add_window(&mut saver, i, windows[i]);
+        }
+        let path = saver.finalize().await.unwrap();
+        assert_length_and_marks("ffmpeg", &decode_ffmpeg(&path), 17 * 4 * WINDOW, &marks);
+    }
+
+    /// Итога по ходу записи нет, и кусок испорчен к моменту остановки: ошибка, куски на месте
+    /// для восстановления, ни `audio.mp4`, ни `audio.mp4.part`.
     #[tokio::test]
     async fn finalize_with_damaged_chunk_keeps_checkpoints() {
         let temp_dir = tempdir().unwrap();
         let folder = temp_dir.path().join("Damaged");
         let mut saver = saver_with_windows(&folder, 17 * 3);
+        saver.final_writer = None;
         std::fs::write(folder.join(".checkpoints/audio_chunk_001.mp4"), b"broken").unwrap();
         assert!(saver.finalize().await.is_err());
         assert_eq!(crate::crash_recovery::media::list_chunks(&folder.join(".checkpoints")).len(), 3);

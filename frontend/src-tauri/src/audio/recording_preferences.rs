@@ -39,8 +39,17 @@ impl Default for RecordingPreferences {
     }
 }
 
+/// Папка записей на время теста: настоящую `~/Movies/Shade` тесты не трогают.
+#[cfg(test)]
+pub(crate) static TEST_RECORDINGS_FOLDER: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
 /// Get the default recordings folder based on platform
 pub fn get_default_recordings_folder() -> PathBuf {
+    #[cfg(test)]
+    if let Some(folder) = TEST_RECORDINGS_FOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        return folder;
+    }
+
     #[cfg(target_os = "windows")]
     {
         // Windows: %USERPROFILE%\Music\<RECORDINGS_DIR_NAME>

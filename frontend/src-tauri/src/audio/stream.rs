@@ -22,6 +22,9 @@ pub enum StreamBackend {
     CoreAudio {
         task: Option<tokio::task::JoinHandle<()>>,
     },
+    /// Файл вместо устройства (замеры и тесты, `file_mic.rs`)
+    #[cfg(test)]
+    File(super::file_mic::FileStream),
 }
 
 // SAFETY: While Stream doesn't implement Send, we ensure it's only accessed
@@ -58,6 +61,12 @@ impl AudioStream {
         recording_sender: Option<mpsc::UnboundedSender<super::recording_state::AudioChunk>>,
         backend_type: AudioCaptureBackend,
     ) -> Result<Self> {
+        #[cfg(test)]
+        if let Some(source) = super::file_mic::current() {
+            let capture = AudioCapture::new(device.clone(), state, 48_000, 1, device_type.clone(), recording_sender);
+            return Ok(Self { device, backend: StreamBackend::File(super::file_mic::spawn(source, capture, device_type)) });
+        }
+
         info!("🎵 Stream: Creating audio stream for device: {} with backend: {:?}, device_type: {:?}",
               device.name, backend_type, device_type);
 
@@ -331,6 +340,8 @@ impl AudioStream {
                 info!("Stream paused, now dropping to release callbacks");
                 drop(stream);
             }
+            #[cfg(test)]
+            StreamBackend::File(stream) => stream.stop(),
             #[cfg(target_os = "macos")]
             StreamBackend::CoreAudio { task } => {
                 // Abort the processing task and wait briefly for cleanup
