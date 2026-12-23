@@ -88,7 +88,7 @@ function NotificationsRow() {
       hint={noPermission ? t('notificationsNoPermission') : t('notificationsHint')}
     >
       {isLoadingPreferences && !notificationSettings ? (
-        <Skeleton className="h-6 w-11 rounded-full" />
+        <Skeleton data-switch-slot className="h-6 w-11 rounded-full" />
       ) : (
         <Switch
           checked={enabled}

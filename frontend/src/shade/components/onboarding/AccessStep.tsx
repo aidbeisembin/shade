@@ -10,7 +10,7 @@ import { cn } from '@/shade/lib/utils';
 import type { AccessKind, AccessState } from '@/shade/lib/onboarding';
 import { t, type StringKey } from '@/shade/strings';
 import { accessSettled, useAccessChecks } from './useAccessChecks';
-import { HINT_CLASS, TITLE_CLASS, mainButtonClass } from './ui';
+import { ACTIONS_CLASS, HINT_CLASS, TITLE_CLASS, mainButtonClass } from './ui';
 import { useLang } from '@/shade/lib/lang';
 import { CheckIcon, Microphone, SpeakerHigh } from '@/shade/components/icons';
 
@@ -40,7 +40,7 @@ export function AccessStep({ busy, last, onContinue, onLater }: Props) {
   return (
     <div className="flex flex-col">
       <DemoPrompt state={demo} />
-      <h1 className={`mt-6 ${TITLE_CLASS}`}>{t('obAccessTitle')}</h1>
+      <h1 className={`shade-ob-prompt-title mt-6 ${TITLE_CLASS}`}>{t('obAccessTitle')}</h1>
       <p className={`mt-2 ${HINT_CLASS}`}>{t('obAccessHint')}</p>
       <div className="mt-6 flex flex-col gap-2">
         {(['microphone', 'systemAudio'] as const).map((kind) => (
@@ -54,18 +54,20 @@ export function AccessStep({ busy, last, onContinue, onLater }: Props) {
           />
         ))}
       </div>
-      <Button size="main" className={mainButtonClass(busy, 'mt-6')} aria-busy={busy} disabled={!accessSettled(mic) || busy} onClick={onContinue}>
-        {busy && <Spinner size={20} tone="inherit" />}
-        {busy ? t('obOpening') : continueLabel}
-      </Button>
-      <button
-        type="button"
-        disabled={busy}
-        onClick={onLater}
-        className="mx-auto mt-2 h-10 rounded-full px-5 text-[15px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-      >
-        {t('obLater')}
-      </button>
+      <div className={cn(ACTIONS_CLASS, 'flex flex-col')}>
+        <Button size="main" className={mainButtonClass(busy)} aria-busy={busy} disabled={!accessSettled(mic) || busy} onClick={onContinue}>
+          {busy && <Spinner size={20} tone="inherit" />}
+          {busy ? t('obOpening') : continueLabel}
+        </Button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onLater}
+          className="mx-auto mt-2 h-10 rounded-full px-5 text-[15px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+        >
+          {t('obLater')}
+        </button>
+      </div>
     </div>
   );
 }
@@ -83,7 +85,7 @@ type DemoState = 'loop' | 'granted' | 'still';
 function DemoPrompt({ state }: { state: DemoState }) {
   useLang();
   return (
-    <div aria-hidden data-state={state} className="shade-ob-prompt relative flex aspect-[8/3] items-center justify-center overflow-hidden rounded-nested bg-muted p-5">
+    <div aria-hidden data-state={state} className="shade-ob-prompt relative flex aspect-[8/3] w-full items-center justify-center overflow-hidden rounded-nested bg-muted p-5">
       <div className="shade-ob-prompt-card -mt-1 w-[300px] max-w-full rounded-[16px] bg-card p-4 shadow-sm">
         <div className="flex items-start gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element -- статическая выгрузка без оптимизатора изображений */}
@@ -93,7 +95,8 @@ function DemoPrompt({ state }: { state: DemoState }) {
         <div className="mt-4 grid grid-cols-2 gap-2 text-[13px] font-medium">
           <span className="rounded-full bg-muted py-1.5 text-center">{t('obDemoDeny')}</span>
           <span className="relative">
-            <span className="shade-ob-prompt-ok block rounded-full bg-primary py-1.5 text-center text-on-role">{t('obAllow')}</span>
+            {/* Не лайм: настоящая кнопка «Разрешить» ниже, нарисованная не должна звать нажать себя */}
+            <span className="shade-ob-prompt-ok block rounded-full bg-foreground/[0.16] py-1.5 text-center font-semibold">{t('obAllow')}</span>
             {/* Указатель: кончик у правого края кнопки, надпись не закрывает */}
             <span className="shade-ob-prompt-cursor-x absolute left-[calc(100%-14px)] top-[60%]">
               <span className="shade-ob-prompt-cursor-y block">

@@ -8,6 +8,7 @@ import { Button } from '@/shade/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/shade/components/ui/dialog';
 import { t, tDays } from '@/shade/strings';
 import { useLang } from '@/shade/lib/lang';
+import { quotedName } from '@/shade/lib/format';
 
 interface DeleteMeetingDialogProps {
   open: boolean;
@@ -25,7 +26,7 @@ export function DeleteMeetingDialog({ open, onOpenChange, title, onConfirm }: De
       <DialogContent>
         <DialogTitle>{t('deleteTitle')}</DialogTitle>
         <DialogDescription>
-          {title ? `«${title}». ` : ''}
+          {title ? `${quotedName(title)}. ` : ''}
           {tDays('deleteHint')}
         </DialogDescription>
         <DialogFooter>

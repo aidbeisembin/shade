@@ -267,7 +267,7 @@ describe('подпись карточек в одну строку, окон н�
         'enHeardDownloading', 'enHeardWaiting', 'enHeardRerecognizing', 'enHeardDoneHint', 'enHeardOffline', 'enHeardError', 'migratedRevertedHint',
         'silenceMinutes', 'autoStopNoAudio', 'autoStopNeverStarted', 'autoStopStreamError', 'autoStopModelFailed',
         'conflictNoEnglish', 'conflictOnlyRussian', 'conflictNoLanguage',
-        'titlesRenamedHint', 'titlesRevertedHint',
+        'titlesRenamedHint', 'titlesRevertedHint', 'dlSpeech', 'dlSpeechDone', 'dlSpeechFailed', 'dlSummary', 'dlSummaryDone', 'dlCancelled', 'dlCheckInternet', 'dlCheckDisk', 'dlRetryInSettings',
       ],
     },
     dock: {

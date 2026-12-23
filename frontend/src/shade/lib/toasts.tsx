@@ -10,6 +10,7 @@
 import * as React from 'react';
 import { toast, type ExternalToast } from 'sonner';
 import { corner, type CornerView, type NoticeIconKind } from './corner';
+import { downloadOf, downloadView } from './download-view';
 import { t as shadeT } from '@/shade/strings';
 import { translate } from './legacy-i18n';
 
@@ -88,12 +89,28 @@ function show(kind: Kind, message: Message, data?: ExternalToast): string {
   });
 }
 
-/** toast.custom: своя разметка вызывающего кода в том же стеке (прогресс загрузки моделей). */
+/**
+ * toast.custom: своя разметка вызывающего кода в том же стеке. Загрузку моделей оригинала узнаём
+ * и показываем обычной карточкой на языке интерфейса (download-view.ts).
+ */
 function showCustom(message: Message, data?: ExternalToast): string {
   const id = data?.id === undefined ? `custom-${Date.now()}` : String(data.id);
+  const node = () => (typeof message === 'function' ? (message as (id: string) => React.ReactNode)(id) : (message as React.ReactNode));
+  const found = downloadOf(node());
+  if (found) {
+    return corner.show({
+      id,
+      view: downloadView(found.download),
+      timeout: data?.duration,
+      // Закрыли крестиком во время загрузки: оригинал больше не показывает её, пока не кончится.
+      // Итог (скачана, ошибка) уходит по сроку, это не «скрыть»
+      // (пустая функция, а не undefined: иначе хранилище оставит прежнюю)
+      onDismiss: found.download.status === 'downloading' ? found.onDismiss : () => undefined,
+    });
+  }
   return corner.show({
     id,
-    view: { title: '', render: () => (typeof message === 'function' ? (message as (id: string) => React.ReactNode)(id) : (message as React.ReactNode)) },
+    view: { title: '', render: node },
     timeout: data?.duration ?? null,
   });
 }

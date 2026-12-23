@@ -35,7 +35,7 @@ import { isDiscarded, isKept, marksSnapshot, onMarksChange, purgeDiscarded, setE
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/shade/components/ui/dialog';
 import { cn } from '@/shade/lib/utils';
 import { friendlyError, type FriendlyError } from '@/shade/lib/meeting';
-import { dateGroup, displayTitle, displayTitleBrief, shownTitle, type DateGroup } from '@/shade/lib/format';
+import { dateGroup, displayTitle, displayTitleBrief, quotedName, shownTitle, type DateGroup } from '@/shade/lib/format';
 import { t, tDays, tf, tp, trashDays, type StringKey } from '@/shade/strings';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { useImportDialog } from '@/contexts/ImportDialogContext';
@@ -325,7 +325,7 @@ function TrashPanel({ items, onRestored }: { items: TrashedMeeting[]; onRestored
       {erase && erase !== 'all' && (
         <EraseDialog
           title={t('deleteForeverTitle')}
-          hint={`«${displayTitle(erase.title)}». ${t('deleteForeverHint')}`}
+          hint={`${quotedName(displayTitle(erase.title))}. ${t('deleteForeverHint')}`}
           onConfirm={() => eraseOne(erase)}
           onClose={() => setErase(null)}
         />
@@ -613,7 +613,7 @@ function HomeView({ finish, onStart, blocker, onDismissBlocker, startError }: Ho
   const hero = (
     <>
       <h1 className="text-[36px] font-bold leading-10 tracking-tight">{t('homeTitle')}</h1>
-      <p className="mt-1 truncate text-sm text-muted-foreground">{t('homeSubtitle')}</p>
+      <p className="mt-1 line-clamp-2 text-pretty text-sm text-muted-foreground">{t('homeSubtitle')}</p>
     {state.kind !== 'error' && (
       <div className="mt-5">
         <FilterChips value={filter} onChange={setFilter} counts={counts} />
@@ -639,7 +639,8 @@ function HomeView({ finish, onStart, blocker, onDismissBlocker, startError }: Ho
       )}
 
       {state.kind === 'error' ? (
-        <Alert variant="destructive">
+        // Над ней может стоять «Запись не началась»: между карточками зазор плиток
+        <Alert variant="destructive" className={cn((blocker || startError) && 'mt-2')}>
           <Warning />
           <div>
             <AlertTitle>{t('meetingsError')}</AlertTitle>
