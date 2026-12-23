@@ -2,7 +2,7 @@
 // useImportAudio (выбор и проверка файла, импорт, ход, отмена) и
 // useTranscriptionModels (модели распознавания), как в ImportAudioDialog.
 // Здесь только вид: плитка файла, поля, ход импорта полосой, тексты по-русски.
-// Подключается вместо оригинального окна в app/layout.tsx, когда интерфейс Shade.
+// Подключается в app/layout.tsx.
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';

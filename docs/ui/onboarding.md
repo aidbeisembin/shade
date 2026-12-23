@@ -3,7 +3,7 @@
 Читать перед правкой мастера первого запуска. Перенесено из CLAUDE.md. Пути от `frontend/src/shade/`.
 
 ## Каркас
-- `components/onboarding/ShadeOnboarding.tsx`, показывает `app/layout.tsx` при `NEXT_PUBLIC_UI=shade`; оригинальный мастер для `original`. Логика из `useOnboarding()` оригинала.
+- `components/onboarding/ShadeOnboarding.tsx`, показывает `app/layout.tsx`. Логика из `useOnboarding()` (`contexts/OnboardingContext.tsx`).
 - Минималистично: одна плитка до 600 px по центру на фоне окна, сверху точки шага, подложка кнопок окна на месте. Каждый шаг помещается в окно 1100 × 700.
 - Внутри `--tile-pad`, как у всех плиток; отступы по шкале 8 / 12 / 16 / 20 / 24 / 32.
 - Заголовок шага кирпичиком (`TITLE_CLASS` в `components/onboarding/ui.ts`: 22/28, balance, колонка около 30 символов); описания `HINT_CLASS` (pretty, до 52 символов). «Shade» и предлоги не отрываются: неразрывный пробел `NBSP` в строках.
