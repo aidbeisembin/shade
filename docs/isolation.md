@@ -299,7 +299,7 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 | `src-tauri/vendor/whisper-rs-sys/whisper.cpp/ggml/src/ggml-metal.m` | Изменённый файл копии (второй: `build.rs`, раздел 19), места помечены `Shade:`. После компиляции шейдеров освобождаются исходник и параметры; подготовка Metal идёт в своём `@autoreleasepool` (временные объекты Metal удаляются сразу) | После каждого состояния Whisper, то есть каждого куска речи, оставалось около 415 КБ до перезапуска |
 | `Cargo.toml` (корень) | `[patch.crates-io]` на копию, `exclude` для неё | `[patch]` в `src-tauri/Cargo.toml` cargo не читает |
 | `frontend/.gitignore` | Исключение для копии | Правило `whisper.cpp/` прятало её от git |
-| `src-tauri/src/whisper_engine/metal_leak_tests.rs` (новый, только тесты), `mod.rs` | Прирост памяти на цикл Metal и на состояние Whisper, в отдельном процессе | Утечка не вернётся незаметно |
+| `src-tauri/src/whisper_engine/metal_leak_tests.rs` (новый, только тесты), `mod.rs` | Прирост памяти на цикл Metal и на состояние Whisper, в отдельном процессе. На виртуальной видеокарте GitHub память её драйвера не считается, контрольная утечка 384 КБ обязана быть видна | Утечка не вернётся незаметно |
 | `.github/workflows/shade-check.yml` | Шаг `cargo test -p shade --lib -- whisper_engine::metal_leak audio::common` | То же в CI (вместе с проверкой из раздела 19) |
 
 При обновлении `whisper-rs`: удалить копию и `[patch]`, прогнать `metal_leak_tests`. Прошли: копия больше не нужна. Упали: перенести правку.

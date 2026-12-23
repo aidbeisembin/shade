@@ -5,6 +5,8 @@
 //! Меряет дочерний процесс (этот же файл тестов с одним тестом): соседние тесты не искажают счёт.
 //! Поток без autorelease pool, как рабочие потоки tokio в приложении.
 //! Нет Metal (виртуальная машина): пропуск, `SHADE_REQUIRE_METAL=1` делает его ошибкой.
+//! Виртуальная видеокарта (машины GitHub): её драйвер сам копит память на каждый цикл, эти объекты
+//! не считаются. Что счёт при этом не ослеп, проверяет `meter_sees_a_shader_sized_leak`.
 //! Whisper целиком: `SHADE_GUARD_MODELS_DIR` (папка с `ggml-tiny.bin`), без неё пропуск,
 //! `SHADE_REQUIRE_WHISPER=1` делает его ошибкой.
 
@@ -19,6 +21,13 @@ const CYCLES: usize = 20;
 /// Утечка была около 400 КБ и 380 блоков на цикл.
 const MAX_BYTES_PER_CYCLE: i64 = 32 * 1024;
 const MAX_BLOCKS_PER_CYCLE: i64 = 40;
+/// Исходник шейдеров, который терялся на каждом куске речи.
+const SHADER_SOURCE_BYTES: usize = 384 * 1024;
+/// Драйвер виртуальной видеокарты macOS: на настоящем Mac его нет.
+const VIRTUAL_GPU_DRIVER: &str = "AppleParavirtGPUMetalIOGPUFamily";
+
+/// Объекты в памяти процесса: имя класса с библиотекой → (штук, байт).
+type Heap = HashMap<String, (i64, i64)>;
 
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
@@ -47,19 +56,39 @@ fn in_use() -> (i64, i64) {
 /// Прирост занятой памяти на один цикл: байты и блоки. Много осталось: печатает, что именно.
 fn growth(mut cycle: impl FnMut()) -> (i64, i64) {
     (0..WARMUP).for_each(|_| cycle());
+    // Первый снимок занимает место под второй: сам `before` не попадает в прирост
+    let placeholder = heap_classes();
     let before = heap_classes();
+    drop(placeholder);
     let (bytes, blocks) = in_use();
     (0..CYCLES).for_each(|_| cycle());
     let (bytes_after, blocks_after) = in_use();
-    let g = ((bytes_after - bytes) / CYCLES as i64, (blocks_after - blocks) / CYCLES as i64);
+    let after = heap_classes();
+    let total = if after.keys().any(|class| class.ends_with(VIRTUAL_GPU_DRIVER)) {
+        growth_without_virtual_gpu(&before, &after)
+    } else {
+        (bytes_after - bytes, blocks_after - blocks)
+    };
+    let g = (total.0 / CYCLES as i64, total.1 / CYCLES as i64);
     if g.0 > MAX_BYTES_PER_CYCLE || g.1 > MAX_BLOCKS_PER_CYCLE {
-        print_heap_growth(&before);
+        print_heap_growth(&before, &after);
     }
     g
 }
 
+/// Прирост по снимкам объектов (байты и штуки) без памяти драйвера виртуальной видеокарты.
+fn growth_without_virtual_gpu(before: &Heap, after: &Heap) -> (i64, i64) {
+    let own = |heap: &Heap| {
+        heap.iter()
+            .filter(|(class, _)| !class.ends_with(VIRTUAL_GPU_DRIVER))
+            .fold((0, 0), |sum, (_, (count, bytes))| (sum.0 + bytes, sum.1 + count))
+    };
+    let (b, a) = (own(before), own(after));
+    (a.0 - b.0, a.1 - b.1)
+}
+
 /// Объекты в памяти процесса по классам (системная утилита `heap`): имя → (штук, байт).
-fn heap_classes() -> HashMap<String, (i64, i64)> {
+fn heap_classes() -> Heap {
     let Ok(out) = Command::new("/usr/bin/heap").arg(std::process::id().to_string()).output() else {
         return HashMap::new();
     };
@@ -74,11 +103,11 @@ fn heap_classes() -> HashMap<String, (i64, i64)> {
         .collect()
 }
 
-fn print_heap_growth(before: &HashMap<String, (i64, i64)>) {
-    let mut grown: Vec<_> = heap_classes()
-        .into_iter()
+fn print_heap_growth(before: &Heap, after: &Heap) {
+    let mut grown: Vec<_> = after
+        .iter()
         .map(|(class, (count, bytes))| {
-            let (c0, b0) = before.get(&class).copied().unwrap_or_default();
+            let (c0, b0) = before.get(class).copied().unwrap_or_default();
             (bytes - b0, count - c0, class)
         })
         .filter(|(_, count, _)| *count >= CYCLES as i64 / 2)
@@ -127,6 +156,26 @@ fn child_metal_backend() {
         }
         ggml_backend_free(first);
         let (bytes, blocks) = growth(|| ggml_backend_free(ggml_backend_metal_init()));
+        println!("GROWTH {bytes} {blocks}");
+    }
+}
+
+/// Контроль счёта: Metal исправен, а на каждом цикле нарочно теряется блок размером с исходник шейдеров.
+#[test]
+#[ignore = "measured in its own process by meter_sees_a_shader_sized_leak"]
+fn child_metal_backend_with_leak() {
+    // SAFETY: как в child_metal_backend
+    unsafe {
+        let first = ggml_backend_metal_init();
+        if first.is_null() {
+            println!("NO_METAL");
+            return;
+        }
+        ggml_backend_free(first);
+        let (bytes, blocks) = growth(|| {
+            ggml_backend_free(ggml_backend_metal_init());
+            std::mem::forget(std::hint::black_box(vec![1u8; SHADER_SOURCE_BYTES]));
+        });
         println!("GROWTH {bytes} {blocks}");
     }
 }
@@ -185,6 +234,31 @@ fn metal_backend_frees_its_memory() {
             eprintln!("skipped: no Metal device");
         }
     }
+}
+
+/// Прежняя утечка на этой же видеокарте была бы замечена, в том числе на виртуальной.
+#[test]
+fn meter_sees_a_shader_sized_leak() {
+    match measure("child_metal_backend_with_leak") {
+        Some((bytes, blocks)) => {
+            println!("control leak: {bytes} bytes, {blocks} blocks per cycle");
+            let lost = SHADER_SOURCE_BYTES as i64;
+            assert!(bytes >= lost * 9 / 10, "a leak of {lost} bytes per cycle is seen as {bytes}");
+        }
+        None => {
+            assert!(std::env::var("SHADE_REQUIRE_METAL").is_err(), "Metal is required but not available");
+            eprintln!("skipped: no Metal device");
+        }
+    }
+}
+
+#[test]
+fn only_the_virtual_gpu_driver_is_left_out() {
+    let heap = |rows: &[(&str, i64, i64)]| rows.iter().map(|(class, count, bytes)| (class.to_string(), (*count, *bytes))).collect::<Heap>();
+    let driver = format!("AppleParavirtAllocator ObjC {VIRTUAL_GPU_DRIVER}");
+    let before = heap(&[(&driver, 10, 1_000), ("non-object", 100, 5_000)]);
+    let after = heap(&[(&driver, 1_690, 7_742_440), ("non-object", 120, 7_869_320), ("IOGPUMetalResource ObjC IOGPU", 14, 4_256)]);
+    assert_eq!(growth_without_virtual_gpu(&before, &after), (7_868_576, 34));
 }
 
 #[test]
