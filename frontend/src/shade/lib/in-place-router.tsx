@@ -1,7 +1,7 @@
 // Встреча открывается на главной, без перехода между страницами (open-meeting.ts).
 //
-// Оригинальные хуки (useRecordingStop после записи) и ссылки Next ведут на
-// /meeting-details?id=…, а их файлы менять нельзя. Этот провайдер подменяет
+// Общие хуки (useRecordingStop после записи) и ссылки Next ведут на
+// /meeting-details?id=…. Этот провайдер подменяет
 // маршрутизатор Next в контексте: push и replace на /meeting-details с главной
 // становятся history.pushState и replaceState на /?id=… (тот же запрос), и главная
 // показывает встречу. Возврат к списку (/) с главной тоже без перехода. С других
@@ -36,10 +36,10 @@ function onHome(): boolean {
   return path === '/' || path === '/index.html';
 }
 
-export function InPlaceMeetingRouter({ enabled, children }: { enabled: boolean; children: ReactNode }) {
+export function InPlaceMeetingRouter({ children }: { children: ReactNode }) {
   const router = useContext(AppRouterContext);
   const patched = useMemo<Router | null>(() => {
-    if (!router || !enabled) return null;
+    if (!router) return null;
     const route = (href: string, method: 'push' | 'replace', options?: Parameters<Router['push']>[1]) => {
       const meeting = inPlaceHref(href);
       const target = meeting ?? href;
@@ -67,7 +67,7 @@ export function InPlaceMeetingRouter({ enabled, children }: { enabled: boolean; 
       // Страницы встречи и настроек заранее не грузим: они открываются на главной
       prefetch: (href, options) => (inPlaceHref(href) === null ? router.prefetch(href, options) : undefined),
     };
-  }, [router, enabled]);
+  }, [router]);
 
   if (!patched) return <>{children}</>;
   return <AppRouterContext.Provider value={patched}>{children}</AppRouterContext.Provider>;

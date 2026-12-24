@@ -15,7 +15,7 @@
 | Ресурс | От чего зависит путь | Файл и строка | Состояние |
 |---|---|---|---|
 | **База SQLite** `meeting_minutes.sqlite` (+ `-wal`, `-shm`) и старая `meeting_minutes.db` | `app_data_dir()` → `identifier` | `frontend/src-tauri/src/database/manager.rs:46-67` (пути), `:35` (миграции), `:122-127`; `database/commands.rs:88-93`, `:228-250` | Свой `identifier`. Встречи, транскрипты, итоги и API-ключи провайдеров лежат в базе |
-| **plugin-store**: `preferences.json`, `analytics.json`, `store.json`, `recording_preferences.json`, `onboarding-status.json` | Относительные имена в `app_data_dir()` → `identifier` | Интерфейс: `src/components/RecordingSettings.tsx:65,120`, `src/lib/recordingNotification.tsx:16,42`, `src/components/AnalyticsProvider.tsx:34,77`, `src/lib/analytics.ts:172`. Ядро: `src-tauri/src/audio/recording_preferences.rs:100,148`, `src-tauri/src/api/api.rs:209`, `src-tauri/src/onboarding.rs:50,88,116,141` | Имена файлов не трогать |
+| **plugin-store**: `preferences.json`, `analytics.json`, `store.json`, `recording_preferences.json`, `onboarding-status.json` | Относительные имена в `app_data_dir()` → `identifier` | Интерфейс: `src/lib/recordingNotification.tsx`, `src/shade/pages/Recording.tsx` (секция записи и аналитика исходного интерфейса удалены). Ядро: `src-tauri/src/audio/recording_preferences.rs:100,148`, `src-tauri/src/api/api.rs:209`, `src-tauri/src/onboarding.rs:50,88,116,141` | Имена файлов не трогать |
 | **Папка записей** (звук, `transcripts.json`, метаданные встречи) | `~/Movies/<RECORDINGS_DIR_NAME>`, от `identifier` не зависит. Если пользователь выбрал свою папку, путь берётся из `recording_preferences.json` | `src-tauri/src/audio/recording_preferences.rs:43-77`; имя в `src-tauri/src/config.rs` | `RECORDINGS_DIR_NAME = "Shade"` |
 | **Временный WAV при остановке из трея** | `app_data_dir()` → `identifier` | `src-tauri/src/tray.rs:66,162` | Следует за `identifier` |
 | **Папка своих шаблонов** | `dirs::data_dir()/<APP_DATA_DIR_NAME>/templates`, от `identifier` не зависит | `src-tauri/src/summary/templates/loader.rs:25-30`; имя в `src-tauri/src/config.rs` | `APP_DATA_DIR_NAME = "Shade"` |
@@ -23,7 +23,7 @@
 | **Модели Whisper, Parakeet, GigaAM, встроенная LLM** | `app_data_dir()/models` → `identifier` (`models/parakeet`, `models/gigaam`, `models/summary`); запасной путь см. раздел 2 | `src-tauri/src/whisper_engine/commands.rs:15-32`, `parakeet_engine/commands.rs:15-19`, `gigaam_engine/commands.rs` (`gigaam_init`, та же папка, что у Parakeet), `summary/summary_engine/commands.rs:53`, `:363` | Код путей не менялся; `models/gigaam` новая папка (раздел 13) |
 | **Логи** | Только stderr через `env_logger`, файла логов нет | `src-tauri/src/main.rs:10-11`; `src-tauri/src/console_utils/console_utils.rs` (`log stream --process Shade`) | Ничего |
 | **Кэш WebView** | `~/Library/Caches/<identifier>/`, `~/Library/WebKit/<identifier>/` | Задаётся Tauri и WebKit | Свой `identifier` |
-| **localStorage, sessionStorage, IndexedDB** окна | Хранилище WebKit по `identifier`; origin `tauri://localhost` | Например `src/components/MeetingDetails/MeetingDetailsSplitView.tsx:6`, `src/lib/analytics.ts:188-191`, `src/services/indexedDBService.ts:34` | Свой `identifier`. **Ключи и имя базы IndexedDB не переименовывать** (раздел 4, «Что сознательно не менялось») |
+| **localStorage, sessionStorage, IndexedDB** окна | Хранилище WebKit по `identifier`; origin `tauri://localhost` | Например `src/contexts/ConfigContext.tsx`, `src/services/indexedDBService.ts:34` | Свой `identifier`. **Ключи и имя базы IndexedDB не переименовывать** (раздел 4, «Что сознательно не менялось») |
 | **Трей и системные уведомления** | Центр уведомлений macOS регистрирует отправителя по bundle id; заголовки задаёт ядро | `src-tauri/src/tray.rs:23-27`; `src-tauri/src/notifications/types.rs:122-192`, `notifications/commands.rs:335,385` | Подсказка и заголовки через `APP_DISPLAY_NAME` / `APP_ERROR_TITLE` |
 | **Единственный экземпляр** | Плагин `single-instance`, сокет `/tmp/<identifier с _ вместо . и ->_si.sock` | `src-tauri/src/lib.rs:452-463` | Свой `identifier` |
 | **Схемы адресов (deep-link), автозапуск** | Не используются: плагинов `deep-link` и `autostart` нет | `src-tauri/Cargo.toml` (список плагинов) | Если понадобятся, давать свои имена |
@@ -84,8 +84,8 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 
 ### Что сознательно не менялось
 
-- **Технические ключи хранилищ окна** с именем исходного проекта: ключ ширины панели транскрипта (`src/components/MeetingDetails/MeetingDetailsSplitView.tsx:6`), имя базы IndexedDB с резервной копией транскрипта (`src/services/indexedDBService.ts:34`). Переименование потеряло бы данные.
-- **Пути старой базы Homebrew** с именем исходного проекта (`src/components/DatabaseImport/HomebrewDatabaseDetector.tsx:15-16`, `src/contexts/OnboardingContext.tsx:180`): это адреса, где лежит база прежней установки, их нельзя менять.
+- **Технические ключи хранилищ окна** с именем исходного проекта: ключ ширины панели транскрипта (компонент удалён 2026-12-23 вместе с исходным интерфейсом, у прежних пользователей ключ остался и не стирается), имя базы IndexedDB с резервной копией транскрипта (`src/services/indexedDBService.ts:34`). Переименование потеряло бы данные.
+- **Пути старой базы Homebrew** с именем исходного проекта (`src/contexts/OnboardingContext.tsx:180`): это адреса, где лежит база прежней установки, их нельзя менять.
 - **Запасной путь моделей**: раздел 2.
 - Права в `capabilities` (`updater:default`, `process:default`). Проверка обновлений падает с ошибкой «нет адресов», ошибка тихо глотается в `useUpdateCheck.ts:41-43`.
 
@@ -106,7 +106,7 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 | `frontend/src-tauri/src/audio/incremental_saver.rs` | Кусок звука 30 с → `CHECKPOINT_SECONDS = 10`; кусок кодируется в `audio_chunk_NNN.mp4.part`, fsync, затем rename | Потеря при сбое до 10 с вместо 30 с; кусок под настоящим именем всегда целый |
 | `frontend/src-tauri/src/audio/checkpoint_merge.rs` (новый), `incremental_saver.rs` (`merge_checkpoints`, `recover_audio_from_checkpoints`), `crash_recovery/media.rs` | Склейка кусков в `audio.mp4` без сдвига времени: каждый кусок декодируется и обрезается по своему edit list, весь звук кодируется один раз (`aac_at` на macOS, запасной `aac`), итог через `audio.mp4.part` и rename. Формат файла и имена прежние, сигнатуры команд те же. 2026-12-05 | Склейка `-c copy` оставляла служебные отсчёты AAC каждого куска внутри файла: +40 мс на кусок 10,2 с (0,39 %), к концу 36-минутной встречи звук отставал от реплик на 8,5 с, а WebKit обрезал конец |
 
-Не менялось (кроме склейки, строка выше): `finalize`, `recover_audio_from_checkpoints` и остальные команды оригинала; старое окно «восстановить?» оригинала (IndexedDB) осталось в коде и в Shade не подключено.
+Не менялось (кроме склейки, строка выше): `finalize`, `recover_audio_from_checkpoints` и остальные команды оригинала; старое окно «восстановить?» (IndexedDB) в Shade не было подключено и удалено 2026-12-23 вместе с исходным интерфейсом.
 
 ## 6. Правки ядра: распознавание речи и его настройки
 
@@ -328,3 +328,46 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 | Модель не успела загрузиться | Выгружать нечего |
 | Определитель выгружен, пришёл новый кусок | Загрузится снова |
 | Две модели Whisper грузятся или выгружаются одновременно | Обе работают |
+
+## 20. Правки ядра: остановка записи
+
+Разрешение владельца 2026-12-23: правки `src-tauri` для задачи «быстро стартовать и останавливаться, не расти в памяти, не терять запись». Команды, события, форматы данных, миграции и ключи не менялись.
+
+| Файл | Что | Зачем |
+|---|---|---|
+| `src-tauri/src/audio/final_writer.rs` (новый) | Один ffmpeg на всю запись пишет `audio.mp4.part` тем же звуком, что уходит в куски `.checkpoints` | После «Остановить» все куски декодировались и звук кодировался заново: 36 минут записи закрывались 7 с |
+| `src-tauri/src/audio/incremental_saver.rs` | На остановке закрывает готовый файл и сверяет длину; не сошлось или кодировщик отказал: прежняя склейка кусков | Куски остаются страховкой и источником восстановления |
+| `src-tauri/src/audio/checkpoint_merge.rs` | Кодировщик, параметры и проверка длины доступны соседнему модулю | Один способ кодировать звук |
+| `src-tauri/src/audio/recording_commands.rs`, `recording_manager.rs`, `recording_saver.rs` | Звук сохраняется одновременно с распознаванием хвоста; реплики пишет отдельный приёмник (`TranscriptSink`), его слушатель снимается после хвоста | Последние 10 с звука ждали в памяти конца распознавания (до 10 минут). Реплики хвоста приходили, когда их уже некому было записать в `transcripts.json` |
+| `src-tauri/src/audio/pipeline.rs` | Остаток звука короче окна в 600 мс отдаётся при остановке | Последние доли секунды не попадали в файл |
+| `src-tauri/src/audio/recording_preferences.rs`, `stream.rs`, `lib.rs` | Крючки `cfg(test)`: папка записей и файл вместо микрофона | Настоящие команды в тестах |
+| `file_mic.rs`, `recording_bench.rs`, `recording_parts_bench.rs`, `stop_tests.rs`, `tests/fixtures/recording/make.py`, `scripts/bench-recording.sh` (новые, только тесты и замеры) | Запись целиком: файл вместо микрофона, дальше настоящий конвейер | Цифры в `docs/case/metrics.md`, повтор: `docs/dev.md` |
+| `.github/workflows/shade-check.yml` | `audio::final_writer`, `stop_tests` и счёт WER в шаге склейки | Таблица случаев в CI |
+
+| Случай | Ожидаемое | Тест |
+|---|---|---|
+| Обычная остановка | Звук в `audio.mp4` до конца распознавания хвоста, последняя реплика в `transcripts.json` | `stop_saves_audio_before_the_tail_and_keeps_late_text` |
+| Две остановки сразу (кнопка и сторож) | Одна встреча, одно событие, обе команды без ошибки | `double_stop_saves_once` |
+| Кодировщик упал посреди записи | Файл собирается из кусков, как раньше | `dead_final_encoder_falls_back_to_merging_chunks` |
+| Кодировщик завис | Запись звука его не ждёт, предел закрытия 10 с, дальше куски | `stuck_encoder_never_holds_the_recording` |
+| Кусок не записался на диск | Готовый файл бросаем, звук остаётся в памяти до удачной записи | `failed_chunk_drops_the_final_file_and_keeps_the_sound` |
+| ffmpeg не найден | Ошибка, а не падение | `missing_ffmpeg_is_an_error` |
+| Сбой или выключение на записи | `audio.mp4.part` не читается, встреча собирается из кусков | `crash_recovery` (прежние тесты) |
+
+## 21. Правки ядра: индекс реплик по встрече
+
+Разрешение владельца 2026-12-23: правка `src-tauri` ради скорости списка встреч. Команды, события, таблицы и миграции не меняются.
+
+| Файл | Что | Зачем |
+|---|---|---|
+| `src-tauri/src/database/indexes.rs` (новый) | `CREATE INDEX IF NOT EXISTS idx_transcripts_meeting_id` | Запрос реплик одной встречи читал реплики всех встреч |
+| `src-tauri/src/database/manager.rs`, `mod.rs` | Вызов сразу после миграций | Индекс появляется и у старых баз |
+| `.github/workflows/shade-check.yml` | Шаг `database::indexes` | Таблица случаев в CI |
+
+| Случай | Ожидаемое | Тест |
+|---|---|---|
+| Число реплик, страница реплик, удаление одной встречи | Поиск по индексу, чужие встречи не читаются | `one_meeting_is_read_without_scanning_the_others` |
+| База прежней версии с репликами, у части нет времени | Реплики на месте, порядок прежний | `existing_database_keeps_lines_and_their_order` |
+| Повторный запуск | Ничего не меняется | `opening_again_changes_nothing` |
+| Возврат на прежнюю версию приложения | База открывается | `older_version_still_opens_the_database` |
+| Индекс не построился | Приложение запускается и работает как раньше, запись в журнале | `failed_index_does_not_block_the_app` |

@@ -54,6 +54,88 @@ pub struct RecordingSaver {
     metadata: Option<MeetingMetadata>,
     transcript_segments: Arc<Mutex<Vec<TranscriptSegment>>>,
     is_saving: Arc<Mutex<bool>>,
+    /// Задача, которая переносит звук из конвейера в куски на диске
+    accumulation: Option<tokio::task::JoinHandle<()>>,
+}
+
+/// Сколько ждать, пока звук, уже отданный конвейером, ляжет в куски. Обычно миллисекунды:
+/// в очереди не больше нескольких окон по 600 мс.
+const DRAIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Реплики одной записи: в памяти и в `transcripts.json` её папки.
+#[derive(Clone)]
+pub struct TranscriptSink {
+    segments: Arc<Mutex<Vec<TranscriptSegment>>>,
+    folder: Option<PathBuf>,
+}
+
+impl TranscriptSink {
+    /// Добавить или обновить реплику (по `sequence_id`) и сразу записать файл.
+    pub fn add(&self, segment: TranscriptSegment) {
+        if let Ok(mut segments) = self.segments.lock() {
+            // Check if segment with same sequence_id exists (update it)
+            if let Some(existing) = segments.iter_mut().find(|s| s.sequence_id == segment.sequence_id) {
+                *existing = segment.clone();
+                info!("Updated transcript segment {} (seq: {}) - total segments: {}",
+                      segment.id, segment.sequence_id, segments.len());
+            } else {
+                // New segment, add it
+                segments.push(segment.clone());
+                info!("Added new transcript segment {} (seq: {}) - total segments: {}",
+                      segment.id, segment.sequence_id, segments.len());
+            }
+        } else {
+            error!("Failed to lock transcript segments for adding segment {}", segment.id);
+        }
+
+        // Save incrementally to disk
+        if let Some(folder) = &self.folder {
+            if let Err(e) = self.write(folder) {
+                warn!("Failed to write incremental transcript update: {}", e);
+            }
+        }
+    }
+
+    /// Write transcripts.json to disk (atomic write with temp file and validation)
+    fn write(&self, folder: &PathBuf) -> Result<()> {
+        // Clone segments to avoid holding lock during I/O
+        let segments_clone = if let Ok(segments) = self.segments.lock() {
+            segments.clone()
+        } else {
+            error!("Failed to lock transcript segments for writing");
+            return Err(anyhow::anyhow!("Failed to lock transcript segments"));
+        };
+
+        info!("Writing {} transcript segments to JSON", segments_clone.len());
+
+        let transcript_path = folder.join("transcripts.json");
+
+        // Create JSON structure
+        let json = serde_json::json!({
+            "version": "1.0",
+            "segments": segments_clone,
+            "last_updated": chrono::Utc::now().to_rfc3339(),
+            "total_segments": segments_clone.len()
+        });
+
+        // Serialize to pretty JSON string
+        let json_string = serde_json::to_string_pretty(&json)
+            .map_err(|e| {
+                error!("Failed to serialize transcripts to JSON: {}", e);
+                anyhow::anyhow!("JSON serialization failed: {}", e)
+            })?;
+
+        // Temp file + fsync + rename + fsync of the folder: after a crash or power loss
+        // the file is either the previous version or the new one, never a half-written one
+        crate::crash_recovery::fsio::write_atomic(&transcript_path, json_string.as_bytes())
+            .map_err(|e| {
+                error!("Failed to write transcripts to {}: {}", transcript_path.display(), e);
+                anyhow::anyhow!("Failed to write transcript file: {}", e)
+            })?;
+
+        info!("✅ Successfully wrote transcripts.json with {} segments", segments_clone.len());
+        Ok(())
+    }
 }
 
 impl RecordingSaver {
@@ -65,7 +147,14 @@ impl RecordingSaver {
             metadata: None,
             transcript_segments: Arc::new(Mutex::new(Vec::new())),
             is_saving: Arc::new(Mutex::new(false)),
+            accumulation: None,
         }
+    }
+
+    /// Папка встречи без звука: замер цены `transcripts.json` (`recording_parts_bench.rs`).
+    #[cfg(test)]
+    pub(crate) fn for_bench(folder: PathBuf) -> Self {
+        Self { meeting_folder: Some(folder), ..Self::new() }
     }
 
     /// Set the meeting name for this recording session
@@ -92,28 +181,14 @@ impl RecordingSaver {
     /// Add or update a structured transcript segment (upserts based on sequence_id)
     /// Also saves incrementally to disk
     pub fn add_transcript_segment(&self, segment: TranscriptSegment) {
-        if let Ok(mut segments) = self.transcript_segments.lock() {
-            // Check if segment with same sequence_id exists (update it)
-            if let Some(existing) = segments.iter_mut().find(|s| s.sequence_id == segment.sequence_id) {
-                *existing = segment.clone();
-                info!("Updated transcript segment {} (seq: {}) - total segments: {}",
-                      segment.id, segment.sequence_id, segments.len());
-            } else {
-                // New segment, add it
-                segments.push(segment.clone());
-                info!("Added new transcript segment {} (seq: {}) - total segments: {}",
-                      segment.id, segment.sequence_id, segments.len());
-            }
-        } else {
-            error!("Failed to lock transcript segments for adding segment {}", segment.id);
-        }
+        self.transcript_sink().add(segment);
+    }
 
-        // NEW: Save incrementally to disk
-        if let Some(folder) = &self.meeting_folder {
-            if let Err(e) = self.write_transcripts_json(folder) {
-                warn!("Failed to write incremental transcript update: {}", e);
-            }
-        }
+    /// Куда писать реплики этой записи. Живёт отдельно от менеджера записи: на остановке его
+    /// забирают из общего слота раньше, чем распознан хвост, и последние реплики не попадали
+    /// в `transcripts.json`.
+    pub fn transcript_sink(&self) -> TranscriptSink {
+        TranscriptSink { segments: self.transcript_segments.clone(), folder: self.meeting_folder.clone() }
     }
 
     /// Legacy method for backward compatibility - converts text to basic segment
@@ -175,7 +250,11 @@ impl RecordingSaver {
         let incremental_saver_arc = self.incremental_saver.clone();
         let save_audio = auto_save;
 
-        tokio::spawn(async move {
+        // Флаг до запуска задачи: иначе первое окно могло застать «не сохраняем» и закончить её
+        if let Ok(mut is_saving) = self.is_saving.lock() {
+            *is_saving = true;
+        }
+        self.accumulation = Some(tokio::spawn(async move {
             info!("Recording saver accumulation task started (save_audio: {})", save_audio);
 
             while let Some(chunk) = receiver.recv().await {
@@ -208,12 +287,7 @@ impl RecordingSaver {
             }
 
             info!("Recording saver accumulation task ended");
-        });
-
-        // Set saving flag
-        if let Ok(mut is_saving) = self.is_saving.lock() {
-            *is_saving = true;
-        }
+        }));
     }
 
     /// Initialize meeting folder structure and metadata
@@ -273,47 +347,6 @@ impl RecordingSaver {
         Ok(())
     }
 
-    /// Write transcripts.json to disk (atomic write with temp file and validation)
-    fn write_transcripts_json(&self, folder: &PathBuf) -> Result<()> {
-        // Clone segments to avoid holding lock during I/O
-        let segments_clone = if let Ok(segments) = self.transcript_segments.lock() {
-            segments.clone()
-        } else {
-            error!("Failed to lock transcript segments for writing");
-            return Err(anyhow::anyhow!("Failed to lock transcript segments"));
-        };
-
-        info!("Writing {} transcript segments to JSON", segments_clone.len());
-
-        let transcript_path = folder.join("transcripts.json");
-
-        // Create JSON structure
-        let json = serde_json::json!({
-            "version": "1.0",
-            "segments": segments_clone,
-            "last_updated": chrono::Utc::now().to_rfc3339(),
-            "total_segments": segments_clone.len()
-        });
-
-        // Serialize to pretty JSON string
-        let json_string = serde_json::to_string_pretty(&json)
-            .map_err(|e| {
-                error!("Failed to serialize transcripts to JSON: {}", e);
-                anyhow::anyhow!("JSON serialization failed: {}", e)
-            })?;
-
-        // Temp file + fsync + rename + fsync of the folder: after a crash or power loss
-        // the file is either the previous version or the new one, never a half-written one
-        crate::crash_recovery::fsio::write_atomic(&transcript_path, json_string.as_bytes())
-            .map_err(|e| {
-                error!("Failed to write transcripts to {}: {}", transcript_path.display(), e);
-                anyhow::anyhow!("Failed to write transcript file: {}", e)
-            })?;
-
-        info!("✅ Successfully wrote transcripts.json with {} segments", segments_clone.len());
-        Ok(())
-    }
-
     // in frontend/src-tauri/src/audio/recording_saver.rs
     pub fn get_stats(&self) -> (usize, u32) {
         if let Some(ref saver) = self.incremental_saver {
@@ -337,46 +370,59 @@ impl RecordingSaver {
         app: &AppHandle<R>,
         recording_duration: Option<f64>
     ) -> Result<Option<String>, String> {
+        let audio = self.finish_audio().await?;
+        self.finish_meeting(app, recording_duration, audio)
+    }
+
+    /// Звук записи на диск, `audio.mp4` на место. Не ждёт распознавания: до этого вызова
+    /// последние секунды звука лежат только в памяти. `None`: звук не сохраняется (настройка).
+    pub async fn finish_audio(&mut self) -> Result<Option<PathBuf>, String> {
         info!("Stopping recording saver");
 
-        // Stop accumulation
+        // Конвейер уже остановлен, его конец канала закрыт: задача дописывает то, что в очереди,
+        // и заканчивается сама. Раньше здесь ждали ровно 200 мс и бросали остальное
+        if let Some(mut task) = self.accumulation.take() {
+            if tokio::time::timeout(DRAIN_LIMIT, &mut task).await.is_err() {
+                warn!("Audio queue was not drained in {} s, saving what is on disk", DRAIN_LIMIT.as_secs());
+            }
+        }
         if let Ok(mut is_saving) = self.is_saving.lock() {
             *is_saving = false;
         }
 
-        // Give time for final chunks
-        tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
-
-        // Check if incremental saver exists (indicates auto_save was enabled)
-        let should_save_audio = self.incremental_saver.is_some();
-
-        if !should_save_audio {
+        // No incremental saver: auto_save was disabled
+        let Some(saver_arc) = &self.incremental_saver else {
             info!("⚠️  No audio saver initialized (auto-save was disabled) - skipping audio finalization");
+            return Ok(None);
+        };
+        let mut saver = saver_arc.lock().await;
+        match saver.finalize().await {
+            Ok(path) => {
+                info!("✅ Successfully finalized audio: {}", path.display());
+                Ok(Some(path))
+            }
+            Err(e) => {
+                error!("❌ Failed to finalize incremental saver: {}", e);
+                Err(format!("Failed to finalize audio: {}", e))
+            }
+        }
+    }
+
+    /// Последняя запись реплик и отметка «запись закончена». После распознавания хвоста.
+    pub fn finish_meeting<R: Runtime>(
+        &mut self,
+        app: &AppHandle<R>,
+        recording_duration: Option<f64>,
+        audio: Option<PathBuf>,
+    ) -> Result<Option<String>, String> {
+        let Some(final_audio_path) = audio else {
             info!("✅ Transcripts and metadata already saved incrementally");
             return Ok(None);
-        }
-
-        // Finalize incremental saver (merge checkpoints into final audio.mp4)
-        let final_audio_path = if let Some(saver_arc) = &self.incremental_saver {
-            let mut saver = saver_arc.lock().await;
-            match saver.finalize().await {
-                Ok(path) => {
-                    info!("✅ Successfully finalized audio: {}", path.display());
-                    path
-                }
-                Err(e) => {
-                    error!("❌ Failed to finalize incremental saver: {}", e);
-                    return Err(format!("Failed to finalize audio: {}", e));
-                }
-            }
-        } else {
-            error!("No incremental saver initialized - cannot save recording");
-            return Err("No incremental saver initialized".to_string());
         };
 
         // Save final transcripts.json with validation
         if let Some(folder) = &self.meeting_folder {
-            if let Err(e) = self.write_transcripts_json(folder) {
+            if let Err(e) = self.transcript_sink().write(folder) {
                 error!("❌ Failed to write final transcripts: {}", e);
                 return Err(format!("Failed to save transcripts: {}", e));
             }

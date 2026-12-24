@@ -33,6 +33,7 @@ impl DatabaseManager {
         let pool = SqlitePool::connect(tauri_db_path).await?;
 
         sqlx::migrate!("./migrations").run(&pool).await?;
+        super::indexes::ensure_indexes(&pool).await;
 
         Ok(DatabaseManager { pool })
     }

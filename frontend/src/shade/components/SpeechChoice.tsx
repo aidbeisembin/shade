@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Trash } from '@phosphor-icons/react';
 import { useConfig } from '@/contexts/ConfigContext';
-import type { TranscriptModelProps } from '@/components/TranscriptSettings';
+import type { TranscriptModelProps } from '@/types/settings';
 import { LANGUAGES } from '@/constants/languages';
 import { Button } from '@/shade/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/shade/components/ui/dialog';

@@ -35,7 +35,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
-      # pnpm test = bun test src/shade
+      # pnpm test = bun test --isolate src/shade
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.3.14'
@@ -105,16 +105,25 @@ jobs:
         run: cargo test -p shade --lib parakeet_engine
 
       # Склейка кусков записи в audio.mp4 без сдвига (дрейф 0,39 %): длина и метки в ffmpeg и в стеке
-      # Apple, edit list, запасной кодировщик, битый кусок, восстановление после сбоя. ffmpeg тот же
-      # закреплённый, что в сборке (build.rs скачал его на первом шаге). Решение: docs/case/decisions.md, 2026-12-05.
-      - name: Recording merge and crash recovery (cargo test -p shade --lib -- audio::checkpoint_merge audio::incremental_saver crash_recovery)
+      # Apple, edit list, запасной кодировщик, битый кусок, восстановление после сбоя. Остановка:
+      # звук на диске до конца распознавания, последняя реплика не теряется, двойная остановка
+      # (docs/isolation.md, раздел 20). ffmpeg тот же закреплённый, что в сборке (build.rs скачал
+      # его на первом шаге). Решения: docs/case/decisions.md, 2026-12-05 и 2026-12-23.
+      - name: Recording merge, stop and crash recovery (cargo test -p shade --lib -- audio::checkpoint_merge audio::incremental_saver audio::final_writer stop_tests crash_recovery)
         env:
           CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
         run: |
           mkdir -p "$RUNNER_TEMP/ffmpeg-bin"
           ln -sf "$PWD/frontend/src-tauri/binaries/ffmpeg-aarch64-apple-darwin" "$RUNNER_TEMP/ffmpeg-bin/ffmpeg"
           "$RUNNER_TEMP/ffmpeg-bin/ffmpeg" -hide_banner -version | head -1
-          PATH="$RUNNER_TEMP/ffmpeg-bin:$PATH" cargo test -p shade --lib -- audio::checkpoint_merge audio::incremental_saver crash_recovery
+          PATH="$RUNNER_TEMP/ffmpeg-bin:$PATH" cargo test -p shade --lib -- audio::checkpoint_merge audio::incremental_saver audio::final_writer stop_tests recording_bench::wer crash_recovery
+
+      # Индекс реплик по встрече: запрос не читает чужие встречи, порядок прежний, прежняя версия
+      # открывает базу, сбой индекса не мешает запуску. Таблица: docs/isolation.md, раздел 21.
+      - name: Transcripts index (cargo test -p shade --lib -- database::indexes)
+        env:
+          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
+        run: cargo test -p shade --lib -- database::indexes
 
       # Нарезка живой записи на куски (VAD): речь с паузами как раньше, речь без пауз не длиннее
       # жёсткого порога, тишина и шум без кусков, последний кусок при остановке, таймкоды; понижение

@@ -7,9 +7,9 @@
 // - transcription-queue-complete: сколько речевых сегментов было за запись (при стопе);
 // - transcription-error, transcript-error, transcription-warning: сбои распознавания.
 //
-// Провайдер один на приложение (переходник app/layout.tsx), поэтому сигналы
+// Провайдер один на приложение (app/layout.tsx), поэтому сигналы
 // переживают переходы между страницами, а остановка из трея идёт тем же путём,
-// что и кнопка: он заменяет оригинальный RecordingPostProcessingProvider в Shade.
+// что и кнопка.
 
 'use client';
 
