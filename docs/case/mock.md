@@ -88,11 +88,11 @@ pnpm dev            # http://localhost:3118
 | `onboarding-mac` | Первый запуск на macOS, доступ не спрашивали, на вопрос macOS отказ. Для пути «Позже»: пропустить шаг доступа, затем «Записать» |
 | `onboarding-mac-unknown` | Первый запуск на macOS, окно не отвечает про разрешение: плитка «Проверим при первой записи», не «Доступ есть» |
 
-Во всех сценариях, как и в настоящем приложении, всегда падают две команды, которых нет в `generate_handler!` ядра: `api_get_auto_generate_setting` и `builtin_ai_get_models_directory`. Ошибка такая же, как у Tauri 2: `command <имя> not found`. Первую видно в Настройках → Summary: в консоли появляется `Failed to fetch auto-generate setting`.
+Две команды, которых нет в `generate_handler!` ядра, заглушка отклоняет так же, как Tauri 2 (`command <имя> not found`): `api_get_auto_generate_setting` и `builtin_ai_get_models_directory`. Их звал только исходный интерфейс, с 2026-12-23 их не зовёт никто.
 
 ## Что мокается
 
-**Команды.** Замокано 149 из 150 команд, которые вызывает интерфейс (150-я, `recover_interrupted_meetings`, не замокана: ответ `null`, интерфейс его тихо пропускает; уведомление о ней в разработке даёт `?recovery=…`, см. `docs/ui/recording-outcome.md`). Это все строковые имена в `invoke(...)` и `invokeTauri(...)` в `src`. Разбор в `docs/recon.md` насчитал 145: grep не видел вызовы, где имя команды стоит на следующей строке. Пропущены были `api_detect_transcript_summary_language`, `api_get_meeting_detected_summary_language`, `api_save_meeting_detected_summary_language` и `recover_audio_from_checkpoints`.
+**Команды.** Счёт сделан, когда в `src` был и исходный интерфейс (удалён 2026-12-23): часть этих команд теперь никто не зовёт, их заглушки остались. Замокано 149 из 150 команд, которые вызывал интерфейс (150-я, `recover_interrupted_meetings`, не замокана: ответ `null`, интерфейс его тихо пропускает; уведомление о ней в разработке даёт `?recovery=…`, см. `docs/ui/recording-outcome.md`). Это все строковые имена в `invoke(...)` и `invokeTauri(...)` в `src`. Разбор в `docs/recon.md` насчитал 145: grep не видел вызовы, где имя команды стоит на следующей строке. Пропущены были `api_detect_transcript_summary_language`, `api_get_meeting_detected_summary_language`, `api_save_meeting_detected_summary_language` и `recover_audio_from_checkpoints`.
 
 Плюс команды плагинов: `plugin:store|*` (хранилище в памяти), `plugin:app|version`, `plugin:path|resolve_directory`, `plugin:updater|check` (обновлений нет), `plugin:process|*`, `plugin:notification|*`, `plugin:resources|close`. `plugin-os` читает данные синхронно из `window.__TAURI_OS_PLUGIN_INTERNALS__`. Заглушка подкладывает этот объект с `platform: 'macos'`, поэтому в онбординге есть шаг с разрешениями.
 
