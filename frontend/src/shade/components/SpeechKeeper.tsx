@@ -21,7 +21,7 @@ import { useRouter } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useConfig } from '@/contexts/ConfigContext';
-import type { TranscriptModelProps } from '@/components/TranscriptSettings';
+import type { TranscriptModelProps } from '@/types/settings';
 import { corner } from '@/shade/lib/corner';
 import { useLang } from '@/shade/lib/lang';
 import { useRecordingControls } from '@/shade/lib/recording-controls';

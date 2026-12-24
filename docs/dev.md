@@ -11,7 +11,7 @@
 ## Границы
 - `frontend/src-tauri` не менять. Исключение: строки идентичности в `config.rs` и `tauri.conf.json`, отдельным коммитом и по явной просьбе.
 - Не менять имена и аргументы команд и событий Tauri, форматы данных, миграции, ключи `localStorage` и `IndexedDB`.
-- Оригинальные файлы интерфейса не трогать. Допустимы тонкие переходники: `app/page.tsx`, `app/meeting-details/page.tsx`, `app/settings/page.tsx`, `app/layout.tsx`, `tailwind.config.js`. Оригиналы лежат рядом в `page-original.tsx`.
+- Интерфейс один: `frontend/src/shade/`. Исходный интерфейс и переключатель `NEXT_PUBLIC_UI` удалены 2026-12-23, прежний код есть в истории git. От него остались общая логика записи и данных (`contexts`, `hooks`, `services`, `lib`, `types`, `constants`) и несколько компонентов в `components`. Эту логику менять только отдельной задачей и под тестом: на ней держатся запись и сохранение встреч. Страницы `app/*` только подключают экраны из `src/shade/pages`.
 - `frontend/src/dev/mock-tauri` не менять без явной просьбы.
 
 ## Данные и секреты
@@ -37,7 +37,7 @@
 - Кеш сборки общий у рабочих деревьев через `CARGO_TARGET_DIR` основной папки.
 
 ## Проверки
-- После правок во `frontend`: `npx tsc --noEmit`, `pnpm check:contrast`, `pnpm check:i18n`, `pnpm test`, `pnpm build` (первые четыре подряд: `pnpm check`). Те же шаги на каждый PR в `shade` запускает `.github/workflows/shade-check.yml`.
+- После правок во `frontend`: `npx tsc --noEmit`, `pnpm check:contrast`, `pnpm check:i18n`, `pnpm test`, `pnpm build` (первые четыре подряд: `pnpm check`). `pnpm test` идёт с `--isolate`: у каждого файла тестов свои глобальные объекты и подмены модулей, иначе итог зависит от порядка файлов, а в CI он случайный. Те же шаги на каждый PR в `shade` запускает `.github/workflows/shade-check.yml`.
 - Название встречи (ядро): `CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE cargo test -p shade --lib summary::title` (пометка `title.json`, запрет облаку, решение «писать или нет»). Интерфейс: `bun test src/shade/lib/meeting-title.test.ts src/shade/lib/title-core.test.ts src/shade/lib/title-backfill.test.ts` (входят в `pnpm test`). Карточка прохода по старым встречам без модели: `?titles=renamed|reverted|revert-failed`; живой проход в заглушке: `?mock=titles`, через минуту после загрузки (отметку `shade.titles.backfill` в localStorage стереть, чтобы повторить).
 - Ядро записи и восстановления после сбоя: `CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE cargo test -p shade --lib crash_recovery` (нужен `ffmpeg`; настоящий `kill -9` дочернего процесса в `kill9_*`, на настоящей копии папки: `SHADE_REAL_ROOT=… SHADE_REAL_FOLDER=… cargo test -p shade --lib crash_recovery::tests::real_copy -- --ignored --nocapture`). В CI это не идёт, проверка локальная, хвост вывода в PR. Нагрузка записи (память, процессор) на заглушке звука: `scripts/measure-recording-load.sh [секунды] [файл.csv]`.
 - Замер схем распознавания на настоящей встрече (вручную, звук и текст только локально, наружу цифры): `SHADE_BENCH_DIR=<папка с meeting/audio.mp4, meeting/transcripts.json и models/ggml-large-v3-turbo-q5_0.bin> SHADE_BENCH_PARAKEET=<папка models Shade> CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE cargo test -p shade --lib quality_bench::bench_real_meeting -- --ignored --nocapture` (далее `bench_whisper_live_ranges` и `bench_analyze`). Профиль `--release` в этом дереве не собирается (битые proc-macro библиотеки), идёт обычный. Результат и вывод: `docs/case/decisions.md`. Чистка текста и язык: `cargo test -p shade --lib transcript_quality retranscription`.

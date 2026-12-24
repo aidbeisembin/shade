@@ -235,15 +235,6 @@
   }
 }
 
-/* BlockNote: правки из оригинала, нужны оригинальным экранам */
-.bn-container * {
-  box-sizing: border-box !important;
-}
-
-.bn-editor {
-  padding: 0 !important;
-}
-
 /* Угол сообщений (components/CornerStack.tsx, правила docs/ui/notifications.md): правый нижний
    угол колонки страницы, низ на линии низа дока, 16 px от правого края колонки. Ширина одна
    (--shade-toast-w, lib/notice-stack.ts); если сбоку от дока не помещается, подъём над доком

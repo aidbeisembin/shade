@@ -35,7 +35,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
-      # pnpm test = bun test src/shade
+      # pnpm test = bun test --isolate src/shade
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.3.14'

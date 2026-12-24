@@ -41,7 +41,6 @@ ALLOWED_LITERALS=(
   "meetily-tau.vercel.app"                        # запасной адрес отзывов (прямой домен проекта Vercel); уйдёт, когда владелец сменит домен проекта
   '.join("Meetily")'                              # запасной путь моделей в ядре: путь данных
   "MeetilyRecoveryDB"                             # имя базы IndexedDB восстановления записи: ключ хранилища
-  "meetily.meetingDetails.transcriptPaneRatio"    # ключ localStorage исходного интерфейса
   "/var/meetily/meeting_minutes.db"               # путь базы старой установки для импорта: данные
 )
 

@@ -8,12 +8,7 @@ import { Eye, EyeOff, Lock, Unlock } from 'lucide-react';
 import { ModelManager } from './WhisperModelManager';
 import { ParakeetModelManager } from './ParakeetModelManager';
 
-
-export interface TranscriptModelProps {
-    provider: 'localWhisper' | 'parakeet' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
-    model: string;
-    apiKey?: string | null;
-}
+import type { TranscriptModelProps } from '@/types/settings';
 
 export interface TranscriptSettingsProps {
     transcriptModelConfig: TranscriptModelProps;
