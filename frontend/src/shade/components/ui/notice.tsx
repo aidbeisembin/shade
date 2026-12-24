@@ -2,6 +2,7 @@
 // карточки дока (итог записи, проблемы микрофона, подсказки над капсулой) и угла (CornerStack)
 // рисует только Notice. Одна строка:
 //   [круг 40 px со значком] [заголовок / подпись в одну строку] [действия] [крестик 40 px]
+// Загрузка с известным размером: под подписью полоса (percent).
 // Плотное стекло, радиус плитки, внутри 16 px. Значок по смыслу (NoticeGlyph): готово - галочка,
 // сведения - «i», проблема - треугольник, в процессе - крутилка, восстановление - часы,
 // обновление - стрелка вверх. Подпись одна строка: длину держит текст (strings.test.ts),
@@ -99,6 +100,8 @@ export interface NoticeProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 
   hint?: React.ReactNode;
   /** Полный текст подписи подсказкой (обрезанная ошибка ядра). */
   hintTitle?: string;
+  /** Полоса под текстом, 0-100. Нет числа - нет полосы. */
+  percent?: number;
   /** Действия справа в строке: NoticeButton или своя кнопка той же высоты. */
   actions?: React.ReactNode;
   onClose?: () => void;
@@ -106,7 +109,7 @@ export interface NoticeProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 
 }
 
 export const Notice = React.forwardRef<HTMLDivElement, NoticeProps>(
-  ({ icon, tone = 'neutral', title, hint, hintTitle, actions, onClose, closeLabel, className, ...props }, ref) => (
+  ({ icon, tone = 'neutral', title, hint, hintTitle, percent, actions, onClose, closeLabel, className, ...props }, ref) => (
     <NoticeSurface ref={ref} className={cn('flex min-w-0 items-center gap-3', className)} data-shade-notice="" {...props}>
       {icon && (
         <NoticeMark tone={icon === 'problem' && tone === 'neutral' ? 'error' : tone} className="shade-notice-mark">
@@ -121,6 +124,19 @@ export const Notice = React.forwardRef<HTMLDivElement, NoticeProps>(
           <p className={cn('mt-0.5', NOTICE_HINT)} title={hintTitle ?? (typeof hint === 'string' ? hint : undefined)}>
             {hint}
           </p>
+        )}
+        {percent !== undefined && (
+          // Без перехода: загрузка идёт минутами, а переход на каждое событие копит память страницы
+          <div
+            role="progressbar"
+            aria-label={typeof title === 'string' ? title : undefined}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent}
+            className="mt-2 h-1.5 overflow-hidden rounded-full bg-foreground/10"
+          >
+            <div className="h-full origin-left rounded-full bg-[hsl(var(--primary-edge))]" style={{ transform: `scaleX(${percent / 100})` }} />
+          </div>
         )}
       </div>
       {actions && <div className="shade-notice-actions flex shrink-0 items-center gap-2">{actions}</div>}

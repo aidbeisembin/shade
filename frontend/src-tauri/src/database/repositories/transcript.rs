@@ -17,11 +17,12 @@ impl TranscriptsRepository {
         folder_path: Option<String>,
     ) -> Result<String, SqlxError> {
         let meeting_id = format!("meeting-{}", Uuid::new_v4());
+        let now = Utc::now();
+        // Дата встречи - когда она началась, а не когда её сохранили
+        let started = crate::crash_recovery::start::started_at(now, folder_path.clone()).await;
 
         let mut conn = pool.acquire().await?;
         let mut transaction = conn.begin().await?;
-
-        let now = Utc::now();
 
         // 1. Create the new meeting
         let result = sqlx::query(
@@ -29,7 +30,7 @@ impl TranscriptsRepository {
         )
         .bind(&meeting_id)
         .bind(meeting_title)
-        .bind(now)
+        .bind(started)
         .bind(now)
         .bind(&folder_path)
         .execute(&mut *transaction)
@@ -142,5 +143,29 @@ impl TranscriptsRepository {
             }
             None => transcript.chars().take(200).collect(), // Fallback to the start of the transcript
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::DateTime;
+
+    /// Встреча шла час: в базе начало из папки записи, а время изменения - сохранение.
+    #[tokio::test]
+    async fn saved_meeting_is_dated_by_its_start() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let start = Utc::now() - chrono::Duration::hours(1);
+        std::fs::write(dir.path().join("metadata.json"), format!(r#"{{"created_at":"{}"}}"#, start.to_rfc3339())).unwrap();
+
+        let folder = dir.path().to_str().map(String::from);
+        let id = TranscriptsRepository::save_transcript(&pool, "Планёрка", &[], folder).await.unwrap();
+
+        let (created, updated): (DateTime<Utc>, DateTime<Utc>) =
+            sqlx::query_as("SELECT created_at, updated_at FROM meetings WHERE id = ?").bind(&id).fetch_one(&pool).await.unwrap();
+        assert_eq!(created, start);
+        assert!(updated - start >= chrono::Duration::hours(1));
     }
 }

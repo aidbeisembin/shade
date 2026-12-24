@@ -120,10 +120,11 @@ jobs:
 
       # Индекс реплик по встрече: запрос не читает чужие встречи, порядок прежний, прежняя версия
       # открывает базу, сбой индекса не мешает запуску. Таблица: docs/isolation.md, раздел 21.
-      - name: Transcripts index (cargo test -p shade --lib -- database::indexes)
+      # Там же дата встречи: в базу пишется начало, а не сохранение (раздел 22).
+      - name: Transcripts index and meeting date (cargo test -p shade --lib -- database::indexes database::repositories::transcript)
         env:
           CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
-        run: cargo test -p shade --lib -- database::indexes
+        run: cargo test -p shade --lib -- database::indexes database::repositories::transcript
 
       # Нарезка живой записи на куски (VAD): речь с паузами как раньше, речь без пауз не длиннее
       # жёсткого порога, тишина и шум без кусков, последний кусок при остановке, таймкоды; понижение
