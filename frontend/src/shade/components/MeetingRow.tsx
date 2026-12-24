@@ -177,6 +177,8 @@ export function MeetingRow({ meeting, onRename, onDelete, onOpenFolder, timeOnly
           className={cn(
             // Без вложенной карточки: строки разделены отступом, подложка только при наведении
             'group relative flex min-h-[64px] cursor-pointer select-none items-center gap-2 rounded-nested pr-3 transition-colors hover:bg-muted has-[:focus-visible]:bg-muted data-[state=open]:bg-muted',
+            // Рамка фокуса на всей строке: у ссылки её закрывали бы кнопки действий
+            'has-[>a:focus-visible]:ring-2 has-[>a:focus-visible]:ring-inset has-[>a:focus-visible]:ring-ring',
           )}
         >
           <a
@@ -190,7 +192,7 @@ export function MeetingRow({ meeting, onRename, onDelete, onOpenFolder, timeOnly
               e.preventDefault();
               openMeeting(meeting.id);
             }}
-            className="flex min-w-0 flex-1 items-center gap-3 self-stretch rounded-nested py-2 pl-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="flex min-w-0 flex-1 items-center gap-3 self-stretch rounded-nested py-2 pl-2 focus-visible:outline-none"
           >
             <StatusThumb kind={kind} />
             <span className="min-w-0 flex-1">
@@ -215,8 +217,10 @@ export function MeetingRow({ meeting, onRename, onDelete, onOpenFolder, timeOnly
               )}
             </span>
           </a>
-          {/* Только у строки под курсором или с фокусом от клавиатуры: после клика не залипают */}
-          <div className="flex shrink-0 gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-has-[:focus-visible]:opacity-100">
+          {/* Только у строки под курсором или с фокусом от клавиатуры: после клика не залипают. Лежат
+              поверх строки на её подложке и места в покое не занимают: иначе невидимые кнопки
+              обрезали каждое второе название в узком окне */}
+          <div className="absolute inset-y-0.5 right-9 flex items-center gap-1 bg-muted pl-1 opacity-0 transition-opacity before:absolute before:inset-y-0 before:right-full before:w-8 before:bg-gradient-to-r before:from-transparent before:to-muted group-hover:opacity-100 group-has-[:focus-visible]:opacity-100">
             <IconAction label={t('rename')} ariaLabel={`${t('rename')}: ${shown}`} onClick={begin}>
               <PencilSimple />
             </IconAction>

@@ -160,10 +160,18 @@ export function useNoticeStackAnchor(ref: RefObject<HTMLElement>) {
     const section = ref.current;
     if (!section) return;
     const update = () => write(section);
-    const ro = new ResizeObserver(update);
+    // Запись в следующем кадре: ширина угла, поставленная прямо в ответе наблюдателя, меняет
+    // карточки, за которыми следят другие наблюдатели, и WebKit писал в журнал «ResizeObserver
+    // loop completed with undelivered notifications» при каждом изменении окна
+    let raf = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(update);
+    });
     ro.observe(section);
     window.addEventListener('resize', update);
     return () => {
+      cancelAnimationFrame(raf);
       ro.disconnect();
       window.removeEventListener('resize', update);
       last = '';

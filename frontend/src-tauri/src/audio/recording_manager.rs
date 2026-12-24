@@ -364,8 +364,23 @@ impl RecordingManager {
         Ok(())
     }
 
-    /// Save recording after transcription is complete
-    pub async fn save_recording_only<R: tauri::Runtime>(&mut self, app: &tauri::AppHandle<R>) -> Result<()> {
+    /// Звук на диск сразу после остановки потоков, не дожидаясь распознавания хвоста.
+    /// `None`: звук не сохраняется (настройка).
+    pub async fn finish_audio(&mut self) -> std::result::Result<Option<std::path::PathBuf>, String> {
+        self.recording_saver.finish_audio().await
+    }
+
+    /// Куда писать реплики этой записи, пока менеджер в общем слоте и после.
+    pub fn transcript_sink(&self) -> super::recording_saver::TranscriptSink {
+        self.recording_saver.transcript_sink()
+    }
+
+    /// Save recording after transcription is complete. `audio`: итог `finish_audio`
+    pub async fn save_recording_only<R: tauri::Runtime>(
+        &mut self,
+        app: &tauri::AppHandle<R>,
+        audio: std::result::Result<Option<std::path::PathBuf>, String>,
+    ) -> Result<()> {
         debug!("Saving recording with transcript chunks");
 
         // Get actual recording duration from state
@@ -373,7 +388,8 @@ impl RecordingManager {
         info!("Recording duration from state: {:?}s", recording_duration);
 
         // Save the recording with actual duration
-        match self.recording_saver.stop_and_save(app, recording_duration).await {
+        let saved = audio.and_then(|path| self.recording_saver.finish_meeting(app, recording_duration, path));
+        match saved {
             Ok(Some(file_path)) => {
                 info!("Recording saved successfully to: {}", file_path);
             }

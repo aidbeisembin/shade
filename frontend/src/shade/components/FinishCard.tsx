@@ -25,8 +25,11 @@ export type DiscardReason = 'empty' | 'no-speech' | 'unrecognized' | 'low-conten
 /** Через сколько «Встреча сохранена» (с «Открыть») уходит сама, если её не трогать. */
 export const SAVED_CARD_MS = resultTimeout(true);
 
-/** Ширина карточки дока: та же, что у угла (lib/notice-stack.ts, CORNER_WIDTH), шире только по содержимому. */
-export const DOCK_CARD = 'w-max min-w-[min(500px,calc(100vw-8rem))] max-w-full';
+/**
+ * Ширина карточки дока: та же, что у угла (lib/notice-stack.ts, CORNER_WIDTH), шире только по
+ * содержимому. Окно уже содержимого: текст переходит на вторую строку (.shade-dock-card в globals.css).
+ */
+export const DOCK_CARD = 'shade-dock-card w-max min-w-[min(500px,calc(100vw-8rem))] max-w-full';
 
 const BARS = [0, 1, 2];
 
