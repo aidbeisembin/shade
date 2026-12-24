@@ -34,23 +34,31 @@ describe('downloadOf: узнаёт карточку загрузки', () => {
 });
 
 describe('downloadView: язык интерфейса и вид угла', () => {
-  test('идёт: крутилка, что качается, сколько из скольких', () => {
-    expect(downloadView(base)).toEqual({ icon: 'progress', title: 'Скачиваю модель распознавания', hint: '54 из 670 МБ' });
+  test('идёт: крутилка, что качается, сколько из скольких, полоса', () => {
+    expect(downloadView(base)).toEqual({ icon: 'progress', title: 'Скачиваю модель', hint: '54 из 670 МБ', percent: 8 });
     expect(downloadView({ ...base, displayName: 'Summary Model (gemma3:1b)' }).title).toBe('Скачиваю модель итогов');
   });
-  test('размер неизвестен: без «0 из 0»; скачано больше размера: не больше целого', () => {
-    expect(downloadView({ ...base, totalMb: 0 }).hint).toBeUndefined();
-    expect(downloadView({ ...base, downloadedMb: 700 }).hint).toBe('670 из 670 МБ');
+  test('размер неизвестен: без «0 из 0» и без полосы; скачано больше размера: не больше целого', () => {
+    const unknown = downloadView({ ...base, totalMb: 0 });
+    expect([unknown.hint, unknown.percent]).toEqual([undefined, undefined]);
+    const over = downloadView({ ...base, downloadedMb: 700 });
+    expect([over.hint, over.percent]).toEqual(['670 из 670 МБ', 100]);
+  });
+  test('число из ядра битое: полоса от нуля, а не пустая карточка', () => {
+    for (const downloadedMb of [Number.NaN, -5]) expect(downloadView({ ...base, downloadedMb }).percent).toBe(0);
+  });
+  test('полоса только пока качается', () => {
+    for (const status of ['completed', 'cancelled', 'error'] as const) expect(downloadView({ ...base, status }).percent).toBeUndefined();
   });
   test('готово и остановлено', () => {
-    expect(downloadView({ ...base, status: 'completed' })).toEqual({ icon: 'done', title: 'Модель распознавания скачана' });
+    expect(downloadView({ ...base, status: 'completed' })).toEqual({ icon: 'done', title: 'Модель скачана' });
     expect(downloadView({ ...base, status: 'cancelled' }).icon).toBe('info');
   });
   test('ошибка: что сделать; текст ядра целиком в подсказке', () => {
     const v = downloadView({ ...base, status: 'error', error: 'Network error - Check your internet connection' });
     expect([v.role, v.title, v.hint, v.hintTitle]).toEqual([
       'alert',
-      'Модель распознавания не скачалась',
+      'Модель не скачалась',
       'Проверьте интернет',
       'Network error - Check your internet connection',
     ]);

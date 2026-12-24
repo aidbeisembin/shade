@@ -21,6 +21,7 @@
 
 pub mod fsio;
 pub mod media;
+pub mod start;
 pub mod transcript;
 
 #[cfg(test)]

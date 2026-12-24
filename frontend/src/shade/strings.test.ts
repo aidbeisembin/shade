@@ -254,6 +254,7 @@ describe('пропущенный ключ', () => {
 // Подпись карточки уведомления в одну строку, окна не длиннее двух (docs/ui/notifications.md).
 // Бюджет в символах с подставленными {days}, {n}; ширины замерены в окне 1100 × 700, SF 14 px:
 //  - угол: карточка 500 px, рядом с кнопкой действия колонка текста ~253 px, ~33 знака;
+//  - заголовок в углу крупнее (17 px полужирный): в окне 1100 карточка 412 px, колонка 276 px, ~25 знаков;
 //  - док: карточка по содержимому, не уже 500 px, рядом с кнопкой ~36 знаков в одну строку;
 //  - диалог: max-w-md без полей, 400 px, ~55 знаков в строке, две строки.
 // Что длиннее, обрезается многоточием с полным текстом в подсказке (ui/notice.tsx).
@@ -267,8 +268,12 @@ describe('подпись карточек в одну строку, окон н�
         'enHeardDownloading', 'enHeardWaiting', 'enHeardRerecognizing', 'enHeardDoneHint', 'enHeardOffline', 'enHeardError', 'migratedRevertedHint',
         'silenceMinutes', 'autoStopNoAudio', 'autoStopNeverStarted', 'autoStopStreamError', 'autoStopModelFailed',
         'conflictNoEnglish', 'conflictOnlyRussian', 'conflictNoLanguage',
-        'titlesRenamedHint', 'titlesRevertedHint', 'dlSpeech', 'dlSpeechDone', 'dlSpeechFailed', 'dlSummary', 'dlSummaryDone', 'dlCancelled', 'dlCheckInternet', 'dlCheckDisk', 'dlRetryInSettings',
+        'titlesRenamedHint', 'titlesRevertedHint', 'dlCheckInternet', 'dlCheckDisk', 'dlRetryInSettings',
       ],
+    },
+    cornerTitle: {
+      max: 25,
+      keys: ['dlSpeech', 'dlSpeechDone', 'dlSpeechFailed', 'dlSummary', 'dlSummaryDone', 'dlSummaryFailed', 'dlCancelled'],
     },
     dock: {
       max: 36,

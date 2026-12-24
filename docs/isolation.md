@@ -371,3 +371,23 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 | Повторный запуск | Ничего не меняется | `opening_again_changes_nothing` |
 | Возврат на прежнюю версию приложения | База открывается | `older_version_still_opens_the_database` |
 | Индекс не построился | Приложение запускается и работает как раньше, запись в журнале | `failed_index_does_not_block_the_app` |
+
+## 22. Правки ядра: дата встречи - её начало
+
+Разрешение владельца 2026-12-24. Команды, поля ответов, таблицы и миграции не меняются; записанные строки и файлы тоже.
+
+| Файл | Что | Зачем |
+|---|---|---|
+| `src-tauri/src/crash_recovery/start.rs` (новый) | `started_at`: начало встречи из `metadata.json`, иначе из имени папки | Строка в базе появляется после «Остановить», датой было время сохранения |
+| `src-tauri/src/database/repositories/transcript.rs` | `created_at` новой встречи - начало, `updated_at` - сохранение | Новые встречи датированы верно в самой базе |
+| `src-tauri/src/api/api.rs` | `api_get_meeting_metadata` отдаёт начало | Верно и у встреч, сохранённых раньше, без переписывания базы |
+| `.github/workflows/shade-check.yml` | `database::repositories::transcript` в шаге индекса | Таблица случаев в CI |
+
+| Случай | Ожидаемое | Тест |
+|---|---|---|
+| Встреча на час | Начало из `metadata.json` | `hour_long_meeting_shows_when_it_started`, `saved_meeting_is_dated_by_its_start` |
+| `metadata.json` нет или он битый | Минута из имени папки | `unreadable_metadata_falls_back_to_the_folder_name` |
+| Нет и папки | Время сохранения, как раньше | `without_any_trace_the_saved_time_stays` |
+| Импорт файла | Когда добавили, как раньше | `imported_file_keeps_the_time_it_was_added` |
+| «Распознать заново» создало `metadata.json` само | Имя папки, а не время распознавания | `retranscription_metadata_is_not_the_start` |
+| Часы перевели назад во время записи | Время сохранения | `start_after_saving_is_ignored` |

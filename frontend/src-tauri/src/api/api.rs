@@ -822,10 +822,12 @@ pub async fn api_get_meeting_metadata<R: Runtime>(
     match MeetingsRepository::get_meeting_metadata(pool, &meeting_id).await {
         Ok(Some(meeting)) => {
             log_info!("Successfully retrieved meeting metadata {}", meeting_id);
+            // Shade: у встреч, сохранённых раньше, в базе время сохранения; начало берём из папки записи
+            let started = crate::crash_recovery::start::started_at(meeting.created_at.0, meeting.folder_path.clone()).await;
             Ok(MeetingMetadata {
                 id: meeting.id,
                 title: meeting.title,
-                created_at: meeting.created_at.0.to_rfc3339(),
+                created_at: started.to_rfc3339(),
                 updated_at: meeting.updated_at.0.to_rfc3339(),
                 folder_path: meeting.folder_path,
             })

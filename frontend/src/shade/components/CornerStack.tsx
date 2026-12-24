@@ -46,6 +46,7 @@ export function CornerCard({ entry, onDismiss }: { entry: CornerEntry; onDismiss
       title={v.title}
       hint={v.hint}
       hintTitle={v.hintTitle}
+      percent={v.percent}
       data-corner-id={entry.id}
       actions={
         v.action && (
