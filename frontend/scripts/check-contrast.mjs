@@ -160,6 +160,27 @@ for (const [theme, tokens] of Object.entries(themes)) {
   }
 }
 
+// Живое стекло капсулы записи (.shade-glass-live): тон прозрачнее обычного, таймер лежит на нём поверх
+// свечения голоса. Худший случай: чистый цвет свечения во всю силу, без растворения к краю.
+const liveAlpha = Number(CSS.match(/--live-alpha:\s*([\d.]+);/)?.[1]);
+const glow = [...(CSS.match(/\.shade-glow-static \{[^}]*linear-gradient\(([^;]+)\);/)?.[1] ?? '').matchAll(/#([0-9a-f]{6})/gi)].map((m) =>
+  [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)),
+);
+for (const [theme, tokens] of Object.entries(themes)) {
+  if (!(liveAlpha > 0) || glow.length < 4 || !tokens['glass-tint']) {
+    lines.push(`FAIL ${theme.padEnd(5)} живое стекло: нет --live-alpha, --glass-tint или цветов .shade-glow-static`);
+    failed++;
+    continue;
+  }
+  for (const color of glow) {
+    const glass = mix(color, tokens['glass-tint'], liveAlpha);
+    const lc = Math.abs(apca(tokens.foreground, glass));
+    const ok = lc >= 75;
+    if (!ok) failed++;
+    lines.push(`${ok ? 'ok  ' : 'FAIL'} ${theme.padEnd(5)} ${hex(tokens.foreground)} на ${hex(glass)}  Lc ${lc.toFixed(1).padStart(5)} (от 75)  таймер на живом стекле, под ним свечение ${hex(color)}`);
+  }
+}
+
 // Цвет текста на заливке тема не меняет
 for (const [fg] of PAIRS) {
   if (hex(themes.light[fg] ?? []) !== hex(themes.dark[fg] ?? [])) {

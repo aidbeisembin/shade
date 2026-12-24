@@ -6,7 +6,7 @@
 //  - ModelChoice: «Авто» и карточки моделей (Настройки → Распознавание), «Удалить» у скачанной ненужной. Правила: lib/speech-choice.ts,
 //    исполнение: lib/speech-choice-app.ts.
 
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Trash } from '@phosphor-icons/react';
 import { useConfig } from '@/contexts/ConfigContext';
 import type { TranscriptModelProps } from '@/types/settings';
@@ -166,97 +166,30 @@ export function previewConflictCard(): boolean {
 
 // ─── Пункт выбора ───
 
-/** Пункт выбора: кружок, заголовок, строки под ним. Выбранный: чистая поверхность и рамка 2 px (foundations.md, «Выбранная карточка»). */
-function Option({
-  checked,
-  disabled,
-  onSelect,
-  title,
-  badge,
-  children,
-  compact,
-  className,
-}: {
-  checked: boolean;
-  disabled?: boolean;
-  onSelect: () => void;
-  title: ReactNode;
-  badge?: ReactNode;
-  children?: ReactNode;
-  compact?: boolean;
-  className?: string;
-}) {
-  const id = useId();
-  return (
-    <div
-      role="radio"
-      aria-checked={checked}
-      aria-labelledby={`${id}-title`}
-      aria-describedby={children ? `${id}-about` : undefined}
-      aria-disabled={disabled || undefined}
-      tabIndex={disabled ? -1 : 0}
-      onClick={() => !disabled && !checked && onSelect()}
-      onKeyDown={(e) => {
-        if ((e.key === ' ' || e.key === 'Enter') && !disabled && !checked) {
-          e.preventDefault();
-          onSelect();
-        }
-      }}
-      className={cn(
-        'flex gap-3 rounded-nested border-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
-        compact ? 'px-4 py-2.5' : 'px-4 py-3.5',
-        checked ? 'border-[hsl(var(--primary-edge))] bg-card' : 'border-transparent bg-muted',
-        !checked && !disabled && 'cursor-pointer hover:bg-input',
-        disabled && 'cursor-default',
-        className,
-      )}
-    >
-      <span
-        aria-hidden
-        className={cn(
-          'mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border-2',
-          checked ? 'border-[hsl(var(--primary-edge))]' : 'border-muted-foreground/40',
-          disabled && 'opacity-50',
-        )}
-      >
-        {checked && <span className="size-2.5 rounded-full bg-[hsl(var(--primary-edge))]" />}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className={cn('flex flex-wrap items-center gap-x-2 gap-y-1', disabled && 'text-muted-foreground')}>
-          <span id={`${id}-title`} className="text-[15px] font-medium leading-5">
-            {title}
-          </span>
-          {badge && <span className="rounded-full bg-[hsl(var(--primary-edge)/0.16)] px-2 py-0.5 text-[12px] font-medium leading-4 text-primary-ink">{badge}</span>}
-        </span>
-        {children && (
-          <span id={`${id}-about`} className="mt-1 block text-sm leading-5 text-muted-foreground">
-            {children}
-          </span>
-        )}
-      </span>
-    </div>
-  );
-}
-
 // ─── Язык встреч ───
 
 const LANG_TITLE: Record<LangKind, StringKey> = { ru: 'langOptRu', en: 'langOptEn', 'ru-en': 'langOptRuEn', other: 'langOptOther' };
-const LANG_HINT: Partial<Record<LangKind, StringKey>> = { ru: 'langOptRuHint', 'ru-en': 'langOptRuEnHint' };
 
-/** Три языка без «Другого…»: первый запуск и «Распознать заново». */
+/**
+ * Три языка без «Другого…»: первый запуск и «Распознать заново». Те же таблетки и та же подпись,
+ * что в Настройках (MeetingLanguage), только «Русский и английский» полностью: строка здесь шире.
+ * value null: записан другой язык, ни одна не выбрана.
+ */
 export function LangOptions({ value, onChange, disabled, label }: { value: LangKind | null; onChange: (kind: Exclude<LangKind, 'other'>) => void; disabled?: boolean; label: string }) {
   useLang();
   return (
-    <div role="radiogroup" aria-label={label} className="flex flex-col gap-1.5">
-      {(['ru', 'en', 'ru-en'] as const).map((kind) => {
-        const hint = LANG_HINT[kind];
-        return (
-          <Option key={kind} compact checked={value === kind} disabled={disabled} onSelect={() => onChange(kind)} title={t(LANG_TITLE[kind])}>
-            {hint && t(hint)}
-          </Option>
-        );
-      })}
-    </div>
+    <>
+      <Segmented
+        label={label}
+        value={value === 'other' ? null : value}
+        options={(['ru', 'en', 'ru-en'] as const).map((kind) => ({ value: kind, label: t(LANG_TITLE[kind]) }))}
+        onChange={onChange}
+        disabled={disabled}
+      />
+      <p aria-live="polite" className="mt-2 text-pretty text-sm leading-5 text-muted-foreground">
+        {value && value !== 'other' ? t(LANG_CAPTION[value]) : ' '}
+      </p>
+    </>
   );
 }
 

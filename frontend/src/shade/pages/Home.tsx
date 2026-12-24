@@ -19,6 +19,7 @@ import ShadeSettings from '@/shade/pages/Settings';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shade/components/ui/tooltip';
 import { DeleteMeetingDialog } from '@/shade/components/DeleteMeetingDialog';
 import { MeetingRow, PendingRow, type MeetingListItem } from '@/shade/components/MeetingRow';
+import { activeFilter, emptyHint, nothingYet } from '@/shade/lib/home-start';
 import { daysLeft, deleteForever, emptyTrash, isTrashed, loadTrash, onTrashChange, restoreMeeting, trashedMeetings, type TrashedMeeting } from '@/shade/lib/meeting-trash';
 import { cachedDetails, cachedLines, loadDetails, normalizeForSearch } from '@/shade/lib/meeting-details-cache';
 import { findInTranscript, type TranscriptMatch } from '@/shade/lib/transcript-search';
@@ -169,25 +170,31 @@ function StartBlockerPanel({ blocker, onRetry, onClose }: { blocker: StartBlocke
   );
 }
 
-/** Пустой результат фильтра: иконка в круге, заголовок и подсказка, слева по краю списка. */
+/**
+ * Пустой результат фильтра: иконка в круге, заголовок и подсказка, слева по краю списка.
+ * start: встреч ещё не было, и это весь экран: по центру над кнопкой записи (.shade-home-start);
+ * под сообщением об ошибке без растяжки на высоту, чтобы не появилась прокрутка.
+ */
 function EmptyFilter({
   title,
   hint,
   icon: Icon = Chats,
+  start,
   children,
 }: {
   title: string;
   hint: string;
   icon?: typeof Chats;
+  start?: 'alone' | 'under-alert';
   children?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-start py-10">
+    <div className={cn('flex flex-col', start ? 'items-center text-center' : 'items-start py-10', start === 'alone' && 'shade-home-start', start === 'under-alert' && 'py-6')}>
       <span className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground" aria-hidden>
         <Icon className="size-5" />
       </span>
       <h2 className="mt-4 text-[22px] font-bold leading-7 tracking-tight">{title}</h2>
-      <p className="mt-1 max-w-md text-[15px] text-muted-foreground">{hint}</p>
+      <p className="mt-1 max-w-md text-pretty text-[15px] text-muted-foreground">{hint}</p>
       {children}
     </div>
   );
@@ -429,9 +436,11 @@ interface HomeViewProps {
   blocker: StartBlocker | null;
   onDismissBlocker: () => void;
   startError: string | null;
+  /** Запись идёт, а человек вернулся к списку: внизу капсула, а не кнопка. */
+  recording: boolean;
 }
 
-function HomeView({ finish, onStart, blocker, onDismissBlocker, startError }: HomeViewProps) {
+function HomeView({ finish, onStart, blocker, onDismissBlocker, startError, recording }: HomeViewProps) {
   useLang();
   const { meetings: sidebarMeetings, setMeetings } = useSidebar();
   const { state, setState, reload } = useMeetingsList(sidebarMeetings);
@@ -489,7 +498,7 @@ function HomeView({ finish, onStart, blocker, onDismissBlocker, startError }: Ho
     setSearchOpen(false);
     setQuery('');
   };
-  const [filter, setFilter] = useState<Filter>('all');
+  const [chosenFilter, setFilter] = useState<Filter>('all');
   const trashed = useTrashed();
 
   // Раздела «Не распознано» нет: встреча без текста не создаётся (recording-outcome.tsx),
@@ -499,6 +508,11 @@ function HomeView({ finish, onStart, blocker, onDismissBlocker, startError }: Ho
     if (state.kind !== 'ready') return { main: [], legacyEmpty: [] };
     return { main: state.meetings, legacyEmpty: state.meetings.filter((m) => !isKept(m) && m.transcriptCount === 0) };
   }, [state]);
+
+  // Пока встреч нет ни в списке, ни в корзине, чипов и поиска нет (lib/home-start.ts)
+  const homeState = { ready: state.kind === 'ready', meetings: groups.main.length, trashed: trashed.length };
+  const bare = nothingYet(homeState);
+  const filter = activeFilter(chosenFilter, 'all', homeState);
 
   // Поиск: по названию в базе, по тому, что видно в списке, и по тексту реплик.
   // Тексты уже прочитаны для подробностей строк; пока читаются, ищем по тому, что есть
@@ -613,8 +627,9 @@ function HomeView({ finish, onStart, blocker, onDismissBlocker, startError }: Ho
   const hero = (
     <>
       <h1 className="text-[36px] font-bold leading-10 tracking-tight">{t('homeTitle')}</h1>
-      <p className="mt-1 line-clamp-2 text-pretty text-sm text-muted-foreground">{t('homeSubtitle')}</p>
-    {state.kind !== 'error' && (
+      {/* Пока встреч нет, где они хранятся, говорит фраза над кнопкой записи */}
+      {!bare && <p className="mt-1 line-clamp-2 text-pretty text-sm text-muted-foreground">{t('homeSubtitle')}</p>}
+    {state.kind !== 'error' && !bare && (
       <div className="mt-5">
         <FilterChips value={filter} onChange={setFilter} counts={counts} />
       </div>
@@ -684,7 +699,9 @@ function HomeView({ finish, onStart, blocker, onDismissBlocker, startError }: Ho
             </div>
           )}
 
-          {state.kind === 'ready' && groups.main.length === 0 && !pending && <EmptyFilter title={t('noMeetings')} hint={t('noMeetingsHint')} />}
+          {state.kind === 'ready' && groups.main.length === 0 && !pending && (
+            <EmptyFilter title={t('noMeetings')} hint={t(emptyHint(recording))} start={bare ? (blocker || startError ? 'under-alert' : 'alone') : undefined} />
+          )}
           {state.kind === 'ready' && filter === 'summary' && !search && groups.main.length > 0 && dated.length === 0 && (
             <EmptyFilter title={t('noSummaries')} hint={t('noSummariesHint')} icon={Sparkle} />
           )}
@@ -788,7 +805,7 @@ function HomeContent() {
   if (meetingId) return <MeetingDetails key={meetingId} />;
   // Настройки тоже здесь, по ?view=settings (in-place-router.tsx): отдельная страница в Tauri зависала
   if (params.get('view') === 'settings') return <ShadeSettings />;
-  return <HomeView finish={previewFinish(params) ?? rec.finish} onStart={() => void rec.startAnywhere()} blocker={rec.blocker} onDismissBlocker={rec.dismissBlocker} startError={rec.startError} />;
+  return <HomeView finish={previewFinish(params) ?? rec.finish} onStart={() => void rec.startAnywhere()} blocker={rec.blocker} onDismissBlocker={rec.dismissBlocker} startError={rec.startError} recording={rec.isRecording} />;
 }
 
 export default function Home() {

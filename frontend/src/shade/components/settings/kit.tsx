@@ -97,7 +97,8 @@ export function Segmented<T extends string>({
   disabled,
   id,
 }: {
-  value: T;
+  /** null: ни один пункт не выбран, с клавиатуры доступен первый. */
+  value: T | null;
   options: readonly { value: T; label: string }[];
   onChange: (next: T) => void;
   label: string;
@@ -120,7 +121,7 @@ export function Segmented<T extends string>({
             type="button"
             role="radio"
             aria-checked={on}
-            tabIndex={on ? 0 : -1}
+            tabIndex={on || (value === null && i === 0) ? 0 : -1}
             disabled={disabled}
             data-seg={id ?? label}
             data-value={o.value}
@@ -136,7 +137,10 @@ export function Segmented<T extends string>({
             }}
             className={cn(
               'inline-flex h-10 items-center whitespace-nowrap rounded-full border-2 px-4 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60',
-              on ? 'shade-chip-on font-medium text-foreground' : 'border-transparent bg-muted text-muted-foreground hover:bg-input hover:text-foreground',
+              on
+                ? 'shade-chip-on font-medium text-foreground'
+                : // На стекле диалога в тёмной теме bg-muted сливается с подложкой: там тон текста
+                  'border-transparent bg-muted text-muted-foreground hover:bg-input hover:text-foreground [.shade-glass-pop_&]:bg-foreground/[0.08] [.shade-glass-pop_&]:hover:bg-foreground/[0.14]',
             )}
           >
             {o.label}

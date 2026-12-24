@@ -754,10 +754,64 @@ html body[data-scroll-locked] {
   --icon-btn-hover: var(--nest-icon-btn-hover);
 }
 
+/* Живое стекло: упругое нажатие и свет по кромке у круглых кнопок и капсулы записи (.shade-glass-live).
+   Нажатие быстрое, отпускание с лёгким перелётом. Свойство scale, а не transform: складывается со сдвигами
+   и входом .shade-dock-in. Кромка живёт в --tw-shadow, поэтому кольцо фокуса ложится поверх, а не вместо. */
+:root {
+  --live-press: 0.09s;
+  --live-release: 0.42s;
+  --live-spring: cubic-bezier(0.3, 1.7, 0.5, 1);
+  --live-rim: inset 0 1px 0 0 hsl(0 0% 100% / 0.75), inset 0 -8px 12px -10px hsl(0 0% 0% / 0.12);
+}
+
+.dark {
+  --live-rim: inset 0 1px 0 0 hsl(0 0% 100% / 0.2), inset 0 -8px 12px -10px hsl(0 0% 0% / 0.55);
+}
+
 .shade-icon-btn,
 .shade-icon-btn-ghost,
-.shade-icon-btn-glass {
-  transition: background-color 0.15s ease;
+.shade-icon-btn-glass,
+.shade-head-actions .shade-btn {
+  transition:
+    background-color 0.15s ease,
+    scale var(--live-release) var(--live-spring);
+}
+
+.shade-icon-btn,
+.shade-icon-btn-glass,
+.shade-icon-btn-ghost:hover:not(:disabled),
+.shade-head-actions .shade-btn {
+  --tw-shadow: var(--live-rim);
+  box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow);
+}
+
+.shade-icon-btn:active:not(:disabled),
+.shade-icon-btn-ghost:active:not(:disabled),
+.shade-icon-btn-glass:active:not(:disabled) {
+  scale: 0.92;
+  transition-duration: 0.15s, var(--live-press);
+}
+
+/* Широкой кнопке та же мера в пикселях, а не в долях: 8 % от её ширины выглядели бы рывком */
+.shade-head-actions .shade-btn:not(.shade-btn-icon):active:not(:disabled) {
+  scale: 0.97;
+  transition-duration: 0.15s, var(--live-press);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shade-icon-btn,
+  .shade-icon-btn-ghost,
+  .shade-icon-btn-glass,
+  .shade-head-actions .shade-btn {
+    transition: background-color 0.15s ease;
+  }
+
+  .shade-icon-btn:active:not(:disabled),
+  .shade-icon-btn-ghost:active:not(:disabled),
+  .shade-icon-btn-glass:active:not(:disabled),
+  .shade-head-actions .shade-btn:not(.shade-btn-icon):active:not(:disabled) {
+    scale: none;
+  }
 }
 
 .shade-icon-btn {
@@ -1059,6 +1113,62 @@ html body[data-scroll-locked] {
 
 .dark .shade-glass::before {
   opacity: 0.35;
+}
+
+/* Живое стекло капсулы записи: тон прозрачнее, кромка толще, блик идёт по ней при наведении, нажатие
+   кнопки внутри чуть сплющивает всю капсулу. Меню, диалоги и карточки (.shade-glass-pop, -dense) не
+   трогает: их подложка сплошная. Бесконечных анимаций нет, столбики уровня звука живут отдельно. */
+@property --glint {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 140deg;
+}
+
+:root {
+  --live-alpha: 0.55;
+}
+
+.shade-glass-live {
+  --glass-alpha: var(--live-alpha);
+  box-shadow:
+    inset 0 1px 0 0 hsl(0 0% 100% / var(--glass-rim)),
+    0 0 0 1px hsl(var(--glass-edge)),
+    inset 0 10px 14px -12px hsl(0 0% 100% / var(--glass-rim)),
+    inset 0 -12px 16px -12px hsl(0 0% 0% / 0.1),
+    0 12px 32px -12px hsl(var(--glass-shadow));
+  transition: scale var(--live-release) var(--live-spring);
+}
+
+.shade-glass-live::before {
+  --glint: 140deg;
+  padding: 1.5px;
+  opacity: 1;
+  background: linear-gradient(var(--glint), hsl(0 0% 100%), hsl(0 0% 100% / 0.12) 34%, hsl(0 0% 100% / 0.12) 66%, hsl(0 0% 100% / 0.75));
+  transition: --glint 0.5s ease;
+}
+
+.dark .shade-glass-live::before {
+  opacity: 0.45;
+}
+
+.shade-glass-live:hover::before {
+  --glint: 215deg;
+}
+
+.shade-glass-live:has(button:active:not(:disabled)) {
+  scale: 1.012 0.972;
+  transition-duration: var(--live-press);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shade-glass-live,
+  .shade-glass-live::before {
+    transition: none;
+  }
+
+  .shade-glass-live:has(button:active:not(:disabled)) {
+    scale: none;
+  }
 }
 
 @media (prefers-reduced-transparency: reduce) {
@@ -1729,64 +1839,77 @@ main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
   }
 }
 
-/* Шаг 1: живой показ (HelloStep, цикл 6 с). Кнопка «Записать» появляется (0–0,3 с) и
-   нажимается (0,75 с), на её месте капсула (0,9–1,2 с); реплики по очереди со сдвигом 150 мс,
-   по 300 мс каждая (1,4–2 с); их сменяют итоги (3–3,3 с); итоговый кадр стоит до 5 с и гаснет
-   за 0,4 с, затем цикл заново. Появление ease-out. Без движения стоит итоговый кадр:
-   капсула и итоги. Полоски (.shade-ob-bar-wave) бегущая волна, украшение, а не уровень звука. */
+/* Шаг 1: живой показ (HelloStep), 6 с, один раз. Сразу стоит итоговый кадр: капсула и итоги, без
+   пустой обложки. На 0,9 с он гаснет; кнопка записи появляется (1,2-1,5 с) и нажимается (1,8 с), на
+   её месте капсула (1,95-2,25 с); реплики по очереди со сдвигом 150 мс (2,4-3 с) стоят до 4,8 с; их
+   сменяют итоги (5,1-5,4 с), и кадр остаётся. До 23.12.2026 показ шёл по кругу шестью бесконечными
+   анимациями, 0,9 с из 6 обложка была пустой. Без движения стоит итоговый кадр. Полоски
+   (.shade-ob-bar-wave) украшение, а не уровень звука: качаются, пока идёт показ. */
 .shade-ob-bar-wave {
+  transform: scaleY(0.4);
   transform-origin: center;
-  animation: shade-ob-bar-wave 1.1s ease-in-out infinite;
-  animation-delay: calc(var(--i, 0) * -0.12s);
+  animation: shade-ob-bar-wave 1.1s ease-in-out 4 backwards;
+  animation-delay: calc(1.95s + var(--i, 0) * -0.12s);
+}
+
+.shade-ob-bar-wave:nth-child(3n + 2) {
+  transform: scaleY(0.7);
+}
+
+.shade-ob-bar-wave:nth-child(3n) {
+  transform: scaleY(0.55);
 }
 
 @keyframes shade-ob-bar-wave {
-  0%,
-  100% {
-    transform: scaleY(0.3);
-  }
   50% {
     transform: scaleY(1);
   }
 }
 
-.shade-ob-demo-rec {
+.shade-ob-demo-rec,
+.shade-ob-demo-l1,
+.shade-ob-demo-l2,
+.shade-ob-demo-l3 {
   opacity: 0;
-  animation: shade-ob-demo-rec 6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.shade-ob-demo-rec {
+  animation: shade-ob-demo-rec 6s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .shade-ob-demo-cap {
-  animation: shade-ob-demo-cap 6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: shade-ob-demo-cap 6s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .shade-ob-demo-l1 {
-  animation: shade-ob-demo-l1 6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: shade-ob-demo-line 6s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .shade-ob-demo-l2 {
-  animation: shade-ob-demo-l2 6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: shade-ob-demo-line 6s cubic-bezier(0.22, 1, 0.36, 1) 0.15s;
 }
 .shade-ob-demo-l3 {
-  animation: shade-ob-demo-l3 6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: shade-ob-demo-line 6s cubic-bezier(0.22, 1, 0.36, 1) 0.3s;
 }
 .shade-ob-demo-sum {
-  animation: shade-ob-demo-sum 6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: shade-ob-demo-sum 6s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes shade-ob-demo-rec {
-  0% {
+  0%,
+  20% {
     opacity: 0;
     transform: scale(0.9);
     filter: blur(4px);
   }
-  5%,
-  10% {
+  25%,
+  30% {
     opacity: 1;
     transform: none;
     filter: none;
   }
-  12.5% {
+  32.5% {
     opacity: 1;
     transform: scale(0.88);
   }
-  15%,
+  35%,
   100% {
     opacity: 0;
     transform: scale(0.8);
@@ -1797,76 +1920,44 @@ main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
 @keyframes shade-ob-demo-cap {
   0%,
   15% {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+  20% {
+    opacity: 0;
+    transform: none;
+    filter: blur(4px);
+  }
+  20.1%,
+  32.5% {
     opacity: 0;
     transform: translateY(8px) scale(0.96);
     filter: blur(6px);
   }
-  20%,
-  83.3% {
+  37.5%,
+  100% {
     opacity: 1;
     transform: none;
     filter: none;
   }
-  90%,
-  100% {
-    opacity: 0;
-    transform: none;
-    filter: blur(4px);
-  }
 }
 
-@keyframes shade-ob-demo-l1 {
+/* Реплики одной анимацией со сдвигом 150 мс: последняя уходит на 5,1 с, под появляющиеся итоги */
+@keyframes shade-ob-demo-line {
   0%,
-  23.3% {
+  40% {
     opacity: 0;
     transform: translateY(6px);
     filter: blur(4px);
   }
-  28.3%,
-  48.3% {
+  45%,
+  76% {
     opacity: 1;
     transform: none;
     filter: none;
   }
-  53.3%,
-  100% {
-    opacity: 0;
-  }
-}
-
-@keyframes shade-ob-demo-l2 {
-  0%,
-  25.8% {
-    opacity: 0;
-    transform: translateY(6px);
-    filter: blur(4px);
-  }
-  30.8%,
-  48.3% {
-    opacity: 1;
-    transform: none;
-    filter: none;
-  }
-  53.3%,
-  100% {
-    opacity: 0;
-  }
-}
-
-@keyframes shade-ob-demo-l3 {
-  0%,
-  28.3% {
-    opacity: 0;
-    transform: translateY(6px);
-    filter: blur(4px);
-  }
-  33.3%,
-  48.3% {
-    opacity: 1;
-    transform: none;
-    filter: none;
-  }
-  53.3%,
+  80%,
   100% {
     opacity: 0;
   }
@@ -1874,23 +1965,35 @@ main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
 
 @keyframes shade-ob-demo-sum {
   0%,
-  50% {
-    opacity: 0;
-    transform: translateY(8px) scale(0.97);
-    filter: blur(6px);
-  }
-  55%,
-  83.3% {
+  15% {
     opacity: 1;
     transform: none;
     filter: none;
   }
-  90%,
-  100% {
+  20% {
     opacity: 0;
     transform: none;
     filter: blur(4px);
   }
+  20.1%,
+  85% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+    filter: blur(6px);
+  }
+  90%,
+  100% {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+/* Пустая главная: одна фраза по центру между шапкой и кнопкой записи. 252 px: поля окна 16,
+   заголовок 84 и запас под кнопку (--dock-space); прокрутки нет ни в каком окне. */
+.shade-home-start {
+  min-height: calc(100vh - 252px);
+  justify-content: center;
 }
 
 /* Кнопки шага внизу: окно ниже содержимого (640 × 520) прокручивается под ними, сама кнопка видна
@@ -1920,36 +2023,33 @@ main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
   }
 }
 
-/* Шаг 2: показ запроса macOS (AccessStep, цикл 5,6 с). Окно появляется (0–0,4 с), указатель
-   подходит снизу справа по кривой (0,6–1,5 с: сдвиг по X с ease-out, по Y с ease-in-out),
-   нажимает (1,6–1,85 с, кнопка сжимается), окно гаснет (2,3–2,7 с), «Доступ есть» стоит
-   2,6–4,6 с и плавно уходит. data-state: granted стоит «Доступ есть», still стоит окно
-   без указателя (отказ, проверим позже); без движения тоже стоит окно. */
-.shade-ob-prompt-card {
-  animation: shade-ob-prompt-card 5.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+/* Шаг 2: показ запроса macOS (AccessStep), 2,4 с, один раз. Окно стоит сразу; указатель подходит
+   снизу справа по кривой (0,6-1,5 с: сдвиг по X с ease-out, по Y с ease-in-out), нажимает
+   (1,6-1,85 с, кнопка сжимается) и остаётся на «Разрешить». «Доступ есть» только при настоящем
+   доступе. data-state: granted стоит «Доступ есть», still стоит окно без указателя (отказ,
+   проверим позже); без движения тоже стоит окно. */
+.shade-ob-prompt[data-state='ask'] .shade-ob-prompt-ok {
+  animation: shade-ob-prompt-ok 2.4s ease-out;
 }
-.shade-ob-prompt-ok {
-  animation: shade-ob-prompt-ok 5.6s ease-out infinite;
+.shade-ob-prompt[data-state='ask'] .shade-ob-prompt-cursor-x {
+  animation: shade-ob-prompt-cursor-x 2.4s cubic-bezier(0.16, 1, 0.3, 1);
 }
-.shade-ob-prompt-cursor-x {
-  animation: shade-ob-prompt-cursor-x 5.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
-}
-.shade-ob-prompt-cursor-y {
-  animation: shade-ob-prompt-cursor-y 5.6s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+.shade-ob-prompt[data-state='ask'] .shade-ob-prompt-cursor-y {
+  animation: shade-ob-prompt-cursor-y 2.4s cubic-bezier(0.65, 0, 0.35, 1);
 }
 .shade-ob-prompt-cursor {
   opacity: 0;
   transform-origin: 1px 1px;
-  animation: shade-ob-prompt-cursor 5.6s ease-out infinite;
+}
+.shade-ob-prompt[data-state='ask'] .shade-ob-prompt-cursor {
+  opacity: 1;
+  animation: shade-ob-prompt-cursor 2.4s ease-out;
 }
 .shade-ob-prompt-done {
   opacity: 0;
-  animation: shade-ob-prompt-done 5.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
-.shade-ob-prompt[data-state='granted'] .shade-ob-prompt-card,
-.shade-ob-prompt[data-state='granted'] .shade-ob-prompt-cursor {
-  animation: none;
+.shade-ob-prompt[data-state='granted'] .shade-ob-prompt-card {
   opacity: 0;
 }
 
@@ -1958,48 +2058,23 @@ main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
   opacity: 1;
 }
 
-.shade-ob-prompt[data-state='still'] * {
-  animation: none !important;
-}
-
-@keyframes shade-ob-prompt-card {
-  0% {
-    opacity: 0;
-    transform: scale(0.96);
-    filter: blur(6px);
-  }
-  7%,
-  41% {
-    opacity: 1;
-    transform: none;
-    filter: none;
-  }
-  48%,
-  100% {
-    opacity: 0;
-    transform: scale(0.98);
-    filter: blur(4px);
-  }
-}
-
 @keyframes shade-ob-prompt-ok {
   0%,
-  28.5%,
-  34%,
-  100% {
+  66.5%,
+  79% {
     transform: none;
   }
-  31% {
+  72.5% {
     transform: scale(0.92);
   }
 }
 
 @keyframes shade-ob-prompt-cursor-x {
   0%,
-  10.7% {
+  25% {
     transform: translateX(64px);
   }
-  26.8%,
+  62.5%,
   100% {
     transform: none;
   }
@@ -2007,10 +2082,10 @@ main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
 
 @keyframes shade-ob-prompt-cursor-y {
   0%,
-  10.7% {
+  25% {
     transform: translateY(44px);
   }
-  26.8%,
+  62.5%,
   100% {
     transform: none;
   }
@@ -2018,47 +2093,22 @@ main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
 
 @keyframes shade-ob-prompt-cursor {
   0%,
-  10.7% {
+  25% {
     opacity: 0;
     transform: none;
   }
-  15%,
-  28.5% {
+  35%,
+  66.5% {
     opacity: 1;
     transform: none;
   }
-  31% {
+  72.5% {
     opacity: 1;
     transform: scale(0.82);
   }
-  34%,
-  40% {
-    opacity: 1;
-    transform: none;
-  }
-  46%,
+  79%,
   100% {
-    opacity: 0;
-    transform: none;
-  }
-}
-
-@keyframes shade-ob-prompt-done {
-  0%,
-  46% {
-    opacity: 0;
-    transform: translateY(6px);
-    filter: blur(4px);
-  }
-  52%,
-  82% {
     opacity: 1;
-    transform: none;
-    filter: none;
-  }
-  89%,
-  100% {
-    opacity: 0;
     transform: none;
   }
 }
@@ -2091,13 +2141,7 @@ main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
   .shade-ob-demo-l2,
   .shade-ob-demo-l3,
   .shade-ob-demo-sum,
-  .shade-ob-prompt-card,
-  .shade-ob-prompt-ok,
-  .shade-ob-prompt-cursor-x,
-  .shade-ob-prompt-cursor-y,
-  .shade-ob-prompt-cursor,
-  .shade-ob-prompt-done,
-  .shade-ob-prompt[data-state='granted'] .shade-ob-prompt-done {
+  .shade-ob-prompt[data-state] :is(.shade-ob-prompt-ok, .shade-ob-prompt-cursor-x, .shade-ob-prompt-cursor-y, .shade-ob-prompt-cursor, .shade-ob-prompt-done) {
     animation: none;
   }
 

@@ -33,9 +33,9 @@ export function AccessStep({ busy, last, onContinue, onLater }: Props) {
   const { state, ask, openSettings } = useAccessChecks();
   const mic = state.microphone;
   const continueLabel = mic === 'slow' ? t('obContinueAnyway') : last ? t('obOpenApp') : t('obContinue');
-  // Показ: крутится, пока микрофон не решён; «Доступ есть» только при настоящем доступе,
+  // Показ: проигрывается один раз, пока микрофон не решён; «Доступ есть» только при настоящем доступе,
   // при отказе или непроверенном ответе стоит окно запроса без указателя
-  const demo: DemoState = mic === 'granted' ? 'granted' : mic === 'idle' || mic === 'pending' ? 'loop' : 'still';
+  const demo: DemoState = mic === 'granted' ? 'granted' : mic === 'idle' || mic === 'pending' ? 'ask' : 'still';
 
   return (
     <div className="flex flex-col">
@@ -72,13 +72,12 @@ export function AccessStep({ busy, last, onContinue, onLater }: Props) {
   );
 }
 
-type DemoState = 'loop' | 'granted' | 'still';
+type DemoState = 'ask' | 'granted' | 'still';
 
 /**
- * Показ запроса macOS (цикл 5,6 с, .shade-ob-prompt-* в globals.css): стилизованное окно
- * «Shade просит доступ к микрофону» на подложке обложки, указатель подходит сбоку
- * по кривой и нажимает «Разрешить» (кнопка сжимается), окно гаснет, «Доступ есть» стоит
- * около 2 с и плавно уходит перед повтором. Иллюстрация, а не системное окно: без рамки
+ * Показ запроса macOS (один раз, 2,4 с, .shade-ob-prompt-* в globals.css): стилизованное окно
+ * «Shade просит доступ к микрофону» стоит сразу, указатель подходит сбоку по кривой, нажимает
+ * «Разрешить» (кнопка сжимается) и остаётся на ней: что сделать, видно и после показа. Иллюстрация, а не системное окно: без рамки
  * и тени macOS, чуть меньше настоящего; настоящий статус в карточке «Микрофон» ниже.
  * granted: стоит «Доступ есть»; still: стоит окно без указателя (отказ, проверим позже).
  */
