@@ -34,6 +34,8 @@ export interface CornerView {
   hint?: ReactNode;
   /** Полный текст подсказкой, если подпись обрезана (ошибка ядра). */
   hintTitle?: string;
+  /** Полоса под текстом, 0-100: загрузка с известным размером. */
+  percent?: number;
   action?: NoticeAction;
   /** alert только у ошибок, остальное status. */
   role?: 'status' | 'alert';

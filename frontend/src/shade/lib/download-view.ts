@@ -51,17 +51,17 @@ export function downloadView(d: ModelDownload): CornerView {
         icon: 'problem',
         tone: 'error',
         role: 'alert',
-        title: t(summary ? 'summaryErrorDownloadFailed' : 'dlSpeechFailed'),
+        title: t(summary ? 'dlSummaryFailed' : 'dlSpeechFailed'),
         hint: t(errorHint(d.error)),
         hintTitle: d.error,
       };
     default: {
+      const title = t(summary ? 'dlSummary' : 'dlSpeech');
       const total = Math.round(d.totalMb);
-      return {
-        icon: 'progress',
-        title: t(summary ? 'dlSummary' : 'dlSpeech'),
-        hint: total > 0 ? tf('obOfMb', { done: Math.min(total, Math.round(d.downloadedMb)), total }) : undefined,
-      };
+      // Размер неизвестен: ни «0 из 0», ни полосы, только крутилка
+      if (!(total > 0)) return { icon: 'progress', title };
+      const done = Math.min(total, Math.max(0, Math.round(d.downloadedMb) || 0));
+      return { icon: 'progress', title, hint: tf('obOfMb', { done, total }), percent: Math.round((done / total) * 100) };
     }
   }
 }

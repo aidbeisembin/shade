@@ -72,7 +72,8 @@ export class MockBackend {
     this.meetings.unshift({
       id,
       title,
-      created_at: now,
+      // Как в ядре: дата встречи - начало записи; импорт (папки записи нет) датируется добавлением
+      created_at: folderPath && this.recStartedAt ? new Date(this.recStartedAt).toISOString() : now,
       updated_at: now,
       folder_path: folderPath ?? `${MOCK_ROOT}/recordings/${id}`,
       transcripts: transcripts.map((t, i) => ({ ...t, id: t.id || `${id}-t${i + 1}` })),
