@@ -353,3 +353,21 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 | Кусок не записался на диск | Готовый файл бросаем, звук остаётся в памяти до удачной записи | `failed_chunk_drops_the_final_file_and_keeps_the_sound` |
 | ffmpeg не найден | Ошибка, а не падение | `missing_ffmpeg_is_an_error` |
 | Сбой или выключение на записи | `audio.mp4.part` не читается, встреча собирается из кусков | `crash_recovery` (прежние тесты) |
+
+## 21. Правки ядра: индекс реплик по встрече
+
+Разрешение владельца 2026-12-23: правка `src-tauri` ради скорости списка встреч. Команды, события, таблицы и миграции не меняются.
+
+| Файл | Что | Зачем |
+|---|---|---|
+| `src-tauri/src/database/indexes.rs` (новый) | `CREATE INDEX IF NOT EXISTS idx_transcripts_meeting_id` | Запрос реплик одной встречи читал реплики всех встреч |
+| `src-tauri/src/database/manager.rs`, `mod.rs` | Вызов сразу после миграций | Индекс появляется и у старых баз |
+| `.github/workflows/shade-check.yml` | Шаг `database::indexes` | Таблица случаев в CI |
+
+| Случай | Ожидаемое | Тест |
+|---|---|---|
+| Число реплик, страница реплик, удаление одной встречи | Поиск по индексу, чужие встречи не читаются | `one_meeting_is_read_without_scanning_the_others` |
+| База прежней версии с репликами, у части нет времени | Реплики на месте, порядок прежний | `existing_database_keeps_lines_and_their_order` |
+| Повторный запуск | Ничего не меняется | `opening_again_changes_nothing` |
+| Возврат на прежнюю версию приложения | База открывается | `older_version_still_opens_the_database` |
+| Индекс не построился | Приложение запускается и работает как раньше, запись в журнале | `failed_index_does_not_block_the_app` |

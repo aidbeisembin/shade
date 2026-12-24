@@ -118,6 +118,13 @@ jobs:
           "$RUNNER_TEMP/ffmpeg-bin/ffmpeg" -hide_banner -version | head -1
           PATH="$RUNNER_TEMP/ffmpeg-bin:$PATH" cargo test -p shade --lib -- audio::checkpoint_merge audio::incremental_saver audio::final_writer stop_tests recording_bench::wer crash_recovery
 
+      # Индекс реплик по встрече: запрос не читает чужие встречи, порядок прежний, прежняя версия
+      # открывает базу, сбой индекса не мешает запуску. Таблица: docs/isolation.md, раздел 21.
+      - name: Transcripts index (cargo test -p shade --lib -- database::indexes)
+        env:
+          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
+        run: cargo test -p shade --lib -- database::indexes
+
       # Нарезка живой записи на куски (VAD): речь с паузами как раньше, речь без пауз не длиннее
       # жёсткого порога, тишина и шум без кусков, последний кусок при остановке, таймкоды; понижение
       # частоты 48 -> 16 кГц без наложения частот, сдвига времени и потери длины (PR Б, раздел 16).
