@@ -1,5 +1,5 @@
 // Микрофон и звук компьютера в Настройки → Запись (чистка настроек 04.12.2026). Формат хранения
-// оригинала (`get_recording_preferences` / `set_recording_preferences`, components/DeviceSelection):
+// оригинала (`get_recording_preferences` / `set_recording_preferences`, удалённый DeviceSelection):
 // `preferred_mic_device` = «<имя> (input)», `preferred_system_device` = «<имя> (output)», null = как в macOS.
 //
 // Отличие от оригинала: выбранное устройство, которого сейчас нет (гарнитура не подключена),

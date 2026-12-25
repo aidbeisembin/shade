@@ -19,7 +19,7 @@ const ContextMenuContent = React.forwardRef<
   <ContextMenuPrimitive.Portal>
     <ContextMenuPrimitive.Content
       ref={ref}
-      // data-shade: меню Shade, мост для оригинальных компонентов его не трогает
+      // data-shade: по нему globals.css правит переносы строк в окнах и меню вне .shade-app
       data-shade=""
       className={cn(
         'shade-glass shade-glass-pop relative z-50 min-w-[220px] overflow-hidden rounded-tile p-1.5 text-popover-foreground',
