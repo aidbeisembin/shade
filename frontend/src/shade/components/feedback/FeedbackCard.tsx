@@ -1,5 +1,5 @@
-// Карточка «Как вам Shade?» в правом нижнем углу (CornerStack; ставит её RecordDock), тихая, не
-// модальная, без таймера, той же ширины, что весь стек угла. Когда её показывать, решает
+// Карточка «Как вам Shade?» в стопке уведомлений (CornerStack; ставит её RecordDock), тихая, не
+// модальная, без таймера, той же ширины, что вся стопка. Когда её показывать, решает
 // lib/feedback/policy.ts; шаги и переходы в lib/feedback/flow.ts.
 //  - 3-5 звёзд: оценка уходит сразу. Звезда допрыгивает (FOLD_DELAY_MS), и как только ответ пришёл,
 //    карточка сворачивается в плашку «Спасибо / Отзыв отправлен» с зелёной галочкой (высота на
@@ -50,7 +50,7 @@ export const THANKS_CARD_MS = RESULT_MS;
 /** Звезда допрыгивает («прыжок» 520/13 почти успокоился), потом карточка сжимается в плашку итога. */
 export const FOLD_DELAY_MS = 450;
 
-/** Ширину задаёт стек угла (CORNER_WIDTH): карточка во всю его ширину на всех шагах. */
+/** Ширину задаёт стопка (NOTICE_WIDTH): карточка во всю его ширину на всех шагах. */
 const CARD_MAX = 10_000;
 
 export function FeedbackCard({ onDone, initial }: { onDone: () => void; initial?: Flow }) {
@@ -125,7 +125,7 @@ export function FeedbackCard({ onDone, initial }: { onDone: () => void; initial?
       data-plaque={plaque ?? undefined}
       // Стекло снаружи, обрезка по высоте внутри: в WebKit backdrop-filter вместе с overflow: hidden на
       // одном элементе перестаёт размывать, и строки под карточкой просвечивают
-      // Ширина стека угла на всех шагах; высоту ведёт useSpringHeight, низ стоит, карточка растёт вверх
+      // Ширина стопки на всех шагах; высоту ведёт useSpringHeight, низ стоит, карточка растёт вверх
       className="shade-glass shade-glass-dense relative w-full max-w-full rounded-tile"
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}

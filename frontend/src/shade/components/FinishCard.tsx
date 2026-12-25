@@ -17,6 +17,7 @@ import { displayTitleBrief } from '@/shade/lib/format';
 import { t, type StringKey } from '@/shade/strings';
 import { useLang } from '@/shade/lib/lang';
 import { CheckIcon } from '@/shade/components/icons';
+import { NOTICE_W } from '@/shade/lib/notice-stack';
 
 export type FinishCardStage = 'transcribing' | 'saving' | 'saved' | 'discarded';
 /** Почему записи нет в списке (recording-outcome.tsx, DiscardVerdict). */
@@ -26,10 +27,10 @@ export type DiscardReason = 'empty' | 'no-speech' | 'unrecognized' | 'low-conten
 export const SAVED_CARD_MS = resultTimeout(true);
 
 /**
- * Ширина карточки дока: та же, что у угла (lib/notice-stack.ts, CORNER_WIDTH), шире только по
- * содержимому. Окно уже содержимого: текст переходит на вторую строку (.shade-dock-card в globals.css).
+ * Карточка дока: та же ширина, что у стопки и капсулы записи (lib/notice-stack.ts). Текст не
+ * помещается: переходит на вторую строку, а не обрезается (.shade-dock-card в globals.css).
  */
-export const DOCK_CARD = 'shade-dock-card w-max min-w-[min(500px,calc(100vw-8rem))] max-w-full';
+export const DOCK_CARD = `shade-dock-card ${NOTICE_W}`;
 
 const BARS = [0, 1, 2];
 

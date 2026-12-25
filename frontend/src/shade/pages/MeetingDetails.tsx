@@ -302,7 +302,7 @@ function SummaryBlock({
         className="group flex min-h-[72px] w-full items-center gap-3 rounded-tile bg-card p-3 pr-6 text-left transition-colors hover:bg-[color-mix(in_srgb,hsl(var(--card))_96%,hsl(var(--foreground)))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-muted transition-colors group-hover:bg-input" aria-hidden>
-          <Sparkle className="size-5 text-muted-foreground" />
+          <Sparkle className="size-5 text-indigo-ink" />
         </span>
         <span id="summary-title" className="text-lg font-bold tracking-tight">
           {t('summary')}

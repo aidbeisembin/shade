@@ -1,5 +1,5 @@
-// Угол сообщений Shade (CornerStack) на месте прежнего тостера sonner. Вызовы toast.* общих хуков и shadeToast перенаправлены в угол
-// (lib/toasts.tsx, installShadeToasts), sonner ничего не рисует. Правила угла:
+// Угол сообщений Shade (CornerStack) на месте прежнего тостера sonner. Вызовы toast.* общих хуков и shadeToast перенаправлены в стопку
+// (lib/toasts.tsx, installShadeToasts), sonner ничего не рисует. Правила стопки:
 // docs/ui/notifications.md.
 'use client';
 

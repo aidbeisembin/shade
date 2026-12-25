@@ -33,8 +33,8 @@ export function SelectField({ className, children, ...props }: SelectHTMLAttribu
   );
 }
 
-/** Текст справа в строке списка (размер, проценты) с тем же отступом, что у текста кнопки: правый край один. */
-export const SIDE_TEXT = 'px-4 text-sm';
+/** Текст справа в строке списка (размер, проценты): правый край один с кнопками и переключателями. */
+export const SIDE_TEXT = 'text-sm';
 
 const text = (v: ReactNode) => (typeof v === 'string' ? typo(v) : v);
 
@@ -212,7 +212,7 @@ export function ChoiceRow({
         </span>
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span id={`${id}-title`} className={cn('text-[15px] font-medium leading-5', disabled && 'shade-text-off')}>
+            <span id={`${id}-title`} className="text-[15px] font-medium leading-5">
               {title}
             </span>
             {badge && <Badge>{badge}</Badge>}

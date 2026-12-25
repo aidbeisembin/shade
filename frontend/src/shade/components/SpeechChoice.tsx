@@ -125,7 +125,7 @@ const CONFLICT: Record<Unfit, StringKey> = {
 
 export const CONFLICT_CARD_ID = 'speech-conflict';
 
-/** Карточка в углу (docs/ui/notifications.md, №23): одна, итог «Вернуть» заменяет её на месте. */
+/** Карточка в стопке (docs/ui/notifications.md, №23): одна, итог «Вернуть» заменяет её на месте. */
 export function showConflictCard(card: ConflictCard) {
   switch (card.kind) {
     case 'reset':

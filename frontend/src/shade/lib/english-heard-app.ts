@@ -1,4 +1,4 @@
-// Зависимости «Услышан английский» (english-heard.ts) в приложении: ядро, карточка в углу, события.
+// Зависимости «Услышан английский» (english-heard.ts) в приложении: ядро, карточка в стопке, события.
 
 import { invoke } from '@tauri-apps/api/core';
 import { corner } from './corner';

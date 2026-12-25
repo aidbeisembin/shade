@@ -1,14 +1,14 @@
-// Правый нижний угол колонки страницы: всё, что не про текущую запись (docs/ui/notifications.md).
+// Стопка уведомлений над записью: всё, что не про текущую запись (docs/ui/notifications.md).
 // Карточки из хранилища lib/corner.ts, рисует одно устройство Notice (ui/notice.tsx) или своя
-// разметка (отзыв, загрузка моделей оригинала).
-//  - Стек снизу вверх, новая снизу, промежуток 8 px (STACK_GAP). Видно не больше трёх (MAX_VISIBLE);
-//    старшие свёрнуты в стопку «+N» над верхней карточкой. Наведение или фокус раскрывают все.
-//  - Пока указатель или фокус на стеке и пока окно свёрнуто, время у всех карточек стоит.
-//  - Ширина общая (--shade-toast-w, до 500 px и не больше места справа от кнопки записи), место
-//    и подъём над доком считает lib/notice-stack.ts; уже 500 px действие под текстом (globals.css).
-//  - Появление из размытия со сдвигом снизу (240 мс), уход на месте без размытия (160 мс), уходящая
-//    стоит на своём месте (usePresence, lib/corner-presence.ts), соседи съезжают плавно
-//    (высота через grid-template-rows); prefers-reduced-motion: только прозрачность (globals.css).
+// разметка (отзыв, обновление, загрузка моделей оригинала).
+//  - По центру колонки, одной ширины с карточками дока и капсулой записи (lib/notice-stack.ts).
+//  - Видна одна карточка, последняя; остальные за кнопкой «Ещё N» над ней. У записи своя карточка
+//    (corner.cover, ставит RecordDock) - из стопки видна только кнопка. Нажатие раскрывает столбик
+//    вверх, «Свернуть», Esc или нажатие мимо сворачивают.
+//  - Под указателем, в фокусе, в раскрытой стопке и в свёрнутом окне время стоит.
+//  - Появление: проявляется и поднимается снизу, прежняя уезжает под неё и гаснет; уход на месте.
+//    Высота через grid-template-rows, без размытия и без обрезки: тень живёт вместе с карточкой
+//    (globals.css); prefers-reduced-motion: только прозрачность.
 //  - Фокус не перехватывается: карточка появляется, но фокус остаётся, где был.
 'use client';
 
@@ -17,21 +17,20 @@ import { useSyncExternalStore } from 'react';
 import { corner, stackView, type CornerEntry } from '@/shade/lib/corner';
 import { previewCorner } from '@/shade/lib/corner-preview';
 import { Notice, NoticeButton } from '@/shade/components/ui/notice';
-import { STACK_GAP } from '@/shade/lib/notice-stack';
 import { cn } from '@/shade/lib/utils';
 import { placeLeaving, type Presence } from '@/shade/lib/corner-presence';
 import { useLang } from '@/shade/lib/lang';
-import { t, tp } from '@/shade/strings';
+import { t, tf, tp } from '@/shade/strings';
 
 /**
  * Сколько держится уходящая карточка (.shade-corner-item[data-leaving] в globals.css): гаснет
- * 160 мс, место закрывается с 60 мс за 240 мс.
+ * 160 мс, место закрывается за 280 мс.
  */
 export const CORNER_LEAVE_MS = 300;
 
 const EMPTY: CornerEntry[] = [];
 
-/** Карточка угла: Notice по виду записи или своя разметка. */
+/** Карточка стопки: Notice по виду записи или своя разметка. */
 export function CornerCard({ entry, onDismiss }: { entry: CornerEntry; onDismiss: () => void }) {
   useLang();
   const v = entry.view;
@@ -114,35 +113,51 @@ function usePresence(entries: CornerEntry[]): Array<Presence<CornerEntry>> {
 export function CornerStack() {
   useLang();
   const entries = useSyncExternalStore(corner.subscribe, corner.getSnapshot, () => EMPTY);
+  const covered = useSyncExternalStore(corner.subscribe, () => corner.covered, () => false);
+  const expanded = useSyncExternalStore(corner.subscribe, () => corner.expanded, () => false);
   const [hovered, setHovered] = React.useState(false);
   const [focused, setFocused] = React.useState(false);
-  const expanded = hovered || focused;
+  const root = React.useRef<HTMLElement>(null);
 
   // Разработка: ?corner=three|four|trash2 (corner-preview.ts)
   React.useEffect(() => previewCorner(new URLSearchParams(window.location.search)), []);
   React.useEffect(() => corner.hold('hover', hovered), [hovered]);
   React.useEffect(() => corner.hold('focus', focused), [focused]);
-  // Свёрнутое окно: время стоит (человек не видит угол)
+  // Свёрнутое окно: время стоит (человек не видит карточку)
   React.useEffect(() => {
     const sync = () => corner.hold('hidden', document.visibilityState === 'hidden');
     sync();
     document.addEventListener('visibilitychange', sync);
     return () => document.removeEventListener('visibilitychange', sync);
   }, []);
-  // Стек опустел: раскрытие и пауза снимаются, даже если указатель ушёл вместе с карточкой
+  // Прятать больше нечего: стопка сворачивается сама; опустела - и пауза снимается, даже если
+  // указатель ушёл вместе с карточкой
+  const { hidden: rest } = stackView(entries.length, { covered });
   React.useEffect(() => {
+    if (rest === 0) corner.expand(false);
     if (entries.length > 0) return;
     setHovered(false);
     setFocused(false);
-  }, [entries.length]);
+  }, [rest, entries.length]);
+  React.useEffect(() => {
+    if (!expanded) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && corner.expand(false);
+    const onDown = (e: PointerEvent) => !root.current?.contains(e.target as Node) && corner.expand(false);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onDown);
+    };
+  }, [expanded]);
 
   const items = usePresence(entries);
-  const { hidden } = stackView(entries.length, expanded);
-  // Свёрнутые: самые старшие живые (сверху), пока стек не раскрыт
-  const folded = new Set(entries.slice(0, hidden).map((e) => e.id));
+  const { shown } = stackView(entries.length, { expanded, covered });
+  const visible = new Set((shown > 0 ? entries.slice(-shown) : []).map((e) => e.id));
 
   return (
     <section
+      ref={root}
       aria-label={t('toasterRegion')}
       className="shade-corner pointer-events-none fixed z-50"
       data-expanded={expanded || undefined}
@@ -151,33 +166,35 @@ export function CornerStack() {
       onFocus={() => setFocused(true)}
       onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setFocused(false)}
     >
-      <div className="shade-corner-list flex flex-col justify-end" style={{ rowGap: 0 }}>
-        {hidden > 0 && (
-          <div className="shade-corner-item pointer-events-auto" data-corner-pile="">
-            <div className="flex min-h-0 justify-end">
-              <button
-                type="button"
-                className="shade-glass shade-glass-dense mb-2 flex h-8 items-center rounded-full px-3 text-sm font-semibold tabular-nums"
-                aria-label={tp('cornerMore', hidden)}
-                onClick={() => setFocused(true)}
-              >
-                +{hidden}
-              </button>
-            </div>
+      <div className="shade-corner-list">
+        <div className="shade-corner-item shade-corner-more" data-folded={rest === 0 || undefined} data-alone={shown === 0 || undefined} aria-hidden={rest === 0 || undefined}>
+          <div>
+            <button
+              type="button"
+              className="shade-glass shade-glass-dense pointer-events-auto relative flex h-9 items-center rounded-full px-4 text-sm font-medium tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label={expanded ? t('collapse') : tp('cornerMore', rest)}
+              aria-expanded={expanded}
+              disabled={rest === 0}
+              onClick={() => corner.expand(!expanded)}
+            >
+              {expanded ? t('collapse') : tf('cornerMoreShort', { n: Math.max(1, rest) })}
+            </button>
           </div>
-        )}
+        </div>
         {items.map(({ entry, leaving }) => {
-          const isFolded = folded.has(entry.id);
+          const folded = !leaving && !visible.has(entry.id);
           return (
             <div
               key={entry.id}
-              className={cn('shade-corner-item', !isFolded && !leaving && 'pointer-events-auto')}
+              className={cn('shade-corner-item', !folded && !leaving && 'pointer-events-auto')}
               data-leaving={leaving || undefined}
-              data-folded={isFolded || undefined}
+              data-folded={folded || undefined}
               data-corner-custom={entry.view.render ? '' : undefined}
-              aria-hidden={leaving || isFolded || undefined}
+              aria-hidden={leaving || folded || undefined}
+              // Спрятанные кнопки не ловят фокус. React 18 не знает inert: атрибут ставится сам
+              ref={(el) => void el?.toggleAttribute('inert', leaving || folded)}
             >
-              <div className="min-h-0" style={{ paddingBottom: STACK_GAP }}>
+              <div>
                 <CornerCard entry={entry} onDismiss={() => corner.dismiss(entry.id)} />
               </div>
             </div>

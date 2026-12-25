@@ -138,7 +138,7 @@ export async function markTitleManual(meetingId: string): Promise<void> {
 
 // --- проход по старым встречам (title-backfill.ts) ---------------------------------
 
-/** Карточка прохода в углу: без срока, пока человек не увидел «Вернуть». */
+/** Карточка прохода в стопке: без срока, пока человек не увидел «Вернуть». */
 export function showBackfillCard(card: BackfillCard): void {
   switch (card.kind) {
     case 'renamed':

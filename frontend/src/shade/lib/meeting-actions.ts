@@ -21,7 +21,7 @@ export async function deleteMeeting(meetingId: string) {
   await trashMeeting(meetingId);
 }
 
-/** Уведомление в углу после удаления: «Встреча в корзине» и «Вернуть»; вторая склеивается с первой (corner-messages.ts). */
+/** Уведомление в стопке после удаления: «Встреча в корзине» и «Вернуть»; вторая склеивается с первой (corner-messages.ts). */
 export function toastTrashed(meetingId: string, title?: string | null) {
   notifyTrashed({ id: meetingId, title });
 }

@@ -12,11 +12,11 @@
 // - сторож записи (lib/use-recording-watch.ts, события ядра): над капсулой «Запись ещё нужна?» после
 //   10 минут тишины и «Микрофон не пишется» / «Звук компьютера не пишется»; после «Остановить»
 //   карточка стадий встаёт сразу, пока ядро дописывает и сохраняет; «Запись не началась» вне списка.
-// Всё, что не про текущую запись («Как вам Shade?», корзина, восстановление), живёт в правом
-// нижнем углу (CornerStack, lib/corner.ts): док ставит туда отзыв. Обновление («Доступна версия»)
-// сверху по центру окна (TopNotice, решение владельца 10.12.2026).
-// Смена состояния появляется из размытия (.shade-dock-in, 240 мс), уходит без размытия (.shade-dock-out, 160 мс),
-// только transform, opacity и filter; prefers-reduced-motion оставляет одну прозрачность.
+// Всё, что не про текущую запись («Как вам Shade?», корзина, восстановление, обновление), стоит
+// стопкой над доком (CornerStack, lib/corner.ts): док ставит туда отзыв. Пока у записи своя карточка
+// (hasCard), стопка целиком за «Ещё N». Капсула и карточки одной ширины (NOTICE_W).
+// Смена состояния: новое проявляется (.shade-dock-in), прежнее гаснет под ним (.shade-dock-out, ghost),
+// только transform и opacity; prefers-reduced-motion оставляет одну прозрачность.
 // Страницы оставляют снизу запас --dock-space, капсула не закрывает последние строки.
 //
 // Полосы показывают уровень звука из ядра (событие recording-level, lib/recording-level.ts):
@@ -37,7 +37,7 @@ import { previewFinish } from '@/shade/lib/finish-preview';
 import { isMicBlocker } from '@/shade/lib/recording';
 import { MicAccessCard, MicHint, micHintKind, type MicHintKind, type MicResolved } from '@/shade/components/MicNotices';
 import { useRecordingOutcome } from '@/shade/lib/recording-outcome';
-import { useNoticeStackAnchor } from '@/shade/lib/notice-stack';
+import { NOTICE_W, useNoticeStackAnchor } from '@/shade/lib/notice-stack';
 import { Notice, NoticeButton } from '@/shade/components/ui/notice';
 import { formatTimer } from '@/shade/lib/format';
 import { createLevelBars } from '@/shade/lib/level-bars';
@@ -56,10 +56,7 @@ import { clearOffer, flushFeedbackOnLaunch, useOfferedMeeting } from '@/shade/li
 import { trackLaunch } from '@/shade/lib/stats';
 import { previewFeedback, previewMotion } from '@/shade/lib/feedback/preview';
 import type { Flow } from '@/shade/lib/feedback/flow';
-import { UpdateCard, isShownUpdate } from '@/shade/components/UpdateCard';
-import { TopNotice } from '@/shade/components/TopNotice';
-import { previewUpdate, scheduleChecks, updateController, useUpdatePhase, type UpdatePhase } from '@/shade/lib/updates';
-import { shadeToast } from '@/shade/lib/toasts';
+import { useUpdateFlow } from '@/shade/components/UpdateNotice';
 import { MicrophoneSlash, RecordGlyph } from '@/shade/components/icons';
 import { showAutoStopped, useRecordingWatch } from '@/shade/lib/use-recording-watch';
 import { previewWatch, shownStage, startFailureKind, type WatchPreview, type WatchSource } from '@/shade/lib/recording-watch';
@@ -392,7 +389,7 @@ export function RecordDock() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, cardKey]);
 
-  // Обратная связь: «Как вам Shade?» в правом нижнем углу, когда страница встречи предложила
+  // Обратная связь: «Как вам Shade?» в стопке уведомлений, когда страница встречи предложила
   // (lib/feedback/store.ts). Во время записи её нет: запись снимает предложение (это не закрытие
   // человеком, в счёт не идёт). При запуске уходит очередь прошлых отзывов
   const offeredMeeting = useOfferedMeeting();
@@ -430,34 +427,84 @@ export function RecordDock() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showFeedback, feedbackKey]);
 
-  // Обновления: проверка при запуске и раз в сутки; во время записи не проверяем, не ставим и не
-  // показываем. Карточка сверху по центру окна (TopNotice, решение владельца 10.12.2026), без таймера
-  const updates = updateController();
-  const update = useUpdatePhase(updates);
-  const [updatePreview, setUpdatePreview] = useState<UpdatePhase | null>(null);
-  useEffect(() => setUpdatePreview(previewUpdate(new URLSearchParams(window.location.search))), [pathname]);
-  useEffect(() => updates.setRecording(c.isRecording), [updates, c.isRecording]);
-  useEffect(() => scheduleChecks(() => void updates.check()), [updates]);
-  // «Проверить обновления» в меню трея: явный вопрос, поэтому ответ виден и когда обновления нет
-  useEffect(() => {
-    const onTray = () =>
-      void updates.check().then((r) => {
-        if (r === 'none') shadeToast(t('updateLatest'));
-        else if (r === 'skipped') shadeToast.error(t('updateCheckFailed'));
-      });
-    window.addEventListener('check-updates-from-tray', onTray);
-    return () => window.removeEventListener('check-updates-from-tray', onTray);
-  }, [updates]);
-  const updateShown = updatePreview ?? (update.visible ? update.phase : null);
-  const shownUpdate = updateShown !== null && isShownUpdate(updateShown) && !c.isRecording ? updateShown : null;
-  const closePreview = updatePreview !== null;
-  const updateCard = shownUpdate ? (
-    <UpdateCard phase={shownUpdate} onUpdate={() => void updates.install()} onClose={() => (closePreview ? setUpdatePreview(null) : updates.dismiss())} />
-  ) : null;
+  // Обновления: проверки, трей и уборка карточки; значок в боковой колонке (UpdateNotice.tsx)
+  useUpdateFlow(c.isRecording);
 
-  // Угол в правом нижнем углу, над доком, если сбоку не помещается (lib/notice-stack.ts)
+  // У записи своя карточка (итог, вопрос, подсказка): она главнее, стопка целиком за «Ещё N»
+  const hasCard = (state !== 'idle' && state !== 'recording') || ask !== null || saveFailing || lostSource !== null || (showMicHint && micHint !== null) || showSpeechHint;
+  useIsoLayoutEffect(() => corner.cover(hasCard), [hasCard]);
+  useEffect(() => () => corner.cover(false), []);
+
+  // Кнопка и капсула уходят не за один кадр: прежний вид гаснет под новым (карточку итога так же
+  // ведёт leaving выше). Кнопка была видна только на списке встреч
+  const [ghost, setGhost] = useState<'button' | 'capsule' | null>(null);
+  const before = useRef(state);
+  const buttonSeen = useRef(false);
+  useIsoLayoutEffect(() => {
+    const was = before.current;
+    before.current = state;
+    if (was === state) return;
+    const next = was === 'recording' ? 'capsule' : was === 'idle' && buttonSeen.current ? 'button' : null;
+    setGhost(next);
+    if (!next) return;
+    const id = window.setTimeout(() => setGhost(null), LEAVE_MS);
+    return () => window.clearTimeout(id);
+  }, [state]);
+  useIsoLayoutEffect(() => {
+    buttonSeen.current = state === 'idle' && onList;
+  });
+
+  // Стопка уведомлений стоит над доком (lib/notice-stack.ts)
   const sectionRef = useRef<HTMLElement>(null);
   useNoticeStackAnchor(sectionRef);
+
+  const capsule = (
+    <div role="group" aria-label={c.isPaused ? t('paused') : t('recording')} className={cn('shade-glass shade-glass-live relative flex items-center justify-between gap-2 rounded-full p-2', NOTICE_W)}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            onClick={openRecording}
+            aria-label={`${t('openRecording')}, ${formatTimer(c.duration)}`}
+            className="flex h-14 shrink-0 items-center gap-2 rounded-full pl-3 pr-4 transition-colors hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ActivityDot pulse={live.vadSegments + live.textSegments} paused={c.isPaused} />
+            <span className="tabular text-2xl font-bold tracking-tight">{formatTimer(c.duration)}</span>
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side="top">{c.isPaused ? t('paused') : t('openRecording')}</TooltipContent>
+      </Tooltip>
+
+      <LevelBars paused={c.isPaused} />
+
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            size="icon"
+            variant="ghost"
+            className="shade-icon-btn-glass size-14 [&_svg]:size-5"
+            onClick={() => void c.togglePause()}
+            disabled={c.busy !== null}
+            aria-label={c.isPaused ? t('resumeRecording') : t('pauseRecording')}
+          >
+            {c.isPaused ? <Play /> : <Pause />}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="top">{c.isPaused ? t('resumeRecording') : t('pauseRecording')}</TooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button variant="destructive" size="main" onClick={() => void c.stop()} disabled={c.busy !== null}>
+            {c.busy === 'stop' ? <Spinner tone="inherit" /> : <Stop />}
+            {t('stopRecording')}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="top">
+          {t('stopRecording')} · {c.hotkey} {c.hotkeyScope}
+        </TooltipContent>
+      </Tooltip>
+    </div>
+  );
 
   return (
     <section
@@ -474,7 +521,7 @@ export function RecordDock() {
               className={DOCK_CARD}
               icon="info"
               title={t('idleAskTitle')}
-              hint={tf('idleAskHint', { silence: ask.silenceMinutes, stop: ask.stopInMinutes })}
+              hint={tf('idleAskHint', { stop: ask.stopInMinutes })}
               actions={
                 <>
                   <NoticeButton action={{ label: t('stopRecording'), onClick: () => void c.stop() }} />
@@ -516,8 +563,6 @@ export function RecordDock() {
         )}
       </DockLeave>
 
-      <TopNotice>{updateCard}</TopNotice>
-
       <DockLeave show={showMicHint && micHint !== null}>
         {micHint && (
           <div key={`mic-${micHint}`} className="shade-dock-in pointer-events-auto flex max-w-full justify-center">
@@ -532,7 +577,7 @@ export function RecordDock() {
         </div>
       </DockLeave>
 
-      <div key={state} className="shade-dock-in pointer-events-auto flex max-w-full justify-center">
+      <div key={state} className={cn('shade-dock-in pointer-events-auto flex max-w-full justify-center', state === 'idle' && onList && 'pt-2')}>
         {/* useSearchParams в статической выгрузке требует границу Suspense. Наблюдатель списка
             живёт и тогда, когда кнопку заменила карточка: сообщает, открыт ли список */}
         <Suspense fallback={null}>
@@ -580,53 +625,7 @@ export function RecordDock() {
           />
         )}
 
-        {state === 'recording' && (
-          <div role="group" aria-label={c.isPaused ? t('paused') : t('recording')} className="shade-glass shade-glass-live relative flex items-center gap-2 rounded-full p-2">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={openRecording}
-                  aria-label={`${t('openRecording')}, ${formatTimer(c.duration)}`}
-                  className="flex h-14 shrink-0 items-center gap-2 rounded-full pl-3 pr-4 transition-colors hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <ActivityDot pulse={live.vadSegments + live.textSegments} paused={c.isPaused} />
-                  <span className="tabular text-2xl font-bold tracking-tight">{formatTimer(c.duration)}</span>
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="top">{c.isPaused ? t('paused') : t('openRecording')}</TooltipContent>
-            </Tooltip>
-
-            <LevelBars paused={c.isPaused} />
-
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="shade-icon-btn-glass size-14 [&_svg]:size-5"
-                  onClick={() => void c.togglePause()}
-                  disabled={c.busy !== null}
-                  aria-label={c.isPaused ? t('resumeRecording') : t('pauseRecording')}
-                >
-                  {c.isPaused ? <Play /> : <Pause />}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top">{c.isPaused ? t('resumeRecording') : t('pauseRecording')}</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button variant="destructive" size="main" onClick={() => void c.stop()} disabled={c.busy !== null}>
-                  {c.busy === 'stop' ? <Spinner tone="inherit" /> : <Stop />}
-                  {t('stopRecording')}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top">
-                {t('stopRecording')} · {c.hotkey} {c.hotkeyScope}
-              </TooltipContent>
-            </Tooltip>
-          </div>
-        )}
+        {state === 'recording' && capsule}
 
         {state === 'finishing' && card && (
           <FinishCard
@@ -648,6 +647,21 @@ export function RecordDock() {
           />
         )}
       </div>
+
+      {ghost && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center px-4" aria-hidden>
+          <div className="shade-dock-out flex w-full max-w-full justify-center">
+            {ghost === 'capsule' ? (
+              capsule
+            ) : (
+              <span className="shade-record-button flex size-[104px] items-center justify-center rounded-full">
+                {/* Запись началась: кнопка уходит с тем же «Запускаю», что было на ней */}
+                {state === 'recording' ? <Spinner tone="inherit" /> : <RecordGlyph className="size-7" />}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Уходящий итог: тот же вид, плавно гаснет и опускается, пока на его месте проявляется кнопка записи */}
       {leaving && (

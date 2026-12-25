@@ -86,12 +86,12 @@ for (const [theme, tokens] of Object.entries(themes)) {
 
 // Настройки (components/settings/kit.tsx, чистка 04.12.2026): подписи, выключенные пункты, метки и
 // рамки выбранного на плитке страницы (--card) и на вложенной поверхности (--muted). Пороги: текст
-// подписи 14 px не ниже Lc 60, выключенный текст 45 (его и не должно быть видно как обычный),
+// подписи 14 px не ниже Lc 60, кружок выключенного пункта 45,
 // метка 12 px 500 не ниже 75, рамка выбранного 2 px и точка кружка 45, рамка невыбранного кружка 30.
 const SETTINGS_PAIRS = [
   ['muted-foreground', 'card', 60, 'подпись строки'],
   ['muted-foreground', 'muted', 60, 'невыбранная таблетка, подпись при наведении'],
-  ['text-off', 'card', 45, 'выключенный пункт'],
+  ['text-off', 'card', 45, 'кружок выключенного пункта'],
   ['badge-ink', 'badge', 75, 'метка «Рекомендуем»'],
   ['primary-edge', 'card', 45, 'рамка выбранной таблетки, кружок выбора'],
   ['control-edge', 'card', 30, 'рамка невыбранного кружка'],
@@ -110,12 +110,12 @@ for (const [theme, tokens] of Object.entries(themes)) {
     if (!ok) failed++;
     lines.push(`${ok ? 'ok  ' : 'FAIL'} ${theme.padEnd(5)} ${hex(tokens[fg])} на ${hex(tokens[bg])}  Lc ${lc.toFixed(1).padStart(5)} (от ${min})  ${what} --${fg} / --${bg}`);
   }
-  // Выключенный пункт тусклее подписи, иначе его не отличить от доступного
+  // Кружок выключенного пункта тусклее подписи, иначе его не отличить от доступного
   const off = Math.abs(apca(tokens['text-off'], tokens.card));
   const hint = Math.abs(apca(tokens['muted-foreground'], tokens.card));
   const dimmer = hint - off >= 10;
   if (!dimmer) failed++;
-  lines.push(`${dimmer ? 'ok  ' : 'FAIL'} ${theme.padEnd(5)} выключенный пункт тусклее подписи: Lc ${off.toFixed(1)} против ${hint.toFixed(1)} (разница от 10)`);
+  lines.push(`${dimmer ? 'ok  ' : 'FAIL'} ${theme.padEnd(5)} кружок выключенного пункта тусклее подписи: Lc ${off.toFixed(1)} против ${hint.toFixed(1)} (разница от 10)`);
 }
 
 // Знаки уведомлений (ui/notice.tsx): иконка 20 px на круге-подложке «тон текста на --glass-btn»

@@ -14,6 +14,7 @@ import {
   ArrowClockwise as PhArrowClockwise,
   ArrowCounterClockwise as PhArrowCounterClockwise,
   ArrowDown as PhArrowDown,
+  ArrowUp as PhArrowUp,
   ArrowUpRight as PhArrowUpRight,
   ClockCounterClockwise as PhClockCounterClockwise,
   Microphone as PhMicrophone,
@@ -101,6 +102,7 @@ function thickened(Base: Icon, name: string): Icon {
 export const ArrowClockwise = thickened(PhArrowClockwise, 'ArrowClockwise');
 export const ArrowCounterClockwise = thickened(PhArrowCounterClockwise, 'ArrowCounterClockwise');
 export const ArrowDown = thickened(PhArrowDown, 'ArrowDown');
+export const ArrowUp = thickened(PhArrowUp, 'ArrowUp');
 export const ArrowUpRight = thickened(PhArrowUpRight, 'ArrowUpRight');
 export const ClockCounterClockwise = thickened(PhClockCounterClockwise, 'ClockCounterClockwise');
 export const Microphone = thickened(PhMicrophone, 'Microphone');
@@ -135,6 +137,7 @@ export const LINE_FIXED = [
   'ArrowClockwise',
   'ArrowCounterClockwise',
   'ArrowDown',
+  'ArrowUp',
   'ArrowUpRight',
   'ClockCounterClockwise',
   'Microphone',

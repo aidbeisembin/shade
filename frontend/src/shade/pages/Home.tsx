@@ -747,7 +747,7 @@ function HomeView({ finish, onStart, blocker, onDismissBlocker, startError, reco
                 </h2>
                 {/* -ml-2: значки строк на одной линии с заголовком, фильтрами и заголовками групп */}
                 <ul className="-ml-2 grid grid-cols-1 gap-x-6 gap-y-1 @[1100px]:grid-cols-2">
-                  {group === 'today' && pending && <PendingRow stage={pending.stage} done={finish?.stage === 'saved'} />}
+                  {group === 'today' && pending && <PendingRow title={displayTitle(finish?.title ?? sessionStorage.getItem('last_recording_meeting_name')) || t('recording')} stage={pending.stage} done={finish?.stage === 'saved'} />}
                   {items.map((m) => (
                     <MeetingRow
                       key={m.id}

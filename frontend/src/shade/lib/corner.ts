@@ -1,20 +1,18 @@
-// Правый нижний угол: всё, что не про текущую запись (docs/ui/notifications.md, «Угол»).
+// Стопка над записью: всё, что не про текущую запись (docs/ui/notifications.md, «Стопка»).
 // Хранилище без React и DOM, чтобы правила проверялись тестом (corner.test.ts):
-//  - новая карточка снизу; видно не больше MAX_VISIBLE, старшие сворачиваются в стопку «+N»
-//    (раскладку считает stackView, рисует components/CornerStack.tsx);
+//  - новая карточка снизу; видна одна, последняя, остальные за кнопкой «Ещё N»; у записи своя
+//    карточка (cover) - из стопки не видна ни одна (stackView, рисует components/CornerStack.tsx);
 //  - однотипные склеиваются: show с тем же group добавляет payload в ту же карточку
 //    («2 встречи в корзине», «Восстановлено 2 встречи после сбоя») и запускает её срок заново;
 //  - тот же id заменяет карточку на месте (ожидание → итог, прогресс загрузки оригинала);
 //  - срок: по умолчанию итог 4 с, с действием 6 с (notice-timing.ts); null - без таймера;
+//  - срок идёт с момента, когда карточку увидели: пришедшая под карточкой записи ждёт своей очереди;
 //  - hold(причина, да/нет): пока есть хоть одна причина (указатель, фокус, свёрнутое окно),
 //    время стоит у всех карточек, потом идёт с остатка.
 // Часы подставляются (CornerClock), в тесте ручные.
 
 import type { ReactNode } from 'react';
 import { resultTimeout } from './notice-timing';
-
-/** Сколько карточек видно сразу; остальные в стопке «+N». */
-export const MAX_VISIBLE = 3;
 
 /** Значок карточки по смыслу (components/ui/notice.tsx, NoticeGlyph). */
 export type NoticeIconKind = 'done' | 'info' | 'problem' | 'progress' | 'recovery' | 'update';
@@ -70,6 +68,8 @@ interface Internal extends CornerEntry {
   remaining: number;
   startedAt: number | null;
   timer: unknown;
+  /** Карточку видели: до этого срок не идёт. */
+  seen: boolean;
   onDismiss?: () => void;
 }
 
@@ -85,9 +85,9 @@ const realClock: CornerClock = {
   clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 };
 
-/** Раскладка стека: сколько карточек показать и сколько свёрнуто в «+N». */
-export function stackView(count: number, expanded: boolean): { shown: number; hidden: number } {
-  const shown = expanded ? count : Math.min(count, MAX_VISIBLE);
+/** Сколько карточек показать и сколько спрятано за «Ещё N». covered: у записи своя карточка. */
+export function stackView(count: number, { expanded = false, covered = false }: { expanded?: boolean; covered?: boolean }): { shown: number; hidden: number } {
+  const shown = expanded ? count : covered ? 0 : Math.min(count, 1);
   return { shown, hidden: count - shown };
 }
 
@@ -98,6 +98,8 @@ export class CornerStore {
   private snapshot: CornerEntry[] = [];
   private holds = new Set<string>();
   private listeners = new Set<() => void>();
+  private isCovered = false;
+  private isExpanded = false;
 
   constructor(private clock: CornerClock = realClock) {}
 
@@ -108,6 +110,14 @@ export class CornerStore {
 
   /** Снимок: старшие сверху, новая последней. Тот же массив, пока ничего не изменилось. */
   getSnapshot = (): CornerEntry[] => this.snapshot;
+
+  get covered(): boolean {
+    return this.isCovered;
+  }
+
+  get expanded(): boolean {
+    return this.isExpanded;
+  }
 
   get held(): boolean {
     return this.holds.size > 0;
@@ -129,6 +139,7 @@ export class CornerStore {
       // Склеенная встаёт новой (вниз): это последнее событие
       if (byGroup) this.items = [...this.items.filter((e) => e !== prev), prev];
       this.start(prev);
+      this.reveal();
       this.emit();
       return prev.id;
     }
@@ -145,12 +156,13 @@ export class CornerStore {
       remaining: 0,
       startedAt: null,
       timer: null,
+      seen: false,
       onDismiss: opts.onDismiss,
     };
     entry.timeout = this.timeoutOf(entry);
     entry.remaining = entry.timeout ?? 0;
     this.items = [...this.items, entry];
-    this.start(entry);
+    this.reveal();
     this.emit();
     return entry.id;
   }
@@ -161,12 +173,30 @@ export class CornerStore {
     if (gone.length === 0) return;
     gone.forEach((e) => this.stop(e));
     this.items = this.items.filter((e) => !gone.includes(e));
+    this.reveal();
     this.emit();
     gone.forEach((e) => e.onDismiss?.());
   }
 
   has(id: string): boolean {
     return this.items.some((e) => e.id === id);
+  }
+
+  /** У записи появилась (ушла) своя карточка: она главнее, стопка целиком за «Ещё N». */
+  cover(on: boolean) {
+    if (this.isCovered === on) return;
+    this.isCovered = on;
+    this.reveal();
+    this.emit();
+  }
+
+  /** Человек раскрыл или свернул стопку; пока раскрыта, время стоит. */
+  expand(on: boolean) {
+    if (this.isExpanded === on) return;
+    this.isExpanded = on;
+    this.reveal();
+    this.hold('expanded', on);
+    this.emit();
   }
 
   /** Остановить или пустить время у всех карточек (указатель, фокус, свёрнутое окно). */
@@ -183,6 +213,8 @@ export class CornerStore {
     this.items.forEach((e) => this.stop(e));
     this.items = [];
     this.holds.clear();
+    this.isCovered = false;
+    this.isExpanded = false;
     this.emit();
   }
 
@@ -194,8 +226,17 @@ export class CornerStore {
     return resultTimeout(Boolean(e.view.action));
   }
 
+  /** Видимые сейчас карточки считаются увиденными: их срок пошёл. */
+  private reveal() {
+    const { shown } = stackView(this.items.length, { expanded: this.isExpanded, covered: this.isCovered });
+    for (const e of shown > 0 ? this.items.slice(-shown) : []) {
+      e.seen = true;
+      this.start(e);
+    }
+  }
+
   private start(e: Internal) {
-    if (e.timeout === null || this.held || e.startedAt !== null) return;
+    if (e.timeout === null || !e.seen || this.held || e.startedAt !== null) return;
     e.startedAt = this.clock.now();
     e.timer = this.clock.setTimeout(() => this.dismiss(e.id), e.remaining);
   }
@@ -214,5 +255,5 @@ export class CornerStore {
   }
 }
 
-/** Один угол на приложение. */
+/** Одна стопка на приложение. */
 export const corner = new CornerStore();

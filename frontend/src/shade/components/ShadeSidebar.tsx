@@ -15,6 +15,7 @@ import { GearSix } from '@phosphor-icons/react';
 import { ThemeSwitcher } from './ThemeSwitcher';
 import { BRAND_MARK_SRC } from './BrandMark';
 import { PrivacyChip } from './PrivacyChip';
+import { UpdateButton } from './UpdateNotice';
 import { Skeleton } from './ui/skeleton';
 import { markTitlebarOverlay } from '@/shade/lib/window-theme';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shade/components/ui/tooltip';
@@ -111,6 +112,7 @@ export function ShadeSidebar() {
   useLang();
   const pathname = usePathname() ?? '/';
   const { privacy, loading: privacyLoading } = usePrivacy();
+  const { isRecording } = useRecordingState();
   // Страховка к скрипту в <head> (theme.ts): класс полосы окна macOS (WindowBar)
   useEffect(() => markTitlebarOverlay(), []);
 
@@ -119,8 +121,9 @@ export function ShadeSidebar() {
       <nav className="flex flex-1 flex-col items-center gap-2" aria-label={t('navMain')}>
         <BrandLink />
         <RecordingLink pathname={pathname} />
-        {/* Настройки внизу, над приватностью */}
-        <div className="mt-auto">
+        {/* Внизу: значок обновления (когда оно есть) и настройки, над приватностью */}
+        <div className="mt-auto flex flex-col items-center gap-2">
+          <UpdateButton isRecording={isRecording} />
           {/* useSearchParams в статической выгрузке требует границу Suspense */}
           <Suspense fallback={<NavLink item={SETTINGS} pathname={pathname} />}>
             <SettingsNav pathname={pathname} />

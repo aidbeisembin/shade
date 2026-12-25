@@ -156,8 +156,8 @@ export function RecordingView({ isPaused, duration, live, onBack, onStop }: Reco
   // их не перепечатываем; всё, что пришло после, печатается, включая первую
   const [settledIds] = useState(() => new Set(segments.map((x) => x.id)));
 
-  // Шапка: «Назад» к списку (запись идёт дальше), большое название прокручивается с
-  // лентой, в полосе остаётся короткое. Состояние записи, таймер, уровень речи, пауза и
+  // Шапка: «Назад» к списку (запись идёт дальше) и название в одной строке: место на первом экране
+  // нужно тексту встречи. Состояние записи, таймер, уровень речи, пауза и
   // «Остановить» только в капсуле записи (RecordDock).
   const title = meetingTitle ? displayTitle(meetingTitle) : t('recording');
   // Свечение голоса за капсулой: живое на записи, тонкая линия на паузе, уходит после «Остановить»
@@ -171,7 +171,7 @@ export function RecordingView({ isPaused, duration, live, onBack, onStop }: Reco
       layout="bento"
       leading={<BackButton label={t('backFromRecording')} onClick={onBack} />}
       title={title}
-      hero={<h1 className="truncate text-[36px] font-bold leading-10 tracking-tight">{title}</h1>}
+      titleAlways
     >
       {/* Уведомления одной плиткой: «Похоже, встреча закончилась», напоминание об участниках, ошибки */}
       <ConsentTile>
@@ -204,14 +204,11 @@ export function RecordingView({ isPaused, duration, live, onBack, onStop }: Reco
         <VoiceGlow mode={glow} />
         <h2 className="mb-4 text-[22px] font-bold leading-7 tracking-tight">{t('transcript')}</h2>
         {segments.length === 0 ? (
-          // Ждём речь: по центру плитки мягкая иллюстрация (та же волна записи, что в карточке
-          // после «Остановить», крупнее, на вложенной поверхности) и одна строка. Логотип не
-          // повторяем. Запас под капсулу и свечение даёт сама плитка (--glow-h)
-          <div className="flex min-h-[228px] flex-1 flex-col items-center justify-center gap-3" role="status">
-            <span className="flex size-16 items-center justify-center rounded-full bg-muted text-muted-foreground" aria-hidden>
-              <span className="scale-[1.6]">
-                <FinishGlyph stage="transcribing" />
-              </span>
+          // Ждём речь: первой строкой, на месте будущей первой реплики. По центру плитки она
+          // пряталась под капсулой в окне 1100 x 700
+          <div className="flex items-center gap-3" role="status">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground" aria-hidden>
+              <FinishGlyph stage="transcribing" />
             </span>
             <p className="shade-fg-text text-[15px] font-semibold">{t(hearing ? 'hearingSpeech' : 'waitingSpeech')}</p>
           </div>
