@@ -1,6 +1,6 @@
 // Тесты форматов по языку (Intl): bun test src/shade (pnpm test).
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { dateGroup, displayTitle, displayTitleBrief, formatDateTime, formatDuration, formatFileSize, formatNumber, formatOffset, formatShortDate, formatTime, formatVolume, isAutoTitle, quotedName } from './format';
+import { autoTitleStart, dateGroup, displayTitle, displayTitleBrief, formatDateTime, formatDuration, formatFileSize, formatNumber, formatOffset, formatShortDate, formatTime, formatVolume, isAutoTitle, quotedName } from './format';
 import { resetLangForTests, setLang } from './lang';
 
 const g = globalThis as unknown as Record<string, unknown>;
@@ -153,4 +153,9 @@ describe('название в кавычках: вложенные не двоя
     expect(quotedName("Anna's plan")).toBe("«Anna's plan»");
     expect(quotedName('Бюджет $1 и $&')).toBe('«Бюджет $1 и $&»');
   });
+});
+
+test('autoTitleStart: начало записи из автоматического названия, остальное null', () => {
+  expect(autoTitleStart('Meeting 25_12_26_17_06_41')).toEqual(new Date(2026, 11, 25, 17, 6, 41));
+  for (const x of ['Релиз 25 декабря', '', null, undefined]) expect(autoTitleStart(x)).toBeNull();
 });
