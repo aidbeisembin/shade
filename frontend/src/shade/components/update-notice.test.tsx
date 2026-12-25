@@ -69,7 +69,7 @@ test('готово: значок есть, карточка сама не выс
   expect(corner.getSnapshot()).toHaveLength(0);
   act(() => r.root.findByType('button').props.onClick());
   expect(corner.getSnapshot().map((e) => [e.id, e.timeout])).toEqual([['update', null]]);
-  expect(JSON.stringify(card().toJSON())).toContain('Обновление 0.5.0-beta.7');
+  expect(JSON.stringify(card().toJSON())).toContain('Вышло обновление');
 });
 
 test('крестик закрывает карточку, значок остаётся', () => {

@@ -76,7 +76,7 @@ export function UpdateButton({ isRecording }: { isRecording: boolean }) {
   const shown = useShownUpdate();
   if (!shown || isRecording) return null;
   const installing = shown.kind === 'installing';
-  const label = t(installing ? 'updateInstalling' : shown.kind === 'failed' ? 'updateFailed' : 'updateOpen');
+  const label = t(installing ? 'updateInstalling' : shown.kind === 'failed' ? 'updateFailed' : 'updateAvailable');
   return (
     <Tooltip>
       <TooltipTrigger asChild>

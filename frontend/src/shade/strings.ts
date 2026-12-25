@@ -719,8 +719,7 @@ export const ru = {
   betaChat: 'Обсудить в чате беты',
 
   // Обновления (components/UpdateCard, lib/updates.ts, docs/release.md)
-  updateOpen: 'Вышло обновление',
-  updateAvailable: 'Обновление {version}',
+  updateAvailable: 'Вышло обновление',
   updateHint: 'Встречи и настройки останутся',
   updateWhatsNew: 'Что нового',
   updateAction: 'Обновить',
@@ -1419,8 +1418,7 @@ export const en: Mirror<RuDict> = {
   statsHint: 'Only the facts: launch, recording start and model, summary ready, summary error kind, Shade and macOS version. No audio, text or meeting titles',
   betaChat: 'Discuss in the beta chat',
 
-  updateOpen: 'Update available',
-  updateAvailable: 'Update {version}',
+  updateAvailable: 'Update available',
   updateHint: 'Meetings and settings stay',
   updateWhatsNew: 'What’s new',
   updateAction: 'Update',
