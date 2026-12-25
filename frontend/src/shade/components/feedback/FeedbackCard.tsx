@@ -163,14 +163,14 @@ export function FeedbackCard({ onDone, initial }: { onDone: () => void; initial?
                         }}
                       />
                     )}
-                    <CloseButton label={t('close')} onClick={() => dispatch({ type: 'close' })} className="static size-10 translate-y-0" />
+                    <CloseButton label={t('close')} onClick={() => dispatch({ type: 'close' })} className="static size-9 translate-y-0" />
                   </>
                 }
               />
             </div>
           ) : (
             <div className="flex min-w-0 flex-col">
-              <RollText as="h2" id={titleId} text={t(titleKey)} className="h-5 text-[15px] font-semibold leading-5" />
+              <RollText as="h2" id={titleId} text={t(titleKey)} className="h-5 text-[15px] font-medium leading-5" />
 
               {!inForm && (
                 <StarRating

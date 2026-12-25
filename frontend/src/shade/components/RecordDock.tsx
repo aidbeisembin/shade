@@ -469,7 +469,7 @@ export function RecordDock() {
             className="flex h-14 shrink-0 items-center gap-2 rounded-full pl-3 pr-4 transition-colors hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <ActivityDot pulse={live.vadSegments + live.textSegments} paused={c.isPaused} />
-            <span className="tabular text-2xl font-bold tracking-tight">{formatTimer(c.duration)}</span>
+            <span className="tabular text-xl font-semibold tracking-tight">{formatTimer(c.duration)}</span>
           </button>
         </TooltipTrigger>
         <TooltipContent side="top">{c.isPaused ? t('paused') : t('openRecording')}</TooltipContent>

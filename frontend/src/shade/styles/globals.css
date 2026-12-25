@@ -254,7 +254,7 @@
 /* Ширину читают карточки: уже 500 px действие уходит под текст (ниже) */
 .shade-corner-list {
   container: shade-corner / inline-size;
-  width: var(--shade-toast-w, min(560px, calc(100vw - 32px)));
+  width: var(--shade-toast-w, min(520px, calc(100vw - 32px)));
 }
 
 /* Раскрытый столбик выше окна прокручивается. Поля под тень (она выходит на 40 px) тем же внешним

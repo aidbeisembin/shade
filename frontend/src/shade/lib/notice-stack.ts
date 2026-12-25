@@ -18,13 +18,13 @@ import { useEffect, useLayoutEffect, type RefObject } from 'react';
 export const STACK_GAP = 8;
 
 /** Ширина уведомлений и капсулы записи, px. Класс NOTICE_W ниже повторяет это число для Tailwind. */
-export const NOTICE_WIDTH = 560;
-export const NOTICE_W = 'w-[560px] max-w-full';
+export const NOTICE_WIDTH = 520;
+export const NOTICE_W = 'w-[520px] max-w-full';
 
 /** Поле от края колонки, как поле дока (px-4). */
 export const NOTICE_EDGE = 16;
 
-/** Ширина карточки в колонке: 560 px, а в узком окне вся колонка без полей. */
+/** Ширина карточки в колонке: 520 px, а в узком окне вся колонка без полей. */
 export function noticeWidth(columnWidth: number): number {
   return Math.max(0, Math.min(NOTICE_WIDTH, columnWidth - 2 * NOTICE_EDGE));
 }

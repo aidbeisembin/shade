@@ -54,7 +54,7 @@ export function UpdateCard({ phase, onUpdate, onClose }: { phase: ShownUpdate; o
               type="button"
               data-whats-new
               onClick={() => openWhatsNew(phase.version)}
-              className={cn('shrink-0', SHADE_LINK)}
+              className={cn('shrink-0', SHADE_LINK, 'font-normal')}
             >
               {t('updateWhatsNew')}
             </button>

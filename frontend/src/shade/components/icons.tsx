@@ -14,7 +14,6 @@ import {
   ArrowClockwise as PhArrowClockwise,
   ArrowCounterClockwise as PhArrowCounterClockwise,
   ArrowDown as PhArrowDown,
-  ArrowUp as PhArrowUp,
   ArrowUpRight as PhArrowUpRight,
   ClockCounterClockwise as PhClockCounterClockwise,
   Microphone as PhMicrophone,
@@ -78,6 +77,27 @@ export function InfoIcon(props: LineProps) {
   );
 }
 
+/** Обновление: две стрелки по кругу. Рисунок Phosphor ArrowsClockwise, линией. */
+export function UpdateIcon(props: LineProps) {
+  return lineSvg(<path d="M176 100h48V52M65.8 65.8a88 88 0 0 1 124.4 0L224 100M80 156H32v48M190.2 190.2a88 88 0 0 1-124.4 0L32 156" />, props);
+}
+
+/** Проблема: треугольник с восклицательным знаком, линией. */
+export function WarningIcon(props: LineProps) {
+  return lineSvg(
+    <>
+      <path d="M142.4 40.2l87.5 151.9c6.3 11-1.7 24.7-14.4 24.7H40.5c-12.7 0-20.7-13.7-14.4-24.7l87.5-151.9c6.3-11 22.5-11 28.8 0ZM128 144v-40" />
+      <circle cx="128" cy="180" r="12" fill="currentColor" stroke="none" />
+    </>,
+    props,
+  );
+}
+
+/** Восстановлено: часы со стрелкой назад, линией. */
+export function RecoveryIcon(props: LineProps) {
+  return lineSvg(<path d="M128 80v48l40 24M72 104H32V64M67.6 192a88 88 0 1 0-1.8-126.2L32 104" />, props);
+}
+
 /** Три точки «Ещё». У Phosphor залитая DotsThree нарисована на плашке (запрещено), здесь только точки:
  *  диаметр 40/256 (3,1 px при 20 px), промежуток 32/256. */
 export function DotsThreeIcon(props: SVGProps<SVGSVGElement>) {
@@ -102,7 +122,6 @@ function thickened(Base: Icon, name: string): Icon {
 export const ArrowClockwise = thickened(PhArrowClockwise, 'ArrowClockwise');
 export const ArrowCounterClockwise = thickened(PhArrowCounterClockwise, 'ArrowCounterClockwise');
 export const ArrowDown = thickened(PhArrowDown, 'ArrowDown');
-export const ArrowUp = thickened(PhArrowUp, 'ArrowUp');
 export const ArrowUpRight = thickened(PhArrowUpRight, 'ArrowUpRight');
 export const ClockCounterClockwise = thickened(PhClockCounterClockwise, 'ClockCounterClockwise');
 export const Microphone = thickened(PhMicrophone, 'Microphone');
@@ -137,7 +156,6 @@ export const LINE_FIXED = [
   'ArrowClockwise',
   'ArrowCounterClockwise',
   'ArrowDown',
-  'ArrowUp',
   'ArrowUpRight',
   'ClockCounterClockwise',
   'Microphone',

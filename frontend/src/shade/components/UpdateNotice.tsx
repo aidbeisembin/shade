@@ -1,4 +1,4 @@
-// Обновление Shade: лаймовый значок в боковой колонке, пока новая версия ждёт, и карточка в стопке
+// Обновление Shade: светло-лаймовый значок в боковой колонке, пока новая версия ждёт, и карточка в стопке
 // уведомлений по нажатию (решение владельца 25.12.2026; раньше карточка вставала сверху и закрывала
 // заголовок страницы). Во время записи нет ни значка, ни карточки. Когда версия готова и что делает
 // «Обновить»: lib/updates.ts. Значок остаётся и после крестика: крестик закрывает только карточку.
@@ -9,7 +9,8 @@ import { usePathname } from 'next/navigation';
 import { UpdateCard, isShownUpdate, type ShownUpdate } from '@/shade/components/UpdateCard';
 import { Spinner } from '@/shade/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shade/components/ui/tooltip';
-import { ArrowUp } from '@/shade/components/icons';
+import { UpdateIcon } from '@/shade/components/icons';
+import { NOTICE_LINE } from '@/shade/components/ui/notice';
 import { corner } from '@/shade/lib/corner';
 import { useLang } from '@/shade/lib/lang';
 import { shadeToast } from '@/shade/lib/toasts';
@@ -69,7 +70,7 @@ export function useUpdateFlow(isRecording: boolean): void {
   }, [updates]);
 }
 
-/** Значок в боковой колонке: лаймовый круг со стрелкой, во время установки крутилка. */
+/** Значок в боковой колонке: светло-лаймовый круг с тем же знаком, что в карточке; во время установки крутилка. */
 export function UpdateButton({ isRecording }: { isRecording: boolean }) {
   useLang();
   const shown = useShownUpdate();
@@ -84,9 +85,9 @@ export function UpdateButton({ isRecording }: { isRecording: boolean }) {
           onClick={openUpdateCard}
           aria-label={label}
           data-shade-update-button={shown.kind}
-          className="shade-update-in flex size-10 items-center justify-center rounded-full bg-primary text-primary-foreground transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card active:scale-95"
+          className="shade-update-in flex size-10 items-center justify-center rounded-full bg-[hsl(var(--badge))] text-[hsl(var(--badge-ink))] transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card active:scale-95"
         >
-          {installing ? <Spinner tone="inherit" /> : <ArrowUp className="size-5" aria-hidden />}
+          {installing ? <Spinner tone="inherit" /> : <UpdateIcon line={NOTICE_LINE} className="size-5" />}
         </button>
       </TooltipTrigger>
       <TooltipContent side="right">{label}</TooltipContent>

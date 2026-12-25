@@ -3,9 +3,9 @@ import { describe, expect, test } from 'bun:test';
 import { NOTICE_WIDTH, noticeWidth, STACK_GAP, stackLift } from './notice-stack';
 
 describe('noticeWidth: одна ширина у карточек и капсулы записи', () => {
-  test('обычное и широкое окно: 560 px', () => {
-    expect(NOTICE_WIDTH).toBe(560);
-    for (const column of [1004, 1400, 592]) expect(noticeWidth(column)).toBe(560);
+  test('обычное и широкое окно: 520 px', () => {
+    expect(NOTICE_WIDTH).toBe(520);
+    for (const column of [1004, 1400, 552]) expect(noticeWidth(column)).toBe(520);
   });
   test('минимальное окно 640 (колонка 544): вся колонка минус поля по 16 px', () => {
     expect(noticeWidth(544)).toBe(512);

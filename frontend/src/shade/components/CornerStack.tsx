@@ -171,7 +171,7 @@ export function CornerStack() {
           <div>
             <button
               type="button"
-              className="shade-glass shade-glass-dense pointer-events-auto relative flex h-9 items-center rounded-full px-4 text-sm font-medium tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="shade-glass shade-glass-dense pointer-events-auto relative flex h-8 items-center rounded-full px-3.5 text-[13px] font-medium tabular-nums text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               aria-label={expanded ? t('collapse') : tp('cornerMore', rest)}
               aria-expanded={expanded}
               disabled={rest === 0}
