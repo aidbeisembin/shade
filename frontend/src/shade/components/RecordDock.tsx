@@ -180,7 +180,7 @@ interface CardView {
 function RecordButton() {
   useLang();
   const c0 = useRecordingControls();
-  // Разработка: ?watch=starting показывает «Запускаю…» без записи
+  // Разработка: ?watch=starting показывает кнопку на старте без записи
   const [previewStarting, setPreviewStarting] = useState(false);
   useEffect(() => setPreviewStarting(previewWatch(new URLSearchParams(window.location.search)) === 'starting'), []);
   const c = previewStarting ? { ...c0, isStarting: true } : c0;
@@ -221,13 +221,14 @@ function RecordButton() {
             aria-label={t('startRecording')}
             aria-keyshortcuts="Meta+Shift+R Control+Shift+R"
             data-shade-record={c.isStarting ? 'starting' : 'idle'}
-            className="shade-record-button relative flex size-full flex-col items-center justify-center gap-1.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background active:scale-95 disabled:opacity-80"
+            className="shade-record-button relative flex size-full items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background active:scale-95 disabled:opacity-80"
           >
             {c.isStarting ? (
-              // Ответ на нажатие сразу: подпись стоит с первого кадра и до начала записи
+              // Ответ на нажатие сразу, с первого кадра и до начала записи: одна крутилка, без подписи
+              // (решение владельца 25.12.2026); словами только для диктора
               <>
-                <Spinner tone="inherit" />
-                <span className="text-xs font-semibold leading-none" role="status">
+                <Spinner tone="inherit" className="size-6" />
+                <span className="sr-only" role="status">
                   {t('starting')}
                 </span>
               </>
@@ -655,8 +656,8 @@ export function RecordDock() {
               capsule
             ) : (
               <span className="shade-record-button flex size-[104px] items-center justify-center rounded-full">
-                {/* Запись началась: кнопка уходит с тем же «Запускаю», что было на ней */}
-                {state === 'recording' ? <Spinner tone="inherit" /> : <RecordGlyph className="size-7" />}
+                {/* Запись началась: кнопка уходит с той же крутилкой, что была на ней */}
+                {state === 'recording' ? <Spinner tone="inherit" className="size-6" /> : <RecordGlyph className="size-7" />}
               </span>
             )}
           </div>

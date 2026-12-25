@@ -63,12 +63,12 @@ export function StatusThumb({ kind }: { kind: MeetingStatus }) {
 
 /**
  * Встреча, которая ещё обрабатывается после «Остановить»: первой строкой списка, в
- * миниатюре спиннер, под названием время и шаг. Та же геометрия, что у MeetingRow, без
+ * миниатюре спиннер, под названием время. Шаг словами говорит карточка внизу (FinishCard), здесь он был бы повтором. Та же геометрия, что у MeetingRow, без
  * действий и без перехода: встречи в базе ещё нет. Когда сохранится, на её месте
  * встанет обычная строка (Home.tsx). Название сразу то, с которым она сохранится (дата и время):
  * полоса пикселей обещала бы, что его сейчас придумают, а придумывают его вместе с итогами.
  */
-export function PendingRow({ title, stage, done = false }: { title: string; stage: string; done?: boolean }) {
+export function PendingRow({ title, done = false }: { title: string; done?: boolean }) {
   useLang();
   const now = formatTime(new Date());
   return (
@@ -79,9 +79,8 @@ export function PendingRow({ title, stage, done = false }: { title: string; stag
         <span className="block truncate text-base font-medium">
           {title}
         </span>
-        <span className="mt-0.5 block truncate text-sm text-muted-foreground" role="status">
-          <span className="sr-only">, </span>
-          {[now, stage].filter(Boolean).join(' · ')}
+        <span className="mt-0.5 block truncate text-sm text-muted-foreground">
+          {now}
         </span>
       </span>
     </li>
