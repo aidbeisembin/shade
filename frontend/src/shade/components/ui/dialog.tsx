@@ -36,7 +36,7 @@ const DialogContent = React.forwardRef<
         event.preventDefault();
         local.current?.focus({ preventScroll: true });
       }}
-      // data-shade: окно Shade, мост для оригинальных компонентов его не трогает
+      // data-shade: по нему globals.css правит переносы строк в окнах и меню вне .shade-app
       data-shade=""
       className={cn(
         // По центру через inset и m-auto, а не translate: появление анимирует transform

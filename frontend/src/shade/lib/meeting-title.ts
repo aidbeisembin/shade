@@ -8,6 +8,7 @@
 // дата), а причина идёт в журнал. Подбирать «почти подходящее» не пытаемся.
 
 import {
+  DATE_WORD_RE,
   DEFAULT_TITLE_RE,
   FUNCTION_WORDS,
   GENERIC_STEMS,
@@ -98,8 +99,8 @@ export function summaryExcerpt(summary: string | null | undefined, maxChars = PR
   return text.slice(0, cut > 0 ? cut : maxChars).trim();
 }
 
-/** Запрос на языке итогов: требования к названию, начало итогов и фрагменты расшифровки. */
-export function buildTitlePrompt(sample: string, lang: TitleLang, summary = ''): TitlePrompt {
+/** Запрос на языке итогов: требования к названию, начало итогов и фрагменты расшифровки. again: вторая попытка. */
+export function buildTitlePrompt(sample: string, lang: TitleLang, summary = '', again = false): TitlePrompt {
   const p = PROMPTS[lang];
   const brief = summary.trim();
   return {
@@ -113,6 +114,7 @@ export function buildTitlePrompt(sample: string, lang: TitleLang, summary = ''):
       sample.trim(),
       '>>>',
       '',
+      ...(again ? [p.retry] : []),
       p.answerLabel,
     ].join('\n'),
   };
@@ -120,7 +122,7 @@ export function buildTitlePrompt(sample: string, lang: TitleLang, summary = ''):
 
 // --- ответ модели ------------------------------------------------------------------
 
-export type TitleReject = 'empty' | 'multiline' | 'refusal' | 'too-short' | 'too-long' | 'genre' | 'generic' | 'wrong-language' | 'money';
+export type TitleReject = 'empty' | 'multiline' | 'refusal' | 'too-short' | 'too-long' | 'genre' | 'generic' | 'wrong-language' | 'money' | 'date';
 
 export type TitleCheck = { ok: true; title: string } | { ok: false; reason: TitleReject };
 
@@ -146,6 +148,16 @@ export function isGenericTitle(title: string, lang: TitleLang): boolean {
   return words.every((w) => functional.includes(w) || stems.some((s) => w.startsWith(s)));
 }
 
+/**
+ * Название говорит только, когда была встреча: «25 декабря 2026», «Дата встречи 25 декабря», «Запись от
+ * 25 декабря». Дата внутри названия по сути («Релиз 25 декабря») сюда не попадает: там есть своё слово.
+ */
+export function isDateTitle(title: string | null | undefined): boolean {
+  const words = (title ?? '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (!words.some((w) => DATE_WORD_RE.test(w))) return false;
+  return words.every((w) => DATE_WORD_RE.test(w) || isGenericTitle(w, 'ru') || isGenericTitle(w, 'en'));
+}
+
 /** Название на языке встречи: русское с хотя бы одним русским словом, английское без кириллицы. */
 function inLanguage(title: string, lang: TitleLang): boolean {
   const cyr = count(title, CYRILLIC);
@@ -159,7 +171,7 @@ function inLanguage(title: string, lang: TitleLang): boolean {
  * Порядок: размышления <think> убираются; больше одной непустой строки - отказ; метки, разметка,
  * кавычки и точка в конце убираются; хвостовые предлоги тоже; заглавная буква. Отказ: пусто,
  * «не могу», меньше 3 или больше 6 слов, длиннее 48 знаков, начинается с «Встреча», «Созвон»,
- * «Обсуждение», общее, не на языке итогов, с суммой денег. Имена людей по ответу не распознать:
+ * «Обсуждение», только дата, общее, не на языке итогов, с суммой денег. Имена людей по ответу не распознать:
  * их держит запрос.
  */
 export function checkTitleAnswer(raw: string | null | undefined, lang: TitleLang): TitleCheck {
@@ -192,6 +204,7 @@ export function checkTitleAnswer(raw: string | null | undefined, lang: TitleLang
 
   if (wordCount > MAX_TITLE_WORDS_IN_NAME || title.length > MAX_TITLE_CHARS) return { ok: false, reason: 'too-long' };
   if (wordCount < MIN_TITLE_WORDS_IN_NAME) return { ok: false, reason: 'too-short' };
+  if (isDateTitle(title)) return { ok: false, reason: 'date' };
   if (LEADING_GENRE_RE.test(title)) return { ok: false, reason: 'genre' };
   if (isGenericTitle(title, lang)) return { ok: false, reason: 'generic' };
   if (!inLanguage(title, lang)) return { ok: false, reason: 'wrong-language' };
@@ -212,9 +225,10 @@ export type Ineligible = 'not-default' | 'no-summary';
  * Автоматике положено только название по умолчанию (дата) у встречи с готовыми итогами
  * (задача 10.12.2026: название приходит вместе с итогами; итогов нет - остаётся дата).
  * Название по содержанию («Обновить итоги», второй проход) не перезаписывается: оно уже не дата.
+ * «25 декабря 2026» от модели (до 25.12.2026 проходило) - тоже дата. Своё название человека бережёт пометка manual.
  */
 export function ineligibleReason(f: TitleFacts): Ineligible | null {
-  if (!isDefaultTitle(f.title)) return 'not-default';
+  if (!isDefaultTitle(f.title) && !isDateTitle(f.title)) return 'not-default';
   if (!(f.summary ?? '').trim()) return 'no-summary';
   return null;
 }

@@ -682,8 +682,7 @@ html body[data-scroll-locked] {
   }
 }
 
-/* Вложенный уровень: внутри плитки компоненты оригинала (мост настроек) и
-   свои блоки берут bg-card как «вложенную» поверхность, а bg-muted как
+/* Вложенный уровень: внутри плитки блоки берут bg-card как «вложенную» поверхность, а bg-muted как
    наведение на ней. Плитка сама остаётся --card. */
 .shade-nest {
   --card: var(--nest-card);
@@ -1030,24 +1029,6 @@ html body[data-scroll-locked] {
 .shade-app a,
 .shade-app img {
   -webkit-user-drag: none;
-}
-
-/* Переключатели оригинала (36×20 с тенью и рамкой) в мосте приводятся к
-   переключателю Shade: 44×24, без тени, бегунок 20 px со сдвигом 20 px */
-.shade-legacy [role='switch'] {
-  width: 44px;
-  height: 24px;
-  padding: 2px;
-  border-width: 0;
-  box-shadow: none;
-}
-.shade-legacy [role='switch'] > span {
-  width: 20px;
-  height: 20px;
-  box-shadow: none;
-}
-.shade-legacy [role='switch'][data-state='checked'] > span {
-  transform: translateX(20px);
 }
 
 /* Стекло в духе Liquid Glass (macOS 26): полупрозрачный тон, сильное размытие
