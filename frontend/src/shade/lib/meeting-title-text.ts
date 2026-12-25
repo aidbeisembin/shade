@@ -24,6 +24,8 @@ export interface TitlePromptText {
   /** Подпись перед расшифровкой и после неё. */
   transcriptLabel: string;
   answerLabel: string;
+  /** Вторая попытка: первый ответ не подошёл (дата, жанр, одно слово, слишком длинно). */
+  retry: string;
 }
 
 export const PROMPTS: Record<TitleLang, TitlePromptText> = {
@@ -36,12 +38,14 @@ export const PROMPTS: Record<TitleLang, TitlePromptText> = {
       '- назови суть разговора, а не жанр; не начинай со слов «Встреча», «Созвон», «Обсуждение»;',
       '- без кавычек, без точки в конце, с заглавной буквы;',
       '- не называй людей по именам и не пиши суммы и цифры денег;',
+      '- не пиши дату, день недели и время встречи: они уже есть рядом с названием;',
       '- ответ: только название, одной строкой.',
       'Образец формы (не копируй): Сроки релиза мобильного приложения',
     ],
     summaryLabel: 'Итоги встречи:',
     transcriptLabel: 'Расшифровка (фрагменты):',
     answerLabel: 'Название:',
+    retry: 'Прошлый ответ не подошёл. Назови главную тему разговора: от 2 до 6 слов, без даты, без слов «Встреча», «Созвон», «Обсуждение».',
   },
   en: {
     system: 'You write short titles for recordings of work conversations. Reply with the title only, one line, no explanations.',
@@ -52,12 +56,14 @@ export const PROMPTS: Record<TitleLang, TitlePromptText> = {
       '- name what the conversation was about, not the genre; do not start with "Meeting", "Call" or "Discussion";',
       '- no quotation marks, no full stop at the end, start with a capital letter;',
       '- do not use people\'s names and do not write sums or amounts of money;',
+      '- do not write the date, weekday or time of the meeting: they are shown next to the title;',
       '- reply with the title only, one line.',
       'Example of the form (do not copy it): Mobile app release dates',
     ],
     summaryLabel: 'Meeting summary:',
     transcriptLabel: 'Transcript (excerpts):',
     answerLabel: 'Title:',
+    retry: 'The previous answer did not fit. Name the main topic of the conversation: 2 to 6 words, no date, no "Meeting", "Call" or "Discussion".',
   },
 };
 
@@ -79,6 +85,13 @@ export const DEFAULT_TITLE_RE = new RegExp(
   String.raw`^(?:meeting[ _]\d{2}_\d{2}_\d{2}_\d{2}_\d{2}_\d{2}|(?:встреча|meeting),?(?:\s+(?:от|on|of))?\s+${DATE}(?:,?\s+\d{4})?(?:,?\s+(?:в\s+|at\s+)?${CLOCK})?)$`,
   'iu',
 );
+
+/**
+ * Слова, из которых состоит дата: месяц в любом падеже, день недели, «дата», «год», «утро», порядковое
+ * окончание. Название только из них и цифр говорит, когда была встреча, а не о чём (isDateTitle).
+ */
+export const DATE_WORD_RE =
+  /^(?:январ\p{L}*|феврал\p{L}*|март[а-я]?|апрел\p{L}*|ма[йяею]|июн[а-я]?|июл[а-я]?|август[а-я]?|сентябр\p{L}*|октябр\p{L}*|ноябр\p{L}*|декабр\p{L}*|янв|фев|мар|апр|авг|сент?|окт|нояб?|дек|понедельник\p{L}*|вторник\p{L}*|сред[ауы]|четверг\p{L}*|пятниц\p{L}*|суббот\p{L}*|воскресень\p{L}*|пн|вт|ср|чт|пт|сб|вс|дат[аыуе]|год[а-я]?|г|врем[а-я]+|утр[а-я]*|вечер[а-я]*|числ[а-я]*|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|dated?|year|time|am|pm|\d+(?:st|nd|rd|th)?)$/iu;
 
 /** Название начинается с жанра (задача 10.12.2026): «Встреча по…», «Созвон с…», «Обсуждение…», “Meeting…”. Отказ. */
 export const LEADING_GENRE_RE = /^(?:встреч|созвон|обсужден|meeting|call\b|discussion)/iu;

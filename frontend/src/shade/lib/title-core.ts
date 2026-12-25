@@ -22,6 +22,7 @@ import {
   ineligibleReason,
   sampleTranscript,
   summaryExcerpt,
+  type TitleCheck,
   type TitleLang,
 } from './meeting-title';
 
@@ -101,6 +102,9 @@ const WATCH_MAX_MS = 30 * 60_000;
 /** Итоги так и не начались за это время (запуск не состоялся): следить не за чем. */
 const WATCH_START_MS = 60_000;
 
+/** Сколько раз спросить модель о названии: маленькая встроенная модель часто исправляется со второго раза. */
+export const TITLE_ATTEMPTS = 2;
+
 export function createTitler(deps: TitleDeps) {
   const inflight = new Set<string>();
   const watching = new Set<string>();
@@ -132,19 +136,23 @@ export function createTitler(deps: TitleDeps) {
       // Язык названия - язык итогов (по ним человек и ищет встречу); итоги без букв: язык разговора
       const text = meeting.texts.join(' ');
       const lang = detectMeetingLang(meeting.summary ?? '', detectMeetingLang(text, deps.uiLang()));
-      const prompt = buildTitlePrompt(sampleTranscript(meeting.texts), lang, summaryExcerpt(meeting.summary));
-      let answer: string;
+      const sample = sampleTranscript(meeting.texts);
+      const brief = summaryExcerpt(meeting.summary);
+      let checked: TitleCheck = { ok: false, reason: 'empty' };
       generating = true;
       deps.progress?.(id, true);
       try {
-        answer = await deps.generate(prompt.system, prompt.user, allowCloud);
+        // Ответ не подошёл (дата, жанр, одно слово): спросить ещё раз с уточнением, потом остаётся дата
+        for (let attempt = 0; attempt < TITLE_ATTEMPTS && !checked.ok; attempt++) {
+          const prompt = buildTitlePrompt(sample, lang, brief, attempt > 0);
+          checked = checkTitleAnswer(await deps.generate(prompt.system, prompt.user, allowCloud), lang);
+        }
       } catch (error) {
         const message = String(error);
         if (message.includes('model-not-configured')) return skip(id, 'no-model');
         if (message.includes('cloud-not-allowed')) return skip(id, 'cloud-not-allowed');
         return skip(id, 'error', message.slice(0, 160));
       }
-      const checked = checkTitleAnswer(answer, lang);
       if (!checked.ok) return skip(id, 'bad-answer', checked.reason);
       const result = await deps.setAuto(id, meeting.title, checked.title).catch((e) => `error:${String(e)}`);
       if (result !== 'set') {

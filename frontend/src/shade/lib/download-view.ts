@@ -1,7 +1,7 @@
-// Загрузка моделей в углу. Оригинал (components/shared/DownloadProgressToast.tsx) показывает её
+// Загрузка моделей в стопке. Оригинал (components/shared/DownloadProgressToast.tsx) показывает её
 // через toast.custom своей английской карточкой с серой полосой. Файл оригинала не меняем: здесь
 // данные загрузки берутся из переданного им элемента (props.download) и показываются обычной
-// карточкой угла на языке интерфейса. Не узнали элемент: он показывается как есть (toasts.tsx).
+// карточкой стопки на языке интерфейса. Не узнали элемент: он показывается как есть (toasts.tsx).
 
 import { isValidElement, type ReactNode } from 'react';
 import type { CornerView } from './corner';

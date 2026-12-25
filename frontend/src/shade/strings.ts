@@ -94,7 +94,7 @@ export const ru = {
   startFailedShort: 'Попробуйте ещё раз',
   startTimedOut: 'Не удалось начать за 30 секунд',
   idleAskTitle: 'Запись ещё нужна?',
-  idleAskHint: 'Тишина {silence} мин, остановлю через {stop} мин',
+  idleAskHint: 'Остановлю через {stop} мин',
   idleKeep: 'Продолжить',
   idleNotifyBody: 'Речи нет {silence} минут. Через {stop} минут запись остановится сама',
   sourceLostMicTitle: 'Микрофон не пишется',
@@ -261,7 +261,6 @@ export const ru = {
   copyAsText: 'Текстом',
   collapse: 'Свернуть',
   expand: 'Развернуть',
-  pulseSinceStart: 'с начала записи',
   summaryOpenHint: 'Решения, задачи и главное из разговора',
   copyFailed: 'Не скопировалось. Выделите текст и нажмите ⌘C',
 
@@ -421,7 +420,7 @@ export const ru = {
   summaryQwen4About: 'Самая точная из встроенных, медленнее остальных',
   summaryLangRow: 'Язык итогов',
   summaryLangHint: 'Авто: язык, на котором говорили',
-  // ручная модель не подходит новому языку: «Авто» и карточка в углу (lib/speech-choice-app.ts)
+  // ручная модель не подходит новому языку: «Авто» и карточка в стопке (lib/speech-choice-app.ts)
   conflictTitle: 'Модель снова «Авто»',
   conflictNoEnglish: '{from} не понимает английский',
   conflictOnlyRussian: '{from} понимает только русский',
@@ -447,7 +446,7 @@ export const ru = {
   offerTitle: 'Новая модель для русской речи',
   offerHint: 'GigaAM точнее на русском, {mb} МБ',
   offerAction: 'Попробовать',
-  // «Услышан английский»: встреча на GigaAM распознаётся заново в ru-en (english-heard.ts), одна карточка в углу
+  // «Услышан английский»: встреча на GigaAM распознаётся заново в ru-en (english-heard.ts), одна карточка в стопке
   enHeardWorkingTitle: 'Распознаю английский',
   enHeardDownloading: 'Скачиваю Whisper Turbo',
   enHeardWaiting: 'После остановки записи',
@@ -461,14 +460,14 @@ export const ru = {
   enHeardRetry: 'Повторить',
   enHeardRevertedTitle: 'Текст GigaAM вернулся',
   enHeardRevertFailedTitle: 'Текст не вернулся',
-  // перевод с Parakeet первого запуска на языки встреч (parakeet-migration.ts), одна карточка в углу
+  // перевод с Parakeet первого запуска на языки встреч (parakeet-migration.ts), одна карточка в стопке
   migratedTitle: 'Распознавание обновлено',
   migratedHint: 'Теперь распознаёт {name}',
   migratedUndo: 'Вернуть',
   migratedRevertedTitle: 'Снова Parakeet',
   migratedRevertedHint: 'Язык и модель - в настройках',
   migratedRevertFailedTitle: 'Parakeet не вернулся',
-  // проход по старым встречам с названием-датой и готовыми итогами (title-backfill.ts), одна карточка в углу
+  // проход по старым встречам с названием-датой и готовыми итогами (title-backfill.ts), одна карточка в стопке
   titlesRenamedTitle: 'Встречи переименованы',
   titlesRenamedHint: { one: '{n} встреча названа по итогам', few: '{n} встречи названы по итогам', many: '{n} встреч названы по итогам', other: '{n} встречи названы по итогам' },
   titlesUndo: 'Вернуть',
@@ -518,12 +517,9 @@ export const ru = {
   unknownModel: 'не выбрана',
   openTranscriptionSettings: 'Настройки распознавания',
   pulseTitle: 'Пульс разговора',
-  pulseWindow: 'последние 3 мин 20 с',
   pulseWords: 'Слова',
   pulseReplies: 'Реплики',
   pulseSpeechShare: 'Время с речью',
-  pulseLastSpeech: 'Последняя фраза',
-  pulseNow: 'сейчас',
   copyAllHint: 'Итоги и транскрипт текстом',
   hotkeyScope: 'в окне Shade',
   hotkeyStopTooEarly: 'Остановить сочетанием можно через 3 секунды',
@@ -565,7 +561,7 @@ export const ru = {
   obSummaryLater: 'Модель для итогов докачается в фоне',
   obSummaryReady: 'Модель для итогов готова',
   obDownloadFailed: 'Загрузка прервалась. Проверьте интернет и повторите',
-  // загрузка моделей в углу (lib/download-view.ts)
+  // загрузка моделей в стопке (lib/download-view.ts)
   dlSpeech: 'Скачиваю модель',
   dlSpeechDone: 'Модель скачана',
   dlSpeechFailed: 'Модель не скачалась',
@@ -621,6 +617,7 @@ export const ru = {
   navMain: 'Основная навигация',
   toasterClose: 'Закрыть уведомление',
   toasterRegion: 'Уведомления',
+  cornerMoreShort: 'Ещё {n}',
   cornerMore: { one: 'Ещё {n}\u00A0уведомление', few: 'Ещё {n}\u00A0уведомления', many: 'Ещё {n}\u00A0уведомлений', other: 'Ещё {n}\u00A0уведомления' },
   searchProgressOf: '{done} из {total}',
   homeLoadHint: 'Проверьте, что приложение запущено, и попробуйте ещё раз',
@@ -722,7 +719,7 @@ export const ru = {
   betaChat: 'Обсудить в чате беты',
 
   // Обновления (components/UpdateCard, lib/updates.ts, docs/release.md)
-  updateAvailable: 'Обновление {version}',
+  updateAvailable: 'Вышло обновление',
   updateHint: 'Встречи и настройки останутся',
   updateWhatsNew: 'Что нового',
   updateAction: 'Обновить',
@@ -812,7 +809,7 @@ export const en: Mirror<RuDict> = {
   startFailedShort: 'Try again',
   startTimedOut: 'Could not start within 30 seconds',
   idleAskTitle: 'Still recording?',
-  idleAskHint: 'Silent {silence} min, stopping in {stop} min',
+  idleAskHint: 'Stopping in {stop} min',
   idleKeep: 'Keep recording',
   idleNotifyBody: 'No speech for {silence} minutes. The recording will stop by itself in {stop} minutes',
   sourceLostMicTitle: 'Microphone is not recording',
@@ -976,7 +973,6 @@ export const en: Mirror<RuDict> = {
   copyAsText: 'As text',
   collapse: 'Collapse',
   expand: 'Expand',
-  pulseSinceStart: 'since start',
   summaryOpenHint: 'Decisions, tasks and the main points of the conversation',
   copyFailed: 'Could not copy. Select the text and press ⌘C',
 
@@ -1224,12 +1220,9 @@ export const en: Mirror<RuDict> = {
   unknownModel: 'not selected',
   openTranscriptionSettings: 'Recognition settings',
   pulseTitle: 'Conversation pulse',
-  pulseWindow: 'last 3 min 20 s',
   pulseWords: 'Words',
   pulseReplies: 'Segments',
   pulseSpeechShare: 'Time with speech',
-  pulseLastSpeech: 'Last phrase',
-  pulseNow: 'now',
   copyAllHint: 'Summary and transcript as text',
   hotkeyScope: 'in the Shade window',
   hotkeyStopTooEarly: 'You can stop with the shortcut after 3 seconds',
@@ -1326,6 +1319,7 @@ export const en: Mirror<RuDict> = {
   navMain: 'Main navigation',
   toasterClose: 'Dismiss notification',
   toasterRegion: 'Notifications',
+  cornerMoreShort: '{n} more',
   cornerMore: { one: '{n}\u00A0more notification', other: '{n}\u00A0more notifications' },
   searchProgressOf: '{done} of {total}',
   homeLoadHint: 'Check that the app is running and try again',
@@ -1424,7 +1418,7 @@ export const en: Mirror<RuDict> = {
   statsHint: 'Only the facts: launch, recording start and model, summary ready, summary error kind, Shade and macOS version. No audio, text or meeting titles',
   betaChat: 'Discuss in the beta chat',
 
-  updateAvailable: 'Update {version}',
+  updateAvailable: 'Update available',
   updateHint: 'Meetings and settings stay',
   updateWhatsNew: 'What’s new',
   updateAction: 'Update',

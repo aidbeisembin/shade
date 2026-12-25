@@ -129,6 +129,15 @@ export function formatFileSize(bytes: number): string {
 // Автоматическое название из useRecordingStart: «Meeting ДД_ММ_ГГ_ЧЧ_ММ_СС».
 const AUTO_TITLE = /^Meeting (\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})$/;
 
+/** Начало записи из автоматического названия; null: название другое. */
+export function autoTitleStart(title: string | null | undefined): Date | null {
+  const m = (title ?? '').trim().match(AUTO_TITLE);
+  if (!m) return null;
+  const [, dd, mm, yy, hh, mi, ss] = m;
+  const d = new Date(2000 + Number(yy), Number(mm) - 1, Number(dd), Number(hh), Number(mi), Number(ss));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 /**
  * Название для показа: автоматическое «Meeting 10_12_26_14_30_05» становится коротким
  * «Встреча 10 дек, 14:30» / «Meeting, Dec 10, 2:30 PM» (задача 10.12.2026: в списке встречи

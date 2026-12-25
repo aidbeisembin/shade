@@ -1,5 +1,6 @@
 // «Пульс разговора» на экране записи: полосы активности речи за последние
-// BARS × BUCKET_SEC секунд (по полосе на каждые 5 с) и счётчики под ними.
+// BARS × BUCKET_SEC секунд (по полосе на каждые 5 с) и три счётчика, всё одной строкой: место на
+// первом экране нужно тексту встречи (решение владельца 25.12.2026).
 //
 // Данные честные: высота полосы — сколько раз в эти 5 секунд детектор речи или
 // распознавание сообщили о речи (LiveSpeech.speechTimes). Уровня звука ядро во
@@ -15,7 +16,7 @@ import type { Segment } from '@/shade/lib/meeting';
 import { countWords } from '@/shade/lib/speech';
 import { formatNumber } from '@/shade/lib/format';
 import { cn } from '@/shade/lib/utils';
-import { t, tf } from '@/shade/strings';
+import { t } from '@/shade/strings';
 import { useLang } from '@/shade/lib/lang';
 
 const BUCKET_SEC = 5;
@@ -49,25 +50,18 @@ export function LivePulse({ live, duration, isPaused, segments }: Props) {
   const elapsedBuckets = Math.max(1, current + 1);
   const speechBuckets = useMemo(() => new Set(live.speechTimes.map((s) => Math.floor(s / BUCKET_SEC))).size, [live.speechTimes]);
   const speechShare = Math.min(100, Math.round((speechBuckets / elapsedBuckets) * 100));
-  const since = live.lastSpeechAt === null ? null : Math.max(0, Math.round(duration - live.lastSpeechAt));
 
   const stats = [
     { label: t('pulseWords'), value: formatNumber(words) },
     { label: t('pulseReplies'), value: formatNumber(segments.length) },
     { label: t('pulseSpeechShare'), value: `${speechShare}%` },
-    { label: t('pulseLastSpeech'), value: since === null ? '—' : since < 3 ? t('pulseNow') : tf('durS', { s: since }) },
   ];
 
   return (
-    <section aria-label={t('pulseTitle')} className="rounded-tile bg-card p-5">
-      <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-[22px] font-bold leading-7 tracking-tight">{t('pulseTitle')}</h2>
-        {/* Пока окно не набрано, подпись честная: «с начала записи» */}
-        <span className="text-xs text-muted-foreground">{duration >= BARS * BUCKET_SEC ? t('pulseWindow') : t('pulseSinceStart')}</span>
-      </div>
+    <section aria-label={t('pulseTitle')} className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-tile bg-card px-5 py-3">
       {/* Полосы: низ выровнен, высота через scaleY (только transform) */}
       {/* Полосы не шире 6 px: на широком окне они не расплываются в капли */}
-      <div className="mt-3 flex h-10 items-end justify-between gap-[3px]" aria-hidden>
+      <div className="flex h-6 min-w-[160px] max-w-[240px] flex-1 items-end gap-[3px]" aria-hidden>
         {bars.map(({ bucket, value }) => {
           const now = bucket === current;
           return (
@@ -83,11 +77,11 @@ export function LivePulse({ live, duration, isPaused, segments }: Props) {
           );
         })}
       </div>
-      <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
-        {stats.map((s) => (
-          <div key={s.label} className="min-w-0">
-            <dt className="truncate text-xs text-muted-foreground">{s.label}</dt>
-            <dd className="tabular text-2xl font-bold tracking-tight">{s.value}</dd>
+      <dl className="ml-auto flex flex-wrap items-baseline gap-x-6 gap-y-1">
+        {stats.map((x) => (
+          <div key={x.label} className="flex items-baseline gap-1.5">
+            <dt className="text-sm text-muted-foreground">{x.label}</dt>
+            <dd className="tabular text-base font-semibold">{x.value}</dd>
           </div>
         ))}
       </dl>

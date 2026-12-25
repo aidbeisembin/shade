@@ -133,6 +133,8 @@
     --glass-rim: 0.85;
     --glass-edge: 0 0% 0% / 0.06;
     --glass-shadow: 0 0% 0% / 0.14;
+    --notice-shadow: 0 0% 0%;
+    --notice-shadow-a: 0.16;
   }
 
   .dark {
@@ -192,6 +194,7 @@
     --glass-rim: 0.16;
     --glass-edge: 0 0% 100% / 0.08;
     --glass-shadow: 0 0% 0% / 0.5;
+    --notice-shadow-a: 0.6;
   }
 }
 
@@ -235,39 +238,43 @@
   }
 }
 
-/* Угол сообщений (components/CornerStack.tsx, правила docs/ui/notifications.md): правый нижний
-   угол колонки страницы, низ на линии низа дока, 16 px от правого края колонки. Ширина одна
-   (--shade-toast-w, lib/notice-stack.ts); если сбоку от дока не помещается, подъём над доком
-   через transform, плавно. Высота не больше окна: раскрытый стек прокручивается. */
+/* Стопка уведомлений (components/CornerStack.tsx, правила docs/ui/notifications.md): по центру колонки
+   страницы, одной ширины с капсулой записи (--shade-toast-w), над тем, что сейчас в доке
+   (--shade-stack-lift, lib/notice-stack.ts). Подъём через transform, плавно. */
 .shade-corner {
-  /* Ширину угла читают карточки: уже 500 px действие уходит под текст (ниже) */
-  container: shade-corner / inline-size;
-  right: calc(var(--shade-stack-right, 0px) + 16px);
+  right: var(--shade-stack-right, 0px);
   bottom: var(--shade-stack-bottom, 28px);
-  width: var(--shade-toast-w, min(500px, calc(100vw - 32px)));
+  display: flex;
+  justify-content: center;
+  width: var(--shade-stack-w, 100vw);
   transform: translateY(calc(-1 * var(--shade-stack-lift, 0px)));
   transition: transform var(--notice-move) var(--ease-standard);
 }
 
-/* Прокрутка обрезала бы тени карточек: у списка поле 24 px под тень, внешним полем назад.
-   Сверху место карточки обновления (--shade-top-reserve, TopNotice): угол не поднимается выше
-   неё даже раскрытым, обе видны и друг друга не закрывают. */
+/* Ширину читают карточки: уже 500 px действие уходит под текст (ниже) */
 .shade-corner-list {
-  max-height: calc(100vh - var(--shade-stack-bottom, 28px) - var(--shade-stack-lift, 0px) + 32px - var(--shade-top-reserve, 0px));
-  margin: -24px;
-  padding: 24px;
+  container: shade-corner / inline-size;
+  width: var(--shade-toast-w, min(520px, calc(100vw - 32px)));
+}
+
+/* Раскрытый столбик выше окна прокручивается. Поля под тень (она выходит на 40 px) тем же внешним
+   полем назад: иначе прокрутка срезала бы её ровной линией. */
+.shade-corner[data-expanded] .shade-corner-list {
+  max-height: calc(100vh - var(--shade-stack-bottom, 28px) - var(--shade-stack-lift, 0px) + 28px);
+  box-sizing: content-box;
+  margin: -40px;
+  padding: 40px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
 }
 
-.shade-corner-list::-webkit-scrollbar {
+.shade-corner[data-expanded] .shade-corner-list::-webkit-scrollbar {
   display: none;
 }
 
-/* Узкий угол (сбоку от кнопки записи меньше 500 px, lib/notice-stack.ts): заголовок и подпись
-   в одну строку на всю ширину, действие второй строкой под текстом, крестик справа сверху.
-   Порог - CORNER_WIDTH: шире все строки с кнопкой помещаются в одну. */
+/* Узкое окно: заголовок и подпись в одну строку на всю ширину, действие второй строкой под
+   текстом, крестик справа сверху. */
 @container shade-corner (max-width: 499px) {
   .shade-corner [data-shade-notice]:has(> .shade-notice-actions) {
     display: grid;
@@ -292,32 +299,6 @@
   }
 }
 
-/* Карточка сверху (.shade-top, тот же контейнер) так же, но порог TOP_WIDTH: в подписи ещё ссылка
-   «Что нового», с полной версией и «Обновить» в одну строку от 620 px; в окне 640 она 464 px. */
-@container shade-corner (max-width: 619px) {
-  .shade-top [data-shade-notice]:has(> .shade-notice-actions) {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas:
-      'mark text close'
-      '. actions actions';
-    row-gap: 12px;
-  }
-  .shade-top [data-shade-notice] > .shade-notice-mark {
-    grid-area: mark;
-  }
-  .shade-top [data-shade-notice] > .shade-notice-text {
-    grid-area: text;
-  }
-  .shade-top [data-shade-notice] > .shade-notice-actions {
-    grid-area: actions;
-    justify-self: start;
-  }
-  .shade-top [data-shade-notice] > .shade-notice-close {
-    grid-area: close;
-  }
-}
-
 /* Карточки дока (DOCK_CARD): пока ширины хватает, заголовок и подпись в одну строку; в узком окне
    переходят на вторую, а не обрезаются: «Нет доступа к микр…» не говорит, что делать */
 .shade-dock-card.shade-dock-card > .shade-notice-text > p {
@@ -335,40 +316,47 @@
   text-wrap: pretty;
 }
 
-/* Пока открыт диалог, угол и карточка сверху ждут под его затемнением, а не ложатся поверх окна */
-body:has(.shade-dialog-overlay) :is(.shade-corner, .shade-top) {
+/* Пока открыт диалог, стопка ждёт под его затемнением, а не ложится поверх окна */
+body:has(.shade-dialog-overlay) .shade-corner {
   z-index: 40;
 }
 
-/* Движение уведомлений (docs/ui/notifications.md, «Движение»; Material 3 и Apple HIG):
-   появление 240 мс с замедлением в конце, уход короче, 160 мс с ускорением, соседи съезжают
-   240 мс по стандартной кривой. Уход без размытия: filter на обёртке стекла с первого кадра
-   сбрасывает размытие фона у .shade-glass (подложка «мигает»); появление начинается невидимым,
-   там размытие не заметно. */
+/* Движение уведомлений (docs/ui/notifications.md, «Движение»): одни сроки и кривые у стопки, дока и
+   капсулы, поэтому карточка, соседи и тень едут вместе. Только прозрачность, сдвиг и высота строки:
+   размытие (filter) на обёртке стекла сбрасывало размытие фона, и тень с подложкой в конце
+   появления «щёлкали». */
 :root {
-  --notice-in: 240ms;
+  --notice-in: 280ms;
   --notice-out: 160ms;
-  --notice-move: 240ms;
+  --notice-move: 280ms;
   --ease-in-notice: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-out-notice: cubic-bezier(0.3, 0, 0.8, 0.15);
-  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out-notice: cubic-bezier(0.4, 0, 1, 1);
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Карточка угла: высота через строки сетки, чтобы соседи съезжали плавно, когда карточка
-   приходит, уходит или сворачивается в стопку «+N». Появление из размытия со сдвигом снизу
-   (как .shade-dock-in), уход на месте: гаснет и чуть уменьшается, место закрывается после. */
+/* Карточка стопки: высота через строку сетки, зазор 8 px внутри неё. Содержимое не обрезается ни в
+   одном состоянии (min-height: 0 без overflow), поэтому тень гаснет вместе с карточкой, а не
+   срезается по строке: спрятанная уезжает вниз, под новую, и растворяется. */
 .shade-corner-item {
   display: grid;
   grid-template-rows: 1fr;
-  /* Колонка не шире угла: строка без переноса (заголовок с многоточием) иначе распирает карточку */
+  /* Колонка не шире стопки: строка без переноса иначе распирает карточку */
   grid-template-columns: minmax(0, 1fr);
+  padding-bottom: 8px;
   opacity: 1;
   transition:
     grid-template-rows var(--notice-move) var(--ease-standard),
+    padding-bottom var(--notice-move) var(--ease-standard),
     opacity var(--notice-in) var(--ease-in-notice),
-    transform var(--notice-in) var(--ease-in-notice);
-  transform-origin: 100% 100%;
+    transform var(--notice-move) var(--ease-standard),
+    visibility 0s;
+  transform-origin: 50% 100%;
   animation: shade-corner-in var(--notice-in) var(--ease-in-notice);
+}
+
+/* Последняя карточка стоит прямо над доком: зазор до него уже в подъёме стопки */
+.shade-corner-item:last-child {
+  padding-bottom: 0;
 }
 
 .shade-corner-item > * {
@@ -379,13 +367,25 @@ body:has(.shade-dialog-overlay) :is(.shade-corner, .shade-top) {
 .shade-corner-item[data-folded],
 .shade-corner-item[data-leaving] {
   grid-template-rows: 0fr;
+  padding-bottom: 0;
   opacity: 0;
+  pointer-events: none;
 }
 
-/* Свёрнутые в «+N» обрезаются по своей строке. Уходящая не обрезается: она уже гаснет, а
-   срез по сжимающейся строке был виден как рывок; нижняя соседка наезжает на неё сверху. */
-.shade-corner-item[data-folded] > * {
-  overflow: hidden;
+.shade-corner-item[data-folded] {
+  visibility: hidden;
+  transform: scale(0.96);
+  transition:
+    grid-template-rows var(--notice-move) var(--ease-standard),
+    padding-bottom var(--notice-move) var(--ease-standard),
+    opacity var(--notice-out) var(--ease-out-notice),
+    transform var(--notice-move) var(--ease-standard),
+    visibility 0s var(--notice-move);
+}
+
+/* Уходящая гаснет там, где стояла: низ держится за низ своей строки, а не съезжает на док */
+.shade-corner-item[data-leaving] > * {
+  align-self: end;
 }
 
 .shade-corner-item[data-leaving] {
@@ -395,86 +395,64 @@ body:has(.shade-dialog-overlay) :is(.shade-corner, .shade-top) {
   transition:
     opacity var(--notice-out) var(--ease-out-notice),
     transform var(--notice-out) var(--ease-out-notice),
-    grid-template-rows var(--notice-move) var(--ease-standard) 60ms;
+    grid-template-rows var(--notice-move) var(--ease-standard),
+    padding-bottom var(--notice-move) var(--ease-standard);
+}
+
+/* «Ещё N»: по центру, при запуске без появления (его может и не быть видно). Одна, без карточки под
+   ней: зазор до дока уже в подъёме стопки */
+.shade-corner-more[data-alone] {
+  padding-bottom: 0;
+}
+
+.shade-corner-more {
+  justify-items: center;
+  animation: none;
 }
 
 @keyframes shade-corner-in {
   from {
     grid-template-rows: 0fr;
     opacity: 0;
-    filter: blur(10px);
-    transform: translateY(14px);
-  }
-  to {
-    grid-template-rows: 1fr;
-    opacity: 1;
-    filter: blur(0);
-    transform: none;
+    transform: translateY(12px) scale(0.98);
   }
 }
 
-/* Меньше движения: только прозрачность, без сдвигов, масштаба, размытия и смены высоты */
+/* Меньше движения: только прозрачность, без сдвигов, масштаба и смены высоты */
 @media (prefers-reduced-motion: reduce) {
   .shade-corner,
   .shade-corner-item,
+  .shade-corner-item[data-folded],
   .shade-corner-item[data-leaving] {
     transition: opacity 0.15s ease-out;
+    transform: none;
   }
-  .shade-corner-item {
+  .shade-corner {
+    transform: translateY(calc(-1 * var(--shade-stack-lift, 0px)));
+  }
+  .shade-corner-item:not(.shade-corner-more) {
     animation: shade-fade-in 0.15s ease-out;
   }
   .shade-corner-item[data-leaving] {
-    filter: none;
-    transform: none;
+    animation: none;
   }
 }
 
-/* Карточка обновления сверху по центру окна (components/TopNotice.tsx, решение владельца
-   10.12.2026, docs/ui/notifications.md). Ширина как topNoticeLayout в lib/notice-stack.ts: не
-   шире 620 px (TOP_WIDTH) и по бокам не ближе 88 px к краю окна (колонка 72 px со светофором + 16).
-   Выезжает сверху вниз 220 мс с замедлением в конце, уходит вверх 200 мс с ускорением; без размытия
-   (подложка стекла не мигает). Тот же контейнер, что у угла: уже 620 px действие под текстом. */
-.shade-top {
-  container: shade-corner / inline-size;
-  top: 12px;
-  left: 0;
-  right: 0;
-  margin: 0 auto;
-  width: min(620px, calc(100vw - 176px));
+/* Значок обновления в боковой колонке (UpdateNotice.tsx): мягко вырастает, когда версия готова */
+.shade-update-in {
+  animation: shade-update-in 320ms var(--ease-in-notice);
 }
 
-.shade-top-item {
-  animation: shade-top-in 220ms var(--ease-in-notice);
-  transition:
-    opacity 200ms var(--ease-out-notice),
-    transform 200ms var(--ease-out-notice);
-}
-
-.shade-top-item[data-leaving] {
-  opacity: 0;
-  transform: translateY(calc(-100% - 12px));
-  animation: none;
-}
-
-@keyframes shade-top-in {
+@keyframes shade-update-in {
   from {
     opacity: 0;
-    transform: translateY(calc(-100% - 12px));
-  }
-  to {
-    opacity: 1;
-    transform: none;
+    transform: scale(0.6);
   }
 }
 
-/* Меньше движения: без сдвига, только прозрачность */
 @media (prefers-reduced-motion: reduce) {
-  .shade-top-item {
+  .shade-update-in {
     animation: shade-fade-in 0.15s ease-out;
-    transition: opacity 0.15s ease-out;
-  }
-  .shade-top-item[data-leaving] {
-    transform: none;
   }
 }
 
@@ -671,13 +649,8 @@ html body[data-scroll-locked] {
 
 @keyframes shade-dock-in {
   from {
-    transform: translateY(8px) scale(0.96);
+    transform: translateY(12px) scale(0.98);
     opacity: 0;
-    filter: blur(8px);
-  }
-  to {
-    transform: scale(1);
-    opacity: 1;
   }
 }
 
@@ -1702,15 +1675,30 @@ main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
   }
 }
 
-/* Плотное стекло для текста поверх списка (итог записи, RecordDock): почти непрозрачное,
-   чтобы строки под ним не просвечивали сквозь текст. Размытие остаётся по краю */
+/* Подложка уведомлений: сплошная, строки списка сквозь текст не просвечивают (при 3 % были видны).
+   Размывать под ней нечего, поэтому и backdrop-filter нет: в движении нечему мигать */
 .shade-glass.shade-glass-dense {
-  background: hsl(var(--popover) / 0.97);
+  background: hsl(var(--popover));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  /* Обводки нет (решение владельца 25.12.2026): карточку от списка отделяет только мягкая тень, ровная
+     по краю и длинная вниз. Не шире 40 px: столько места ей оставляет раскрытая стопка */
+  box-shadow:
+    0 0 14px hsl(var(--notice-shadow) / calc(var(--notice-shadow-a) * 0.45)),
+    0 14px 30px -10px hsl(var(--notice-shadow) / var(--notice-shadow-a));
+}
+
+.shade-glass.shade-glass-dense::before {
+  content: none;
+}
+
+/* Крестик в карточке ровный, как круг знака слева: без света по кромке */
+.shade-notice-close {
+  --live-rim: 0 0 #0000;
 }
 
 /* Уход карточек дока (RecordDock: итог записи, подсказки и карточки про микрофон): гаснет,
-   чуть опускается и уменьшается, 160 мс с ускорением (LEAVE_MS). Без размытия: оно с первого
-   кадра сбрасывает размытие фона у стекла карточки (подложка «мигала»). */
+   чуть опускается и уменьшается, 160 мс с ускорением (LEAVE_MS). */
 .shade-dock-out {
   animation: shade-dock-out var(--notice-out) var(--ease-out-notice) forwards;
 }
@@ -2295,7 +2283,4 @@ main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
 }
 .shade-radio.shade-radio-off {
   border-color: hsl(var(--text-off));
-}
-.shade-text-off {
-  color: hsl(var(--text-off));
 }

@@ -1,11 +1,11 @@
 // Одно устройство сообщения на весь Shade (docs/ui/notifications.md, «Устройство карточки»):
-// карточки дока (итог записи, проблемы микрофона, подсказки над капсулой) и угла (CornerStack)
+// карточки дока (итог записи, проблемы микрофона, подсказки над капсулой) и стопки (CornerStack)
 // рисует только Notice. Одна строка:
-//   [круг 40 px со значком] [заголовок / подпись в одну строку] [действия] [крестик 40 px]
+//   [круг 36 px со значком] [заголовок / подпись в одну строку] [действия] [крестик 36 px]
 // Загрузка с известным размером: под подписью полоса (percent).
-// Плотное стекло, радиус плитки, внутри 16 px. Значок по смыслу (NoticeGlyph): готово - галочка,
+// Сплошная подложка, радиус плитки, внутри 14 px. Значок по смыслу (NoticeGlyph): готово - галочка,
 // сведения - «i», проблема - треугольник, в процессе - крутилка, восстановление - часы,
-// обновление - стрелка вверх. Подпись одна строка: длину держит текст (strings.test.ts),
+// обновление - стрелка вниз. Подпись одна строка: длину держит текст (strings.test.ts),
 // длинная ошибка ядра обрезается многоточием, целиком в подсказке. Действие - серая капсула
 // (NOTICE_SECONDARY): лайм только у кнопки записи и «Отправить» в форме отзыва.
 // Ошибки role="alert", остальное role="status"; фокус карточка не забирает.
@@ -14,28 +14,30 @@
 'use client';
 
 import * as React from 'react';
-import { ArrowFatUp, Warning } from '@phosphor-icons/react';
 import { CloseButton } from '@/shade/components/ui/close-button';
 import { Spinner } from '@/shade/components/ui/spinner';
 import { Button } from '@/shade/components/ui/button';
 import type { NoticeAction, NoticeIconKind } from '@/shade/lib/corner';
 import { cn } from '@/shade/lib/utils';
-import { CheckIcon, ClockCounterClockwise, InfoIcon } from '@/shade/components/icons';
+import { CheckIcon, InfoIcon, RecoveryIcon, UpdateIcon, WarningIcon } from '@/shade/components/icons';
 
-/** Высота круга, кнопки действия и крестика: одна линия, 40 px. */
-export const NOTICE_ACTION = 'h-10';
+/** Высота круга, кнопки действия и крестика: одна линия, 36 px. */
+export const NOTICE_ACTION = 'h-9';
+
+/** Линия знака тоньше общей (ICON_LINE): рядом с текстом 15/500 полная толщина читалась жирнее букв. */
+export const NOTICE_LINE = 16;
 
 /** Вторичная кнопка-капсула: та же подложка, что у круга знака и крестика (--glass-btn), видна на стекле в обеих темах. */
-export const NOTICE_SECONDARY = `${NOTICE_ACTION} rounded-full px-4 text-sm font-medium bg-[hsl(var(--foreground)/var(--glass-btn))] hover:bg-[hsl(var(--foreground)/var(--glass-btn-hover))]`;
+export const NOTICE_SECONDARY = `${NOTICE_ACTION} rounded-full px-3.5 text-[13px] font-medium bg-[hsl(var(--foreground)/var(--glass-btn))] hover:bg-[hsl(var(--foreground)/var(--glass-btn-hover))]`;
 
-/** Заголовок: 17 px полужирный, одна строка. */
-export const NOTICE_TITLE = 'truncate text-[17px] font-semibold leading-6';
+/** Заголовок: 15 px средней жирности, одна строка. Уведомление тише содержимого страницы. */
+export const NOTICE_TITLE = 'truncate text-[15px] font-medium leading-5';
 
-/** Подпись: 14 px, одна строка, многоточие только у текста ошибки ядра. */
-export const NOTICE_HINT = 'truncate text-sm leading-5 text-muted-foreground';
+/** Подпись: 13 px, одна строка, многоточие только у текста ошибки ядра. */
+export const NOTICE_HINT = 'truncate text-[13px] leading-[18px] text-muted-foreground';
 
-/** Внутренний отступ карточки (одинаковый в доке и углу). */
-export const NOTICE_PAD = 'p-4';
+/** Внутренний отступ карточки (одинаковый в доке и стопке). */
+export const NOTICE_PAD = 'p-3.5';
 
 export type NoticeTone = 'neutral' | 'ok' | 'error';
 
@@ -43,40 +45,40 @@ export type NoticeTone = 'neutral' | 'ok' | 'error';
 const MARK_BG = 'bg-[hsl(var(--foreground)/var(--glass-btn))]';
 
 const MARK_TONE: Record<NoticeTone, string> = {
-  neutral: `${MARK_BG} text-foreground`,
+  neutral: `${MARK_BG} text-muted-foreground`,
   // «Отзыв отправлен»: зелёная галочка на своей подложке 14 % (feedback.md), не лаймом
   ok: 'bg-[hsl(var(--ok)/0.14)] text-[hsl(var(--ok))]',
   error: `${MARK_BG} text-destructive-ink`,
 };
 
-/** Значок по смыслу. Phosphor в заливке, галочка и «i» линией ICON_LINE (components/icons.tsx), ожидание - Spinner. */
+/** Значок по смыслу: все линией NOTICE_LINE (components/icons.tsx), ожидание - Spinner. */
 export function NoticeGlyph({ kind }: { kind: NoticeIconKind }) {
   switch (kind) {
     case 'done':
-      return <CheckIcon />;
+      return <CheckIcon line={NOTICE_LINE} />;
     case 'info':
-      return <InfoIcon />;
+      return <InfoIcon line={NOTICE_LINE} />;
     case 'problem':
-      return <Warning weight="fill" />;
+      return <WarningIcon line={NOTICE_LINE} />;
     case 'progress':
       return <Spinner />;
     case 'recovery':
-      return <ClockCounterClockwise />;
+      return <RecoveryIcon line={NOTICE_LINE} />;
     case 'update':
-      return <ArrowFatUp weight="fill" />;
+      return <UpdateIcon line={NOTICE_LINE} />;
   }
 }
 
-/** Круг знака 40 px, значок 20 px. */
+/** Круг знака 36 px, значок 20 px, цветом подписи: знак подсказывает, а не спорит с заголовком. */
 export function NoticeMark({ tone = 'neutral', children, className }: { tone?: NoticeTone; children: React.ReactNode; className?: string }) {
   return (
-    <span className={cn('flex size-10 shrink-0 items-center justify-center rounded-full [&_svg]:size-5', MARK_TONE[tone], className)} aria-hidden>
+    <span className={cn('flex size-9 shrink-0 items-center justify-center rounded-full [&_svg]:size-5', MARK_TONE[tone], className)} aria-hidden>
       {children}
     </span>
   );
 }
 
-/** Подложка: плотное стекло, радиус плитки, 16 px внутри. */
+/** Подложка: сплошная, радиус плитки, 14 px внутри. */
 export const NoticeSurface = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(({ className, ...props }, ref) => (
   <div ref={ref} className={cn('shade-glass shade-glass-dense relative rounded-tile', NOTICE_PAD, className)} {...props} />
 ));
@@ -140,7 +142,7 @@ export const Notice = React.forwardRef<HTMLDivElement, NoticeProps>(
         )}
       </div>
       {actions && <div className="shade-notice-actions flex shrink-0 items-center gap-2">{actions}</div>}
-      {onClose && <CloseButton label={closeLabel ?? ''} onClick={onClose} className="shade-notice-close static size-10 translate-y-0" />}
+      {onClose && <CloseButton label={closeLabel ?? ''} onClick={onClose} className="shade-notice-close static size-9 translate-y-0" />}
     </NoticeSurface>
   ),
 );

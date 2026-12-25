@@ -55,7 +55,7 @@ function isActionObject(value: unknown): value is ActionObject {
   return typeof value === 'object' && value !== null && 'label' in value && 'onClick' in value;
 }
 
-/** Вид карточки угла по вызову toast.*: чистая функция (toasts.test.ts). */
+/** Вид карточки стопки по вызову toast.*: чистая функция (toasts.test.ts). */
 export function toastView(kind: Kind, message: Message, data?: ExternalToast): CornerView {
   const title = render(tr(message));
   const description = render(tr(data?.description));
@@ -79,7 +79,7 @@ export function toastView(kind: Kind, message: Message, data?: ExternalToast): C
   };
 }
 
-/** Показать в углу. duration: Infinity - без таймера (как в sonner). */
+/** Показать в стопке. duration: Infinity - без таймера (как в sonner). */
 function show(kind: Kind, message: Message, data?: ExternalToast): string {
   return corner.show({
     id: data?.id === undefined ? undefined : String(data.id),
@@ -120,7 +120,7 @@ type ShadeToast = ((message: Message, data?: ExternalToast) => string) & Record<
   dismiss: (id?: string | number) => void;
 };
 
-/** Тосты самого Shade: в угол, те же правила (lib/corner.ts). */
+/** Тосты самого Shade: в стопку, те же правила (lib/corner.ts). */
 export const shadeToast: ShadeToast = Object.assign((message: Message, data?: ExternalToast) => show('message', message, data), {
   success: (m: Message, d?: ExternalToast) => show('success', m, d),
   error: (m: Message, d?: ExternalToast) => show('error', m, d),

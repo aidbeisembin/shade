@@ -149,7 +149,7 @@ function GeneratingPixels() {
 }
 
 /** Название ещё придумывается: диктору «Придумываю название», глазу полоса пикселей. */
-export function TitlePixels() {
+function TitlePixels() {
   useLang();
   return (
     <>

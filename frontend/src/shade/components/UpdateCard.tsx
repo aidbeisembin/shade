@@ -1,7 +1,8 @@
-// Карточка обновления сверху по центру окна (TopNotice, RecordDock ставит её туда; решение
-// владельца 10.12.2026), одним устройством сообщения (ui/notice.tsx). Без таймера. Когда она видна и что делает «Обновить»:
-// lib/updates.ts (во время записи не показывается, сбой фоновой проверки молчит).
-//  - ready: «Обновление X» / «Встречи и настройки останутся · Что нового» (тихая ссылка на страницу
+// Карточка обновления в стопке уведомлений (UpdateNotice.tsx ставит её по нажатию на значок в боковой
+// колонке), одним устройством сообщения (ui/notice.tsx). Без таймера. Что делает «Обновить»:
+// lib/updates.ts.
+//  - ready: «Вышло обновление» (без номера сборки: человеку он ничего не говорит, решение владельца
+//    25.12.2026; номер есть в «О программе» и на странице «Что нового») / «Встречи и настройки останутся · Что нового» (тихая ссылка на страницу
 //    выпуска на лендинге, lib/whats-new-link.ts), одна кнопка «Обновить» и крестик;
 //  - installing: та же карточка, крутилка в кнопке «Обновляю…», без крестика;
 //  - failed: только после нажатия «Обновить»: «Не получилось обновить» / «Текущая версия на
@@ -16,11 +17,11 @@ import { shadeToast } from '@/shade/lib/toasts';
 import { whatsNewUrl } from '@/shade/lib/whats-new-link';
 import { SHADE_LINK } from '@/shade/lib/link';
 import { cn } from '@/shade/lib/utils';
-import { t, tf } from '@/shade/strings';
+import { t } from '@/shade/strings';
 
-type Shown = Extract<UpdatePhase, { kind: 'ready' | 'installing' | 'failed' }>;
+export type ShownUpdate = Extract<UpdatePhase, { kind: 'ready' | 'installing' | 'failed' }>;
 
-export function isShownUpdate(p: UpdatePhase): p is Shown {
+export function isShownUpdate(p: UpdatePhase): p is ShownUpdate {
   return p.kind === 'ready' || p.kind === 'installing' || p.kind === 'failed';
 }
 
@@ -29,7 +30,7 @@ function openWhatsNew(version: string) {
   invoke('open_external_url', { url: whatsNewUrl(version, getLang()) }).catch((error) => shadeToast.error(t('openLinkFailed'), { description: String(error) }));
 }
 
-export function UpdateCard({ phase, onUpdate, onClose }: { phase: Shown; onUpdate: () => void; onClose: () => void }) {
+export function UpdateCard({ phase, onUpdate, onClose }: { phase: ShownUpdate; onUpdate: () => void; onClose: () => void }) {
   useLang();
   const failed = phase.kind === 'failed';
   const installing = phase.kind === 'installing';
@@ -41,7 +42,7 @@ export function UpdateCard({ phase, onUpdate, onClose }: { phase: Shown; onUpdat
       className="w-full"
       icon={failed ? 'problem' : 'update'}
       tone={failed ? 'error' : 'neutral'}
-      title={failed ? t('updateFailed') : tf('updateAvailable', { version: phase.version })}
+      title={failed ? t('updateFailed') : t('updateAvailable')}
       hint={
         failed || installing ? (
           t(failed ? 'updateFailedHint' : 'updateHint')
@@ -54,7 +55,7 @@ export function UpdateCard({ phase, onUpdate, onClose }: { phase: Shown; onUpdat
               type="button"
               data-whats-new
               onClick={() => openWhatsNew(phase.version)}
-              className={cn('shrink-0', SHADE_LINK)}
+              className={cn('shrink-0', SHADE_LINK, 'font-normal')}
             >
               {t('updateWhatsNew')}
             </button>

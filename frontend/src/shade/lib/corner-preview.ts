@@ -1,6 +1,6 @@
 // Только в разработке: угол с карточками без настоящих событий (docs/ui/notifications.md, «Заглушки»).
 //  ?corner=three   три карточки: корзина, восстановлена после сбоя, обновление;
-//  ?corner=four    четыре: старшая сворачивается в стопку «+1»;
+//  ?corner=four    четыре: видна последняя, за кнопкой «Ещё 3»;
 //  ?corner=trash2  две встречи в корзину подряд: одна карточка «2 встречи в корзине».
 // Встречи вымышленные, «Вернуть» ничего не трогает. В сборке не работает.
 'use client';
@@ -8,7 +8,7 @@
 import { corner } from './corner';
 import { notifyRecovered, notifyTrashed } from './corner-messages';
 import { displayTitleBrief } from './format';
-import { t, tf } from '@/shade/strings';
+import { t } from '@/shade/strings';
 
 const fakeRestore = async () => undefined;
 
@@ -26,7 +26,7 @@ export function previewCorner(params: URLSearchParams | null): void {
     return;
   }
   const update = () =>
-    corner.show({ id: 'preview-update', timeout: null, view: { icon: 'update', title: tf('updateAvailable', { version: '0.5.0-beta.3' }), hint: t('updateHint'), action: { label: t('updateAction'), onClick: () => undefined } } });
+    corner.show({ id: 'preview-update', timeout: null, view: { icon: 'update', title: t('updateAvailable'), hint: t('updateHint'), action: { label: t('updateAction'), onClick: () => undefined } } });
   const recovered = () => notifyRecovered({ meeting_id: 'preview-recovered', title: 'Meeting 16_11_26_15_02_17', duration_seconds: 1740, partial: false });
   if (kind === 'four') {
     corner.show({ timeout: null, view: { icon: 'done', title: t('restored'), hint: displayTitleBrief('Meeting 19_11_26_11_40_00') } });

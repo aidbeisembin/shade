@@ -546,9 +546,7 @@ function HomeView({ finish, onStart, blocker, onDismissBlocker, startError, reco
   // сохранённой встречи. Отбракованная запись строки не получает (карточка у кнопки записи)
   const listIds = state.kind === 'ready' ? state.meetings : [];
   const pending =
-    finish && !search && filter === 'all' && (finish.stage !== 'saved' || (finish.meetingId !== null && !listIds.some((m) => m.id === finish.meetingId)))
-      ? { stage: finish.stage === 'saving' ? t('finishSaving') : finish.stage === 'saved' ? t('finishSaved') : t('finishTranscribing') }
-      : null;
+    finish !== null && !search && filter === 'all' && (finish.stage !== 'saved' || (finish.meetingId !== null && !listIds.some((m) => m.id === finish.meetingId)));
   const shownGroups = pending && !dated.some((g) => g.group === 'today') ? [{ group: 'today' as DateGroup, items: [] as MeetingListItem[] }, ...dated] : dated;
 
   const askCleanup = state.kind === 'ready' && !cleanupClosed && !marksSnapshot().emptyCleanupAsked && groups.legacyEmpty.length > 0;
@@ -747,7 +745,7 @@ function HomeView({ finish, onStart, blocker, onDismissBlocker, startError, reco
                 </h2>
                 {/* -ml-2: значки строк на одной линии с заголовком, фильтрами и заголовками групп */}
                 <ul className="-ml-2 grid grid-cols-1 gap-x-6 gap-y-1 @[1100px]:grid-cols-2">
-                  {group === 'today' && pending && <PendingRow stage={pending.stage} done={finish?.stage === 'saved'} />}
+                  {group === 'today' && pending && <PendingRow name={finish?.title ?? sessionStorage.getItem('last_recording_meeting_name')} done={finish?.stage === 'saved'} />}
                   {items.map((m) => (
                     <MeetingRow
                       key={m.id}

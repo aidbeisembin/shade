@@ -18,10 +18,10 @@ import { Spinner } from '@/shade/components/ui/spinner';
 import { Button } from '@/shade/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shade/components/ui/tooltip';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/shade/components/ui/context-menu';
-import { editableTitle, formatOffset, formatRowDate, formatTime, formatVolume, shownTitle } from '@/shade/lib/format';
+import { autoTitleStart, displayTitle, editableTitle, formatOffset, formatRowDate, formatTime, formatVolume, shownTitle } from '@/shade/lib/format';
 import type { TranscriptMatch } from '@/shade/lib/transcript-search';
 import { InlineRename } from '@/shade/components/InlineRename';
-import { TitlePixels, TitleRevealText } from '@/shade/components/TitleReveal';
+import { TitleRevealText } from '@/shade/components/TitleReveal';
 import type { MeetingDetails, MeetingStatus } from '@/shade/lib/meeting-details-cache';
 import { cn } from '@/shade/lib/utils';
 import { t, tp, type StringKey } from '@/shade/strings';
@@ -63,24 +63,25 @@ export function StatusThumb({ kind }: { kind: MeetingStatus }) {
 
 /**
  * Встреча, которая ещё обрабатывается после «Остановить»: первой строкой списка, в
- * миниатюре спиннер, под названием время и шаг. Та же геометрия, что у MeetingRow, без
+ * миниатюре спиннер, под названием время. Шаг словами говорит карточка внизу (FinishCard), здесь он был бы повтором. Та же геометрия, что у MeetingRow, без
  * действий и без перехода: встречи в базе ещё нет. Когда сохранится, на её месте
- * встанет обычная строка (Home.tsx). Названия ещё нет: вместо него и даты полоса пикселей.
+ * встанет обычная строка (Home.tsx). Название сразу то, с которым она сохранится (дата и время):
+ * полоса пикселей обещала бы, что его сейчас придумают, а придумывают его вместе с итогами.
  */
-export function PendingRow({ stage, done = false }: { stage: string; done?: boolean }) {
+export function PendingRow({ name, done = false }: { name: string | null; done?: boolean }) {
   useLang();
-  const now = formatTime(new Date());
+  // Время начала, как у сохранённой: со временем остановки строка в конце меняла бы 17:07 на 17:06
+  const time = formatTime(autoTitleStart(name) ?? new Date());
   return (
     <li className="flex min-h-[64px] select-none items-center gap-3 rounded-nested py-2 pl-2 pr-3" aria-busy={!done} data-shade-pending>
       {/* Сохранена, а список ещё не перечитан (доли секунды): знак транскрипта вместо спиннера */}
       <StatusThumb kind={done ? 'transcript' : 'summarizing'} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-base font-medium">
-          <TitlePixels />
+          {name ? displayTitle(name) : t('recording')}
         </span>
-        <span className="mt-0.5 block truncate text-sm text-muted-foreground" role="status">
-          <span className="sr-only">, </span>
-          {[now, stage].filter(Boolean).join(' · ')}
+        <span className="mt-0.5 block truncate text-sm text-muted-foreground">
+          {time}
         </span>
       </span>
     </li>

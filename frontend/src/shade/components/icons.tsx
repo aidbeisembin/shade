@@ -77,6 +77,27 @@ export function InfoIcon(props: LineProps) {
   );
 }
 
+/** Обновление: стрелка вниз, «есть что скачать». Рисунок Phosphor ArrowDown, линией. */
+export function UpdateIcon(props: LineProps) {
+  return lineSvg(<path d="M128 40v176M56 144l72 72 72-72" />, props);
+}
+
+/** Проблема: треугольник с восклицательным знаком, линией. */
+export function WarningIcon(props: LineProps) {
+  return lineSvg(
+    <>
+      <path d="M142.4 40.2l87.5 151.9c6.3 11-1.7 24.7-14.4 24.7H40.5c-12.7 0-20.7-13.7-14.4-24.7l87.5-151.9c6.3-11 22.5-11 28.8 0ZM128 144v-40" />
+      <circle cx="128" cy="180" r="12" fill="currentColor" stroke="none" />
+    </>,
+    props,
+  );
+}
+
+/** Восстановлено: часы со стрелкой назад, линией. */
+export function RecoveryIcon(props: LineProps) {
+  return lineSvg(<path d="M128 80v48l40 24M72 104H32V64M67.6 192a88 88 0 1 0-1.8-126.2L32 104" />, props);
+}
+
 /** Три точки «Ещё». У Phosphor залитая DotsThree нарисована на плашке (запрещено), здесь только точки:
  *  диаметр 40/256 (3,1 px при 20 px), промежуток 32/256. */
 export function DotsThreeIcon(props: SVGProps<SVGSVGElement>) {

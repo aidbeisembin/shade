@@ -1,7 +1,7 @@
 // Правила правого нижнего угла (docs/ui/notifications.md, «Угол»): bun test src/shade (pnpm test).
 // Хранилище с ручными часами: сроки проверяются без ожидания.
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { CornerStore, MAX_VISIBLE, stackView, corner, type CornerClock } from './corner';
+import { CornerStore, stackView, corner, type CornerClock } from './corner';
 import { RESULT_ACTION_MS, RESULT_MS, outcomeTimeout, resultTimeout } from './notice-timing';
 import { notifyRestored, notifyTrashed } from './corner-messages';
 import { setLang } from './lang';
@@ -43,21 +43,22 @@ const result = (title: string, withAction = false) => ({
 const titles = (s: CornerStore) => s.getSnapshot().map((e) => e.view.title);
 
 describe('стек', () => {
-  test('три карточки видны все, новая снизу (последней)', () => {
+  test('видна одна, последняя; остальные за «Ещё N»', () => {
     const s = new CornerStore(manualClock().clock);
     s.show(result('a'));
     s.show(result('b'));
     s.show(result('c'));
     expect(titles(s)).toEqual(['a', 'b', 'c']);
-    expect(stackView(3, false)).toEqual({ shown: 3, hidden: 0 });
+    expect(stackView(0, {})).toEqual({ shown: 0, hidden: 0 });
+    expect(stackView(1, {})).toEqual({ shown: 1, hidden: 0 });
+    expect(stackView(3, {})).toEqual({ shown: 1, hidden: 2 });
   });
 
-  test('четвёртая: старшая сворачивается в «+1», наведение раскрывает все', () => {
-    expect(MAX_VISIBLE).toBe(3);
-    expect(stackView(4, false)).toEqual({ shown: 3, hidden: 1 });
-    expect(stackView(6, false)).toEqual({ shown: 3, hidden: 3 });
-    expect(stackView(4, true)).toEqual({ shown: 4, hidden: 0 });
-    expect(stackView(0, false)).toEqual({ shown: 0, hidden: 0 });
+  test('у записи своя карточка: из стопки не видна ни одна; раскрыта: видны все', () => {
+    expect(stackView(1, { covered: true })).toEqual({ shown: 0, hidden: 1 });
+    expect(stackView(3, { covered: true })).toEqual({ shown: 0, hidden: 3 });
+    expect(stackView(3, { covered: true, expanded: true })).toEqual({ shown: 3, hidden: 0 });
+    expect(stackView(3, { expanded: true })).toEqual({ shown: 3, hidden: 0 });
   });
 
   test('тот же id заменяет карточку на месте, порядок не меняется', () => {
@@ -115,6 +116,59 @@ describe('сроки', () => {
     expect(s.getSnapshot().map((e) => e.timeout)).toEqual([null, null, null, null]);
     tick(60 * 60 * 1000);
     expect(s.getSnapshot()).toHaveLength(4);
+  });
+
+  test('пришла, пока у записи своя карточка: срок не идёт, пока её не увидели', () => {
+    const { clock, tick } = manualClock();
+    const s = new CornerStore(clock);
+    s.cover(true);
+    s.show(result('в корзине', true));
+    tick(60_000);
+    expect(titles(s)).toEqual(['в корзине']);
+    s.cover(false);
+    tick(5999);
+    expect(titles(s)).toEqual(['в корзине']);
+    tick(1);
+    expect(titles(s)).toEqual([]);
+  });
+
+  test('две пришли под карточкой записи: показываются по очереди, каждая свой срок', () => {
+    const { clock, tick } = manualClock();
+    const s = new CornerStore(clock);
+    s.cover(true);
+    s.show(result('a'));
+    s.show(result('b'));
+    s.cover(false);
+    tick(4000);
+    expect(titles(s)).toEqual(['a']);
+    tick(3999);
+    expect(titles(s)).toEqual(['a']);
+    tick(1);
+    expect(titles(s)).toEqual([]);
+  });
+
+  test('уже виденная не зависает за «Ещё N»: её срок идёт и под карточкой записи', () => {
+    const { clock, tick } = manualClock();
+    const s = new CornerStore(clock);
+    s.show(result('a'));
+    tick(1000);
+    s.cover(true);
+    tick(3000);
+    expect(titles(s)).toEqual([]);
+  });
+
+  test('раскрыли стопку: увидели все, свернули - сроки идут', () => {
+    const { clock, tick } = manualClock();
+    const s = new CornerStore(clock);
+    s.cover(true);
+    s.show(result('a'));
+    s.show(result('b'));
+    s.expand(true);
+    tick(60_000);
+    expect(titles(s)).toEqual(['a', 'b']);
+    s.expand(false);
+    tick(4000);
+    expect(titles(s)).toEqual([]);
   });
 
   test('указатель на стеке: время стоит у всех, потом идёт с остатка', () => {

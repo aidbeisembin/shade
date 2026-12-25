@@ -69,6 +69,8 @@ interface PageProps {
   leading?: ReactNode;
   /** Название страницы в полосе: появляется, когда большой заголовок ушёл под неё. */
   title?: ReactNode;
+  /** Большого заголовка нет, название стоит в полосе сразу (экран записи). */
+  titleAlways?: boolean;
   /** Полоса: действия справа. */
   actions?: ReactNode;
   /** Большой заголовок и всё под ним (мета, подпись, чипы, вкладки): прокручивается с контентом. */
@@ -88,7 +90,7 @@ const ROOT_HERO_SHIFT = BAR_H - 20;
 /** Плитка бенто: нейтральная, радиус 24, отступ 20 px. */
 export const TILE = 'rounded-tile bg-card p-5';
 
-export function Page({ leading, title, actions, hero, children, layout = 'tile', className }: PageProps) {
+export function Page({ leading, title, titleAlways, actions, hero, children, layout = 'tile', className }: PageProps) {
   const heroRef = useRef<HTMLDivElement>(null);
   // Корневой экран (без «Назад»): большой заголовок в одной строке с действиями, без пустого
   // этажа над ним. Дочерний: полоса с «Назад» и действиями, заголовок под ней
@@ -147,7 +149,7 @@ export function Page({ leading, title, actions, hero, children, layout = 'tile',
       if (frame) cancelAnimationFrame(frame);
     };
   }, [ref, layout]);
-  const head = header && <PageHeader scrolled={scrolled} collapsed={collapsed} leading={leading} title={title} actions={actions} />;
+  const head = header && <PageHeader scrolled={scrolled} collapsed={collapsed || Boolean(titleAlways)} heading={titleAlways} leading={leading} title={title} actions={actions} />;
   const heroBlock = hero && (
     <div
       ref={heroRef}
@@ -201,16 +203,20 @@ export function Page({ leading, title, actions, hero, children, layout = 'tile',
 export function PageHeader({
   scrolled,
   collapsed,
+  heading,
   leading,
   title,
   actions,
 }: {
   scrolled: boolean;
   collapsed: boolean;
+  /** Название в полосе и есть заголовок страницы (h1). */
+  heading?: boolean;
   leading?: ReactNode;
   title?: ReactNode;
   actions?: ReactNode;
 }) {
+  const Title = heading ? 'h1' : 'p';
   return (
     <div className="shade-head-wrap sticky top-0 z-20 shrink-0" data-scrolled={scrolled ? '' : undefined}>
       {/* Прогрессивное размытие: три слоя, чем сильнее размытие, тем короче маска */}
@@ -222,13 +228,13 @@ export function PageHeader({
       {/* data-tauri-drag-region: поля полосы перетаскивают окно, двойной клик разворачивает */}
       <header data-tauri-drag-region className="shade-sticky-head relative flex min-h-[88px] items-center gap-3 px-5 pb-3 pt-5">
         {leading && <div className="flex shrink-0 items-center">{leading}</div>}
-        <p
+        <Title
           className={cn('shade-head-title min-w-0 flex-1 truncate text-[17px] font-semibold leading-6', collapsed && 'is-on')}
           aria-hidden={!collapsed}
           data-tauri-drag-region
         >
           {title}
-        </p>
+        </Title>
         {actions && <div className="shade-head-actions flex shrink-0 items-center gap-2">{actions}</div>}
       </header>
     </div>

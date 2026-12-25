@@ -5,7 +5,7 @@
 // Правило места: у карточек (уведомления, итог записи, карточки про микрофон) крестик справа
 // по центру высоты, 20 px от правого края, как отступ карточки (CLOSE_CENTER), на одной линии с кнопкой действия:
 // у карточки в одну строку зазор справа и сверху с снизу равны;
-// у диалога в правом верхнем углу, 4 px сверху и справа (CLOSE_CORNER). Карточка с крестиком
+// у диалога в правом верхнем углу, правый край вровень с кнопками окна (24 px) (CLOSE_CORNER). Карточка с крестиком
 // оставляет справа запас (CLOSE_RESERVE), чтобы текст и кнопки не заходили под него.
 'use client';
 
@@ -22,8 +22,8 @@ export function CloseGlyph({ className }: { className?: string }) {
 export const CLOSE_BUTTON =
   'flex size-11 shrink-0 items-center justify-center shade-icon-btn-glass rounded-full text-[hsl(var(--muted-foreground)/var(--close-glyph-alpha))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50';
 
-/** Место крестика у диалога: правый верхний угол, 4 px сверху и справа (у родителя position: relative). */
-export const CLOSE_CORNER = 'absolute right-1 top-1 z-10';
+/** Место крестика у диалога: правый верхний угол, правый край вровень с кнопками окна (24 px), 12 px сверху (у родителя position: relative). */
+export const CLOSE_CORNER = 'absolute right-6 top-3 z-10';
 
 /** Место крестика у карточки: справа по центру высоты, 20 px от края (= p-5 карточки, зазор справа равен зазору сверху и снизу; у родителя position: relative). */
 export const CLOSE_CENTER = 'absolute right-5 top-1/2 z-10 -translate-y-1/2';
