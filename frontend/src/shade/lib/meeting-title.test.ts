@@ -220,6 +220,38 @@ describe('ответ модели: отказ, а не почти подходя
   });
 });
 
+describe('ответ модели: дата вместо сути - отказ', () => {
+  // Модель берёт дату из шапки итогов. Такое название прошло бы и осталось навсегда: для Shade оно уже не дата по умолчанию
+  test('только дата, день недели, время, «дата встречи», «запись от»', () => {
+    for (const s of [
+      '25 декабря 2026',
+      '25 декабря 2026 года',
+      '25 декабря, 14:30',
+      'Дата: 25 декабря 2026',
+      'Дата встречи 25 декабря',
+      'Запись от 25 декабря',
+      'Рабочая встреча 25 декабря',
+      'Итоги встречи 25.12.2026',
+      'Пятница, 25 декабря',
+      'Декабрь 2026 года',
+      '25.12.2026 в 14:30',
+      '2026-12-25 15:02',
+    ])
+      expect({ s, r: checkTitleAnswer(s, 'ru') }).toEqual({ s, r: { ok: false, reason: 'date' } });
+    for (const s of ['December 25, 2026', '25 December 2026', 'Friday, December 25', 'Dec 25, 2:30 PM', 'Notes from December 25', '2026-12-25 15:02'])
+      expect({ s, r: checkTitleAnswer(s, 'en') }).toEqual({ s, r: { ok: false, reason: 'date' } });
+  });
+  test('дата внутри названия по сути остаётся', () => {
+    for (const s of ['Релиз 25 декабря', 'Планы на 2027 год', 'Отпуск в мае', 'Бюджет на март'])
+      expect(checkTitleAnswer(s, 'ru')).toEqual({ ok: true, title: s });
+    for (const s of ['Release on December 25', 'March budget review']) expect(checkTitleAnswer(s, 'en')).toEqual({ ok: true, title: s });
+  });
+  test('запрос прямо запрещает дату', () => {
+    expect(buildTitlePrompt('текст', 'ru').user).toContain('дат');
+    expect(buildTitlePrompt('text', 'en').user).toMatch(/\bdates?\b/);
+  });
+});
+
 describe('кому положено название', () => {
   const base = { title: 'Meeting 16_11_26_15_02_11', summary: '## Решения\n- Релиз в марте' };
   test('название-дата и готовые итоги', () => {
@@ -229,6 +261,10 @@ describe('кому положено название', () => {
   test('итогов нет или они пустые: остаётся дата', () => {
     expect(ineligibleReason({ ...base, summary: null })).toBe('no-summary');
     expect(ineligibleReason({ ...base, summary: '  \n ' })).toBe('no-summary');
+  });
+  test('название-дата от модели (так было до 25.12.2026): ещё дата, следующие итоги его исправят', () => {
+    for (const title of ['25 декабря 2026', 'Дата встречи 25 декабря', 'December 25, 2026']) expect(ineligibleReason({ title, summary: 'Итоги' })).toBeNull();
+    expect(ineligibleReason({ title: 'Релиз 25 декабря', summary: 'Итоги' })).toBe('not-default');
   });
   test('название по содержанию или своё: не трогаем («Обновить итоги» его не перезаписывает)', () => {
     expect(ineligibleReason({ ...base, title: 'Сроки релиза мобильного приложения' })).toBe('not-default');

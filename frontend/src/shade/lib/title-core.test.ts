@@ -126,6 +126,31 @@ describe('название: проход по старым встречам (л�
     expect(out).toEqual({ status: 'skipped', reason: 'bad-answer', detail: 'too-long' });
     expect(w.meetings.get('m1')!.title).toBe(DEFAULT);
   });
+  test('первый ответ - дата, второй по сути: название записано, экран ждёт одной полосой', async () => {
+    const w = world({ meetings: [meeting()], answers: ['25 декабря 2026', 'Релиз мобильного приложения'] });
+    const out = await w.titler.titleOne('m1', { mode: 'backfill' });
+    expect(out).toEqual({ status: 'set', title: 'Релиз мобильного приложения' });
+    expect(w.calls.generate).toHaveLength(2);
+    expect(w.calls.generate[1].user).toContain('Прошлый ответ не подошёл');
+    expect(w.calls.generate[0].user).not.toContain('Прошлый ответ не подошёл');
+    expect(w.calls.progress).toEqual(['m1:on', 'm1:off']);
+  });
+  test('дважды дата: больше не спрашиваем, название из записи на месте', async () => {
+    const w = world({ meetings: [meeting()], answers: ['25 декабря 2026'] });
+    expect(await w.titler.titleOne('m1', { mode: 'backfill' })).toEqual({ status: 'skipped', reason: 'bad-answer', detail: 'date' });
+    expect(w.calls.generate).toHaveLength(2);
+    expect(w.meetings.get('m1')!.title).toBe(DEFAULT);
+  });
+  test('модель упала: второй раз не спрашиваем', async () => {
+    const w = world({ meetings: [meeting()], answers: [new Error('timeout')] });
+    await w.titler.titleOne('m1', { mode: 'backfill' });
+    expect(w.calls.generate).toHaveLength(1);
+  });
+  test('встреча уже названа датой: итоги её исправляют', async () => {
+    const w = world({ meetings: [meeting({ title: '25 декабря 2026', origin: 'auto' })], answers: ['Релиз мобильного приложения'], summary: ['completed'] });
+    await w.titler.watchSummary('m1');
+    expect(w.meetings.get('m1')!.title).toBe('Релиз мобильного приложения');
+  });
   test('итоги и расшифровка уходят в запрос', async () => {
     const w = world({ meetings: [meeting()], answers: ['Релиз мобильного приложения'] });
     await w.titler.titleOne('m1', { mode: 'backfill' });
