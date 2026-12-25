@@ -77,9 +77,9 @@ export function InfoIcon(props: LineProps) {
   );
 }
 
-/** Обновление: две стрелки по кругу. Рисунок Phosphor ArrowsClockwise, линией. */
+/** Обновление: стрелка вниз, «есть что скачать». Рисунок Phosphor ArrowDown, линией. */
 export function UpdateIcon(props: LineProps) {
-  return lineSvg(<path d="M176 100h48V52M65.8 65.8a88 88 0 0 1 124.4 0L224 100M80 156H32v48M190.2 190.2a88 88 0 0 1-124.4 0L32 156" />, props);
+  return lineSvg(<path d="M128 40v176M56 144l72 72 72-72" />, props);
 }
 
 /** Проблема: треугольник с восклицательным знаком, линией. */

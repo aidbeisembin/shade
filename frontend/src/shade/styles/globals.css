@@ -1700,13 +1700,20 @@ main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
   background: hsl(var(--popover));
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  /* Тень уведомлений: узкая у края держит форму, широкая мягкая отрывает от списка. Не шире 40 px:
-     столько места ей оставляет раскрытая стопка */
+  /* Обводки нет (решение владельца 25.12.2026): карточку от списка отделяет только мягкая тень, ровная
+     по краю и длинная вниз. Не шире 40 px: столько места ей оставляет раскрытая стопка */
   box-shadow:
-    inset 0 1px 0 0 hsl(0 0% 100% / var(--glass-rim)),
-    0 0 0 1px hsl(var(--glass-edge)),
-    0 2px 6px -2px hsl(var(--notice-shadow) / calc(var(--notice-shadow-a) * 0.6)),
+    0 0 14px hsl(var(--notice-shadow) / calc(var(--notice-shadow-a) * 0.45)),
     0 14px 30px -10px hsl(var(--notice-shadow) / var(--notice-shadow-a));
+}
+
+.shade-glass.shade-glass-dense::before {
+  content: none;
+}
+
+/* Крестик в карточке ровный, как круг знака слева: без света по кромке */
+.shade-notice-close {
+  --live-rim: 0 0 #0000;
 }
 
 /* Уход карточек дока (RecordDock: итог записи, подсказки и карточки про микрофон): гаснет,
