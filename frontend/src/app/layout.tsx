@@ -32,7 +32,6 @@ import { LaunchScreen } from '@/shade/components/LaunchScreen'
 import { ImportDialog as ShadeImportDialog } from '@/shade/components/ImportDialog'
 import { ShadeRecordingControls } from '@/shade/lib/recording-controls'
 import { InPlaceMeetingRouter } from '@/shade/lib/in-place-router'
-import { LegacyBridge } from '@/shade/components/LegacyBridge'
 import { LangSync } from '@/shade/components/LangSync'
 import { graduateImportOnStart } from '@/shade/lib/beta-graduation'
 import { ShadeOnboarding } from '@/shade/components/onboarding/ShadeOnboarding'
@@ -44,9 +43,8 @@ import { installNavDebug } from '@/shade/lib/nav-debug'
 import { installHistoryNav } from '@/shade/lib/history-nav'
 import { showWindow, windowBootScript, windowShowScript } from '@/shade/lib/window-boot'
 import { applySystemLanguageDefault } from '@/shade/lib/system-language'
-// Стили последними: токены Shade, затем мост (зашитые цвета общих компонентов → токены Shade)
+// Стили последними: токены Shade
 import '@/shade/styles/globals.css'
-import '@/shade/styles/legacy.css'
 
 // Страховка от падения unregisterListener при ранней отписке в оригинальных хуках
 // и окно в цвет темы с самого старта
@@ -361,7 +359,6 @@ export default function RootLayout({
 
         <LangSync />
         <ShadeToaster />
-        <LegacyBridge />
       </body>
     </html>
   )
