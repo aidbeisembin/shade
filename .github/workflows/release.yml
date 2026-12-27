@@ -166,7 +166,7 @@ jobs:
           TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
         run: |
           # Чем сборка отличается от tauri.conf.json: scripts/release/build-config.sh
-          config=$(bash scripts/release/build-config.sh "$GITHUB_WORKSPACE/scripts/release/dmg/background.png")
+          config=$(bash "$GITHUB_WORKSPACE/scripts/release/build-config.sh" "$GITHUB_WORKSPACE/scripts/release/dmg/background.png")
           echo "$config" | jq .
           pnpm tauri build --target aarch64-apple-darwin --bundles app,dmg --config "$config" --features coreml
 
