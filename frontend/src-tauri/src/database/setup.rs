@@ -7,6 +7,14 @@ use crate::state::AppState;
 /// Initialize database on app startup
 /// Handles first launch detection and conditional initialization
 pub async fn initialize_database_on_startup(app: &AppHandle) -> Result<(), String> {
+    // Ранние версии: копия базы до того, как её откроет новая версия (early.rs)
+    if crate::early::is_early(app.config().plugins.0.get("updater")) {
+        match app.path().app_data_dir() {
+            Ok(dir) => crate::early::before_database_opens(&dir, &app.package_info().version.to_string()),
+            Err(e) => log::error!("[early] no data folder, no database copy: {e}"),
+        }
+    }
+
     // Check if this is the first launch (no database exists yet)
     let is_first_launch = DatabaseManager::is_first_launch(app)
         .await

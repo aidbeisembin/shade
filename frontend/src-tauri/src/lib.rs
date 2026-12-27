@@ -40,6 +40,7 @@ pub mod audio;
 pub mod config;
 pub mod console_utils;
 pub mod crash_recovery;
+mod early;
 // Shade: жесты «назад» и «вперёд» в окне на macOS
 mod nav_gestures;
 pub mod database;
@@ -501,6 +502,16 @@ pub fn apply_pending_recognition_prefs() {
 pub fn run() {
     log::set_max_level(log::LevelFilter::Info);
 
+    let mut context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+    // Ранние версии (early.rs): адрес обновлений решается до запуска плагина
+    if let Some(data) = dirs::data_dir() {
+        let config = context.config_mut();
+        let data = data.join(&config.identifier);
+        if let Some(updater) = config.plugins.0.get_mut("updater") {
+            early::join_channel(updater, &data);
+        }
+    }
+
     let mut builder = tauri::Builder::default();
 
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
@@ -896,7 +907,7 @@ pub fn run() {
             audio::import::cancel_import_command,
             audio::import::is_import_in_progress_command,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|_app_handle, event| {
             match event {

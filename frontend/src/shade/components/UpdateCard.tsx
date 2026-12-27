@@ -3,7 +3,7 @@
 // lib/updates.ts.
 //  - ready: «Вышло обновление» (без номера сборки: человеку он ничего не говорит, решение владельца
 //    25.12.2026; номер есть в «О программе» и на странице «Что нового») / «Встречи и настройки останутся · Что нового» (тихая ссылка на страницу
-//    выпуска на лендинге, lib/whats-new-link.ts), одна кнопка «Обновить» и крестик;
+//    выпуска на лендинге, lib/whats-new-link.ts; у ранней версии её нет), одна кнопка «Обновить» и крестик;
 //  - installing: та же карточка, крутилка в кнопке «Обновляю…», без крестика;
 //  - failed: только после нажатия «Обновить»: «Не получилось обновить» / «Текущая версия на
 //    месте», role="alert", крестик.
@@ -14,7 +14,7 @@ import type { UpdatePhase } from '@/shade/lib/updates';
 import { invoke } from '@tauri-apps/api/core';
 import { getLang, useLang } from '@/shade/lib/lang';
 import { shadeToast } from '@/shade/lib/toasts';
-import { whatsNewUrl } from '@/shade/lib/whats-new-link';
+import { hasReleasePage, whatsNewUrl } from '@/shade/lib/whats-new-link';
 import { SHADE_LINK } from '@/shade/lib/link';
 import { cn } from '@/shade/lib/utils';
 import { t } from '@/shade/strings';
@@ -44,7 +44,7 @@ export function UpdateCard({ phase, onUpdate, onClose }: { phase: ShownUpdate; o
       tone={failed ? 'error' : 'neutral'}
       title={failed ? t('updateFailed') : t('updateAvailable')}
       hint={
-        failed || installing ? (
+        failed || installing || !hasReleasePage(phase.version) ? (
           t(failed ? 'updateFailedHint' : 'updateHint')
         ) : (
           // «Что нового» тихой ссылкой в подписи: главное действие одно - «Обновить»
