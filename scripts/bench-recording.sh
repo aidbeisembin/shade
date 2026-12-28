@@ -1,6 +1,7 @@
 #!/bin/bash
 # Прогон записи целиком: аудиофайл вместо микрофона, дальше настоящий конвейер
-# (frontend/src-tauri/src/audio/recording_bench.rs). Вручную, на Mac, в CI не идёт.
+# (frontend/src-tauri/src/audio/recording_bench.rs). Вручную на Mac; на раннере 30 минут на GigaAM:
+# .github/workflows/long-recording.yml, итог сверяет scripts/check-recording.sh.
 #
 #   scripts/bench-recording.sh <тестовый бинарник> <метка> [минут] [скорость]
 #
