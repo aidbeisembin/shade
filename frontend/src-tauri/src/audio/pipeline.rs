@@ -97,9 +97,14 @@ impl AudioMixerRingBuffer {
         }
     }
 
+    /// Окно готово, когда его набрали оба источника. Они приходят порознь, и второму обычно не хватает
+    /// одной порции: возьми окно сразу, и вместо неё встанет тишина, а сама порция уйдёт в следующее
+    /// окно. Так запись растягивалась и рвалась внутри слов. Отставшего ждём до половины окна
+    /// (300 мс): если его нет и тогда, источник молчит или отключён, и тишина на его месте верна.
     fn can_mix(&self) -> bool {
-        self.mic_buffer.len() >= self.window_size_samples ||
-        self.system_buffer.len() >= self.window_size_samples
+        let (mic, system) = (self.mic_buffer.len(), self.system_buffer.len());
+        mic.min(system) >= self.window_size_samples
+            || mic.max(system) >= self.window_size_samples + self.window_size_samples / 2
     }
 
     fn extract_window(&mut self) -> Option<(Vec<f32>, Vec<f32>)> {
@@ -1165,6 +1170,74 @@ mod tests {
         let limits = LiveLimits::DEFAULT;
         assert!(limits.cut_at_first_gap);
         assert!(limits.soft_ms <= 6_000 && limits.hard_ms <= 8_000);
+    }
+
+    /// Порции по 512 отсчётов, какими их отдаёт CoreAudio, в заданном порядке. Возвращает оба
+    /// источника на выходе смесителя, вместе с остатком. Отсчёты не нули, поэтому тишина видна.
+    fn through_ring(order: impl Iterator<Item = DeviceType>) -> (Vec<f32>, Vec<f32>, [usize; 2]) {
+        let mut ring = AudioMixerRingBuffer::new(48_000);
+        let (mut mic, mut sys, mut sent) = (Vec::new(), Vec::new(), [0usize; 2]);
+        for device in order {
+            let n = &mut sent[(device == DeviceType::System) as usize];
+            let part = (*n..*n + 512).map(|i| (i % 1000 + 1) as f32).collect();
+            *n += 512;
+            ring.add_samples(device, part);
+            while let Some((m, s)) = ring.extract_window() {
+                mic.extend(m);
+                sys.extend(s);
+            }
+        }
+        if let Some((m, s)) = ring.extract_rest() {
+            mic.extend(m);
+            sys.extend(s);
+        }
+        (mic, sys, sent)
+    }
+
+    fn intact(out: &[f32], sent: usize) -> bool {
+        out.len() >= sent && out[..sent].iter().enumerate().all(|(i, v)| *v == (i % 1000 + 1) as f32)
+    }
+
+    /// Источники приходят вразнобой: то один на порцию впереди, то другой. Раньше отставшему
+    /// дописывали тишину: на раннере 30 минут записи стали 30:38 (27.12.2026).
+    #[test]
+    fn sources_out_of_step_get_no_silence_inside() {
+        let order = (0..6000).flat_map(|i| {
+            if i / 7 % 2 == 0 { [DeviceType::Microphone, DeviceType::System] } else { [DeviceType::System, DeviceType::Microphone] }
+        });
+        let (mic, sys, sent) = through_ring(order);
+        assert_eq!((mic.len(), sys.len()), (sent[0], sent[1]));
+        assert!(intact(&mic, sent[0]) && intact(&sys, sent[1]));
+    }
+
+    /// Звука компьютера нет совсем: микрофон идёт целиком и не ждёт его вечно.
+    #[test]
+    fn microphone_alone_is_whole_and_not_held_back() {
+        let (mic, _, sent) = through_ring((0..3000).map(|_| DeviceType::Microphone));
+        assert_eq!(mic.len(), sent[0]);
+        assert!(intact(&mic, sent[0]));
+
+        let mut ring = AudioMixerRingBuffer::new(48_000);
+        ring.add_samples(DeviceType::Microphone, vec![1.0; 48_000]);
+        assert!(ring.extract_window().is_some(), "за секунду окно ушло дальше");
+    }
+
+    /// Звук компьютера пропал посреди записи, например отключили наушники.
+    #[test]
+    fn microphone_is_whole_when_the_other_source_stops() {
+        let order = (0..4000).flat_map(|i| [Some(DeviceType::Microphone), (i < 1500).then_some(DeviceType::System)]).flatten();
+        let (mic, sys, sent) = through_ring(order);
+        assert_eq!(mic.len(), sent[0]);
+        assert!(intact(&mic, sent[0]) && intact(&sys, sent[1]));
+    }
+
+    /// Звук компьютера включился на секунду позже: микрофон целый, лишней длины нет.
+    #[test]
+    fn late_source_does_not_tear_the_microphone() {
+        let order = (0..4000).flat_map(|i| [Some(DeviceType::Microphone), (i > 94).then_some(DeviceType::System)]).flatten();
+        let (mic, _, sent) = through_ring(order);
+        assert_eq!(mic.len(), sent[0]);
+        assert!(intact(&mic, sent[0]));
     }
 
     /// Остановка: последние доли секунды короче окна смешивания (600 мс) тоже в записи.
