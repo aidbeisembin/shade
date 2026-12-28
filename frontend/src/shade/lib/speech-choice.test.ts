@@ -475,3 +475,27 @@ describe('модель: справа в строке одно', () => {
     expect(choice.ALL_MODELS).toEqual(['gigaam', 'whisper-turbo', 'parakeet', 'whisper-large', 'whisper-medium', 'whisper-small', 'whisper-base', 'whisper-tiny']);
   });
 });
+
+describe('спросить перед загрузкой: какая модель понадобится (владелец 28.12.2026)', () => {
+  const spec = (plan: ReturnType<typeof planModel>, current: Parameters<typeof planModel>[1]) => choice.specOfPlan(plan, current)?.model ?? null;
+  it('выбор модели', () => {
+    const cur = { ...TURBO, language: 'ru' };
+    expect(spec(planModel('gigaam', cur), cur)).toBe(GIGAAM.model);
+    expect(spec(planModel('parakeet', cur), cur)).toBe(PARAKEET.model);
+    expect(spec(planModel('whisper-turbo', cur), cur)).toBe(null); // уже распознаёт
+  });
+  it('смена языка: движок меняется - модель, тот же движок - спрашивать нечего', () => {
+    const giga = { ...GIGAAM, language: 'ru' };
+    const turbo = { ...TURBO, language: 'en' };
+    expect(spec(choice.planLanguage(giga, 'en'), giga)).toBe(TURBO.model);
+    expect(spec(choice.planLanguage(turbo, 'ru'), turbo)).toBe(GIGAAM.model);
+    expect(spec(choice.planLanguage(turbo, 'de'), turbo)).toBe(null);
+    expect(spec(choice.planLanguage(turbo, 'en'), turbo)).toBe(null);
+  });
+  it('качать не стали, нынешняя язык понимает: меняется только язык', async () => {
+    const w = world({ ...TURBO, language: 'en' });
+    app.chooseLanguageOnly('ru', w.deps);
+    expect(w.state.current).toEqual({ ...TURBO, language: 'ru' });
+    expect(w.state.pending).toBeNull();
+  });
+});

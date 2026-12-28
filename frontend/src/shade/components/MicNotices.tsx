@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Notice, NoticeButton } from '@/shade/components/ui/notice';
 import { DOCK_CARD } from '@/shade/components/FinishCard';
 import { SoundCheckDialog } from '@/shade/components/SoundCheck';
+import { openSettingsTab } from '@/shade/lib/open-page';
 import { openPrivacySettings } from '@/shade/lib/onboarding';
 import { offersSystemOnly } from '@/shade/lib/mic-access';
 import type { StartBlocker } from '@/shade/lib/recording';
@@ -61,8 +62,7 @@ function useWindowReturn(cb: () => void) {
 
 /** Настройки Shade на месте (in-place-router.tsx): вкладка «Запись», выбор микрофона. */
 export function openRecordingSettings() {
-  window.history.pushState(null, '', '/?view=settings&tab=recording');
-  window.scrollTo({ top: 0 });
+  openSettingsTab('recording');
 }
 
 /** Чем кончилась перепроверка после настроек: доступ есть или проверить не удалось. */

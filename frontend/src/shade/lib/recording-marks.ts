@@ -77,6 +77,13 @@ export function markDiscarded(folder: string | null, name: string | null, window
   return mark;
 }
 
+/** Записи без текста, которую сохранили намеренно (ждёт распознавания, english-heard.ts), не предлагать удалить. */
+export function markKept(folder: string | null) {
+  if (!folder) return;
+  const m = read();
+  write({ ...m, kept: uniq([...m.kept, folder]) });
+}
+
 export function setEmptyCleanupAsked() {
   write({ ...read(), emptyCleanupAsked: true });
 }

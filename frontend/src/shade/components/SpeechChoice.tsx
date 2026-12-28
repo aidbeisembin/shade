@@ -6,16 +6,19 @@
 //  - ModelChoice: две карточки главных моделей, остальные в свёрнутом списке (Настройки → Распознавание), «Удалить» у скачанной ненужной. Правила: lib/speech-choice.ts,
 //    исполнение: lib/speech-choice-app.ts.
 
-import { useEffect, useId, useMemo, useState } from 'react';
-import { CaretDown, Trash } from '@phosphor-icons/react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { CaretDown, DownloadSimple, Trash } from '@phosphor-icons/react';
 import { useConfig } from '@/contexts/ConfigContext';
 import type { TranscriptModelProps } from '@/types/settings';
 import { LANGUAGES } from '@/constants/languages';
 import { Button } from '@/shade/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/shade/components/ui/dialog';
 import { Spinner } from '@/shade/components/ui/spinner';
-import { ChoiceCard, ChoiceRow, Row, Scale, Segmented, SelectField, SIDE_TEXT } from '@/shade/components/settings/kit';
-import { Waveform } from '@/shade/components/icons';
+import { ChoiceCard, ChoiceRow, Row, Scale, Segmented, SelectField, SIDE_TEXT, StableText } from '@/shade/components/settings/kit';
+import { ModelIcon } from '@/shade/components/ModelIcon';
+import { GUARD_SPEC } from '@/shade/lib/english-heard';
+import { modelSize } from '@/shade/lib/model-size';
+import { typo } from '@/shade/lib/typograph';
 import { corner } from '@/shade/lib/corner';
 import { systemLanguageCode } from '@/shade/lib/system-language';
 import { locale, useLang } from '@/shade/lib/lang';
@@ -30,13 +33,16 @@ import {
   codeOfKind,
   deletable,
   langKind,
+  languageNow,
   modelIdOf,
   modelSide,
   othersOpen,
+  planLanguage,
   prefersRussian,
   recommendedModelId,
   shownSpeech,
   specOf,
+  specOfPlan,
   unfitReason,
   type LangKind,
   type ModelId,
@@ -44,8 +50,8 @@ import {
   type Speech,
   type Unfit,
 } from '@/shade/lib/speech-choice';
-import { chooseLanguage, chooseModel, pendingView, useManualPending, type ChoiceDeps, type ConflictCard } from '@/shade/lib/speech-choice-app';
-import { cancelSpeechModel, checkSpeechModel, deleteSpeechModel, ensureSpeechModel, saveSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
+import { chooseLanguage, chooseLanguageOnly, chooseModel, pendingView, useManualPending, type ChoiceDeps, type ConflictCard } from '@/shade/lib/speech-choice-app';
+import { cancelSpeechModel, checkSpeechModel, deleteSpeechModel, ensureSpeechModel, isDownloading, saveSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
 import { engineName, MODEL_NAME } from '@/shade/lib/speech-names';
 import { chooseVariant, clearPending, pendingModel, readPending, usePendingVariant } from '@/shade/lib/speech-switch';
 import type { SpeechModelSpec, SpeechTarget } from '@/shade/lib/speech-variant';
@@ -205,7 +211,26 @@ export function MeetingLanguage() {
   const { current, shown, deps } = useSpeechChoice();
   const code = shown.language ?? 'auto';
   const kind = langKind(code);
-  const choose = (next: string) => chooseLanguage(next, current, deps);
+  const [ask, setAsk] = useState<DownloadAsk | null>(null);
+  // Язык тянет за собой модель (Русский → GigaAM, English → Whisper Turbo). Не скачана - спросить
+  const choose = (next: string) => {
+    const run = () => chooseLanguage(next, current, deps);
+    const spec = specOfPlan(planLanguage(shown, next), current);
+    if (!spec) return run();
+    void needsDownload(spec).then((needed) => {
+      const id = modelIdOf(spec.provider, spec.model);
+      if (!needed || !id) return run();
+      const keeps = languageNow(current, next);
+      const now = currentName(current);
+      setAsk({
+        id,
+        spec,
+        why: keeps ? t(ABOUT[id]) : tf('modelAskNeeded', { current: now }),
+        run,
+        keep: keeps ? () => chooseLanguageOnly(next, deps) : undefined,
+      });
+    });
+  };
   return (
     <>
       <Row title={t('meetingLangsTitle')} hint={t(LANG_CAPTION[kind])} hintLive wide>
@@ -229,6 +254,7 @@ export function MeetingLanguage() {
           </SelectField>
         </Row>
       )}
+      {ask && <DownloadModelDialog ask={ask} current={current} onClose={() => setAsk(null)} />}
     </>
   );
 }
@@ -253,36 +279,65 @@ function aboutOf(id: ModelId, language: string, selected: boolean): StringKey {
   return id === 'gigaam' && !selected ? 'modelGigaamSwitches' : UNFIT[reason];
 }
 
-/** Ход загрузки выбранной модели под её описанием: качается, не скачалась, пропала. */
-function DownloadStatus({ spec, waiting }: { spec: SpeechModelSpec; waiting: boolean }) {
+/** Что спросить перед загрузкой: какая модель, сколько займёт, что изменится. */
+interface DownloadAsk {
+  id: ModelId;
+  spec: SpeechModelSpec;
+  /** Первая строка окна: зачем эта модель. */
+  why: string;
+  run: () => void;
+  /** Сменили язык, а нынешняя модель его понимает: «Оставить …» вместо «Отмена». */
+  keep?: () => void;
+}
+
+/** Модель не скачана: спросить до загрузки (владелец 28.12.2026). */
+function DownloadModelDialog({ ask, current, onClose }: { ask: DownloadAsk; current: Speech; onClose: () => void }) {
   useLang();
-  const { state, retry, checked, active } = useSpeechModel(spec);
+  // GigaAM тянет за собой Whisper tiny (определитель английского, SpeechKeeper): размер называем общий
+  const guard = useSpeechModel(GUARD_SPEC);
+  const withGuard = ask.id === 'gigaam' && guard.checked && !guard.state.ready;
   useEffect(() => {
-    void checkSpeechModel(spec);
-  }, [spec]);
-  if (state.ready) return null;
-  if (state.failed) {
-    return (
-      <span className="mt-2 flex flex-wrap items-center gap-3 text-sm text-foreground">
-        <span>{waiting ? t('variantFailed') : t('rerecDownloadFailed')}</span>
-        <Button variant="outline" size="sm" disabled={state.retrying} onClick={retry}>
-          {state.retrying && <Spinner size={16} tone="inherit" />}
-          {t('retry')}
-        </Button>
-      </span>
-    );
-  }
-  if (waiting || active) return <span className="mt-1 block text-sm font-medium text-foreground">{tf('variantDownloading', { p: Math.round(state.percent) })}</span>;
-  if (!checked) return null;
-  // Записана, а модели нет (удалили, повреждена): запись идёт на запасной
+    void checkSpeechModel(GUARD_SPEC);
+  }, []);
+  const size = modelSize(ask.spec.mb + (withGuard ? GUARD_SPEC.mb : 0));
+  const name = MODEL_NAME[ask.id];
+  const now = currentName(current);
+  const finish = (action?: () => void) => {
+    action?.();
+    onClose();
+  };
   return (
-    <span className="mt-2 flex flex-wrap items-center gap-3 text-sm text-foreground">
-      <span>{t('variantMissing')}</span>
-      <Button variant="outline" size="sm" onClick={() => void ensureSpeechModel(spec)}>
-        {t('rerecDownload')}
-      </Button>
-    </span>
+    <Dialog open onOpenChange={(v) => !v && onClose()}>
+      <DialogContent>
+        <DialogTitle>{tf('modelAskTitle', { name })}</DialogTitle>
+        <DialogDescription>{typo(ask.why)}</DialogDescription>
+        <p className="mt-1 text-sm leading-5 text-foreground">
+          {typo(current.provider === ask.spec.provider && current.model === ask.spec.model ? tf('modelAskSizeOnly', { size }) : tf('modelAskSize', { size, current: now }))}
+          {withGuard && <span className="mt-1 block text-muted-foreground">{typo(t('modelAskGuard'))}</span>}
+        </p>
+        <DialogFooter>
+          <Button variant="outline" size="main" onClick={() => finish(ask.keep)}>
+            {ask.keep ? tf('modelAskKeep', { current: now }) : t('cancel')}
+          </Button>
+          <Button size="main" onClick={() => finish(ask.run)}>
+            <DownloadSimple />
+            {t('modelDownload')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
+}
+
+/** Имя модели, что распознаёт сейчас. */
+function currentName(current: Speech): string {
+  const id = modelIdOf(current.provider, current.model);
+  return id ? MODEL_NAME[id] : t('modelCurrentFallback');
+}
+
+/** Нужна ли загрузка: модель не скачана и ещё не качается. */
+async function needsDownload(spec: SpeechModelSpec): Promise<boolean> {
+  return !(await checkSpeechModel(spec)) && !isDownloading(spec);
 }
 
 /** Подтверждение удаления модели: размер, что будет, ошибка ядра в том же окне. */
@@ -308,7 +363,7 @@ export function DeleteModelDialog({ name, mb, onDelete, onClose }: { name: strin
     <Dialog open onOpenChange={(v) => !v && !busy && onClose()}>
       <DialogContent>
         <DialogTitle>{tf('modelDeleteTitle', { name })}</DialogTitle>
-        <DialogDescription>{tf('modelDeleteHint', { mb })}</DialogDescription>
+        <DialogDescription>{tf('modelDeleteHint', { size: modelSize(mb) })}</DialogDescription>
         {error && (
           <p role="alert" className="text-sm font-medium text-foreground">
             {tf('modelDeleteFailed', { error })}
@@ -328,9 +383,18 @@ export function DeleteModelDialog({ name, mb, onDelete, onClose }: { name: strin
   );
 }
 
-/** Правая часть строки: размер, ход загрузки или «Удалить». */
+/** Справа одно: размер нескачанной, ход загрузки или «Удалить». */
 function SideView({ side, name, onDelete }: { side: ModelSide; name: string; onDelete: () => void }) {
-  if (side.kind === 'size') return <span className={cn(SIDE_TEXT, 'text-muted-foreground')}>{tf('modelSizeMb', { mb: side.mb })}</span>;
+  if (side.kind === 'size') {
+    const size = modelSize(side.mb);
+    return (
+      <span className={cn(SIDE_TEXT, 'inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground')}>
+        <DownloadSimple className="size-4" aria-hidden />
+        <span aria-hidden>{size}</span>
+        <span className="sr-only">{tf('modelDownloadLabel', { size })}</span>
+      </span>
+    );
+  }
   if (side.kind === 'progress') return <span className={cn(SIDE_TEXT, 'font-medium text-foreground')}>{tf('modelPercent', { p: side.percent })}</span>;
   if (side.kind === 'delete') {
     return (
@@ -365,6 +429,7 @@ function ModelOption({
   waiting,
   recording,
   onSelect,
+  onDownload,
 }: {
   id: ModelId;
   /** Главная модель карточкой, остальные строкой. */
@@ -377,30 +442,62 @@ function ModelOption({
   waiting: boolean;
   recording: boolean;
   onSelect: () => void;
+  /** Модель записана, а файла нет: спросить и скачать. */
+  onDownload: (spec: SpeechModelSpec) => void;
 }) {
   useLang();
   const spec = specOf(id, shown.provider, shown.model);
   const canDelete = deletable(id, spec, { current, shown, recording, recommended });
-  const { state, checked, active } = useSpeechModel(spec);
+  const { state, checked, active, retry } = useSpeechModel(spec);
   useEffect(() => {
     void checkSpeechModel(spec);
   }, [spec]);
   const [confirming, setConfirming] = useState(false);
+  const name = MODEL_NAME[id];
   const side = modelSide({ selected, checked, ready: state.ready, active, percent: state.percent, canDelete, mb: spec.mb });
+
+  // Ход загрузки выбранной встаёт на место описания, а кнопка справа внизу: высота не меняется
+  const about = t(aboutOf(id, language, selected));
+  const downloading = (p: number) => tf('variantDownloading', { p });
+  const failed = waiting ? t('variantFailed') : t('rerecDownloadFailed');
+  let status: string | null = null;
+  let action: ReactNode = null;
+  if (selected && !state.ready) {
+    if (state.failed) {
+      status = failed;
+      action = (
+        <Button variant="outline" size="sm" disabled={state.retrying} onClick={retry}>
+          {state.retrying && <Spinner size={16} tone="inherit" />}
+          {t('retry')}
+        </Button>
+      );
+    } else if (waiting || active) status = downloading(Math.round(state.percent));
+    else if (checked) {
+      // Записана, а модели нет (удалили, повреждена): запись идёт на запасной
+      status = t('variantMissing');
+      action = (
+        <Button variant="outline" size="sm" onClick={() => onDownload(spec)}>
+          {t('modelDownload')}
+        </Button>
+      );
+    }
+  }
+  const variants = [about, t(ABOUT[id]), downloading(100), failed, t('variantMissing'), ...(id === 'gigaam' ? [t('modelGigaamSwitches')] : [])];
+
   const view = {
     checked: selected,
     onSelect,
-    title: MODEL_NAME[id],
+    icon: <ModelIcon id={id} />,
+    title: name,
     badge: recommended === id ? t('modelBadge') : undefined,
-    about: t(aboutOf(id, language, selected)),
-    status: selected ? <DownloadStatus spec={spec} waiting={waiting} /> : undefined,
+    about: <StableText value={status ?? about} variants={variants} strong={status !== null} />,
     facts: <ModelFacts id={id} />,
-    side: side.kind === 'none' ? undefined : <SideView side={side} name={MODEL_NAME[id]} onDelete={() => setConfirming(true)} />,
+    side: action ?? (side.kind === 'none' ? undefined : <SideView side={side} name={name} onDelete={() => setConfirming(true)} />),
   };
   return (
     <>
-      {card ? <ChoiceCard {...view} icon={<Waveform className="size-5" />} /> : <ChoiceRow {...view} />}
-      {confirming && <DeleteModelDialog name={MODEL_NAME[id]} mb={spec.mb} onDelete={() => deleteSpeechModel(spec)} onClose={() => setConfirming(false)} />}
+      {card ? <ChoiceCard {...view} /> : <ChoiceRow {...view} />}
+      {confirming && <DeleteModelDialog name={name} mb={spec.mb} onDelete={() => deleteSpeechModel(spec)} onClose={() => setConfirming(false)} />}
     </>
   );
 }
@@ -421,11 +518,14 @@ export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void
   const [toggled, setToggled] = useState<boolean | null>(null);
   const open = othersOpen(selected, toggled);
   const othersId = useId();
+  const [ask, setAsk] = useState<DownloadAsk | null>(null);
 
   const pick = (next: ModelId) => {
     // Выбрали из раскрытого списка главную карточку: список под рукой не захлопывается
     setToggled(open);
-    void chooseModel(next, current, deps).catch((error) => log('выбор модели не записался', error));
+    const run = () => void chooseModel(next, current, deps).catch((error) => log('выбор модели не записался', error));
+    const spec = specOf(next, shown.provider, shown.model);
+    void needsDownload(spec).then((needed) => (needed ? setAsk({ id: next, spec, why: t(aboutOf(next, language, false)), run }) : run()));
   };
 
   const option = (id: ModelId, card?: boolean) => (
@@ -441,6 +541,7 @@ export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void
       waiting={waiting}
       recording={isRecording}
       onSelect={() => pick(id)}
+      onDownload={(spec) => setAsk({ id, spec, why: t(ABOUT[id]), run: () => void ensureSpeechModel(spec) })}
     />
   );
 
@@ -459,7 +560,7 @@ export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void
             <ChoiceRow checked onSelect={() => undefined} title={tf('modelUnknown', { name: engineName(shown.provider, shown.model) })} />
           </div>
         )}
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{MAIN_MODELS.map((id) => option(id, true))}</div>
+        <div className="grid grid-cols-1 gap-2 min-[820px]:grid-cols-2">{MAIN_MODELS.map((id) => option(id, true))}</div>
         <button
           type="button"
           aria-expanded={open}
@@ -471,9 +572,10 @@ export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void
           <CaretDown weight="bold" className={cn('size-4 text-muted-foreground transition-transform', open && 'rotate-180')} aria-hidden />
         </button>
         <div id={othersId} hidden={!open}>
-          {open && <div className="-mx-3 mt-1 flex flex-col">{OTHER_MODELS.map((id) => option(id))}</div>}
+          {open && <div className="mt-1 flex flex-col gap-1">{OTHER_MODELS.map((id) => option(id))}</div>}
         </div>
       </div>
+      {ask && <DownloadModelDialog ask={ask} current={current} onClose={() => setAsk(null)} />}
       {isRecording && <p className="py-2 text-sm font-medium text-foreground">{t('speechNextMeeting')}</p>}
     </>
   );

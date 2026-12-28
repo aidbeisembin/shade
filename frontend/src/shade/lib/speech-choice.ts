@@ -22,6 +22,7 @@ import {
   GIGAAM_PROVIDER,
   GIGAAM_SPEC,
   isWhisperTurbo,
+  modelOf,
   PARAKEET_PROVIDER,
   RU_EN_LANG,
   targetOf,
@@ -264,6 +265,17 @@ export function languageNow(current: Speech, next: string): boolean {
   if (current.language === next) return false;
   const id = modelIdOf(current.provider, current.model);
   return id !== null && unfitReason(id, next) === null;
+}
+
+/**
+ * Какая модель понадобится, если нажать `next` или сменить язык (владелец 28.12.2026: перед загрузкой
+ * спрашивать). `null`: движок не меняется, качать нечего. Скачана ли она, проверяет экран.
+ */
+export function specOfPlan(plan: Plan, current: Speech): SpeechModelSpec | null {
+  if (plan.kind === 'manual') return plan.spec;
+  if (plan.kind !== 'variant' && plan.kind !== 'reset') return null;
+  const spec = modelOf(plan.variant, current.model);
+  return spec.provider === current.provider && spec.model === current.model ? null : spec;
 }
 
 /**

@@ -6,6 +6,7 @@ import {
   runAfterMeeting,
   setEnglishEnv,
   shouldSwitch,
+  silentForeign,
   type EnglishCard,
   type EnglishDeps,
   type EnglishEnv,
@@ -49,6 +50,7 @@ function world(start: CurrentSpeech = GIGAAM, over: Partial<EnglishDeps> = {}, s
   let hidden = 0;
   const env: EnglishEnv = { current: () => current };
   const deps: EnglishDeps = {
+    ready: async () => true,
     obtain: async (spec) => {
       calls.push(`obtain ${spec.model}`);
       return true;
@@ -303,5 +305,60 @@ describe('«Услышан английский»: очередь', () => {
     await first;
     await second;
     expect(order).toEqual(['start m1', 'end m1', 'start m2', 'end m2']);
+  });
+});
+
+describe('запись без единого слова на GigaAM: говорили не на русском (владелец 28.12.2026)', () => {
+  const base = { provider: 'gigaam', speechSeconds: 40, chunks: 6, failed: false };
+  it('когда это другой язык, а не шум', () => {
+    expect(silentForeign(base)).toBe(true);
+    expect(silentForeign({ ...base, speechSeconds: 7.9 })).toBe(false); // кашель, пара слов
+    expect(silentForeign({ ...base, speechSeconds: null, chunks: 3 })).toBe(true);
+    expect(silentForeign({ ...base, speechSeconds: null, chunks: 2 })).toBe(false);
+    expect(silentForeign({ ...base, chunks: 0 })).toBe(false); // детектор молчал
+    expect(silentForeign({ ...base, failed: true })).toBe(false); // нет модели или сбой: своя карточка
+    expect(silentForeign({ ...base, provider: 'localWhisper' })).toBe(false);
+    expect(silentForeign({ ...base, provider: null })).toBe(false);
+  });
+  it('Turbo скачана: распознаётся в ru-en, счёт определителя не нужен, «Вернуть» нет', async () => {
+    const w = world(GIGAAM, { rerecognize: async () => ({ ok: true, segments: 12 }) });
+    expect(await afterMeeting('m1', '/f', null, w.env, w.deps, true)).toBe('done');
+    expect(kinds(w.cards)).toEqual(['working:download', 'working:rerec', 'recognized']);
+    expect(w.replaced).toEqual(['m1']);
+  });
+  it('модель сменили посреди записи: всё равно распознаётся', async () => {
+    const w = world(RU_EN);
+    expect(await afterMeeting('m1', '/f', null, w.env, w.deps, true)).toBe('done');
+  });
+  it('и Turbo слов не нашла: честная карточка', async () => {
+    const w = world(GIGAAM, { rerecognize: async () => ({ ok: true, segments: 0 }) });
+    expect(await afterMeeting('m1', '/f', null, w.env, w.deps, true)).toBe('nothing');
+    expect(last(w.cards).kind).toBe('nothing');
+  });
+  it('Turbo не скачана: сначала вопрос, загрузка только по нажатию (и для «Услышан английский»)', async () => {
+    for (const silent of [true, false]) {
+      const w = world(GIGAAM, { ready: async () => false });
+      expect(await afterMeeting('m1', '/f', HEARD, w.env, w.deps, silent)).toBe('asked');
+      expect(w.calls).toEqual([]);
+      const ask = last(w.cards);
+      if (ask.kind !== 'ask') throw new Error('нет вопроса');
+      expect(ask.mb).toBe(547);
+      ask.accept();
+      await tick();
+      expect(w.calls[0]).toBe('obtain large-v3-turbo-q5_0');
+      expect(last(w.cards).kind).toBe(silent ? 'recognized' : 'done');
+    }
+  });
+  it('нет сети: «Повторить» идёт тем же путём', async () => {
+    let online = false;
+    const w = world(GIGAAM, { obtain: async () => online });
+    expect(await afterMeeting('m1', '/f', null, w.env, w.deps, true)).toBe('offline');
+    const card = last(w.cards);
+    if (card.kind !== 'failed') throw new Error('нет ошибки');
+    expect(card.silent).toBe(true);
+    online = true;
+    card.retry();
+    await tick();
+    expect(last(w.cards).kind).toBe('recognized');
   });
 });

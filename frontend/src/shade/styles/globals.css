@@ -1082,13 +1082,19 @@ html body[data-scroll-locked] {
 
 :root {
   --live-alpha: 0.55;
+  /* Кромка капсулы: в светлой теме тёмная, в тёмной белая */
+  --live-edge: 0 0% 0%;
+}
+
+.dark {
+  --live-edge: 0 0% 100%;
 }
 
 .shade-glass-live {
   --glass-alpha: var(--live-alpha);
+  /* Кромка одна, волосяная (::before): второе кольцо снаружи и белая линия сверху складывались с ней в
+     толстую контрастную обводку (владелец 28.12.2026) */
   box-shadow:
-    inset 0 1px 0 0 hsl(0 0% 100% / var(--glass-rim)),
-    0 0 0 1px hsl(var(--glass-edge)),
     inset 0 10px 14px -12px hsl(0 0% 100% / var(--glass-rim)),
     inset 0 -12px 16px -12px hsl(0 0% 0% / 0.1),
     0 12px 32px -12px hsl(var(--glass-shadow));
@@ -1097,14 +1103,10 @@ html body[data-scroll-locked] {
 
 .shade-glass-live::before {
   --glint: 140deg;
-  padding: 1.5px;
+  padding: 1px;
   opacity: 1;
-  background: linear-gradient(var(--glint), hsl(0 0% 100%), hsl(0 0% 100% / 0.12) 34%, hsl(0 0% 100% / 0.12) 66%, hsl(0 0% 100% / 0.75));
+  background: linear-gradient(var(--glint), hsl(var(--live-edge) / 0.2), hsl(var(--live-edge) / 0.09) 34%, hsl(var(--live-edge) / 0.09) 66%, hsl(var(--live-edge) / 0.15));
   transition: --glint 0.5s ease;
-}
-
-.dark .shade-glass-live::before {
-  opacity: 0.45;
 }
 
 .shade-glass-live:hover::before {

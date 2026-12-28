@@ -2,7 +2,9 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { corner } from './corner';
-import { obtainSpeechModel } from './speech-model';
+import { modelSize } from './model-size';
+import { checkSpeechModel, obtainSpeechModel } from './speech-model';
+import { MODEL_NAME } from './speech-names';
 import { subscribe } from './tauri-events';
 import { ENGLISH_CARD_ID, isAutoRerecognizing, type EnglishCard, type EnglishDeps } from './english-heard';
 import { startSummary, summaryToMarkdown } from './meeting';
@@ -10,7 +12,7 @@ import { titler } from './title-service';
 import { summaryKindOf, type SummaryReply } from './summary-kind';
 import { isTrashed, onTrashChange } from './meeting-trash';
 import { shadeToast } from './toasts';
-import { t } from '@/shade/strings';
+import { t, tf } from '@/shade/strings';
 
 /** Как часто спрашивать ядро, кончилась ли запись. */
 const IDLE_POLL_MS = 3000;
@@ -22,12 +24,32 @@ const log = (message: string, extra?: unknown) =>
   extra === undefined ? console.info('[shade] английский:', message) : console.info('[shade] английский:', message, extra);
 
 function show(card: EnglishCard) {
+  const name = MODEL_NAME['whisper-turbo'];
   switch (card.kind) {
+    case 'ask':
+      // Без срока: без ответа встреча останется без текста (или с текстом GigaAM). Закрыли - «Распознать заново» на странице встречи
+      corner.show({
+        id: ENGLISH_CARD_ID,
+        timeout: null,
+        view: {
+          icon: 'info',
+          title: t(card.reason === 'silent' ? 'enAskTitle' : 'enHeardDoneTitle'),
+          hint: tf('enAskHint', { name, size: modelSize(card.mb) }),
+          action: { label: t('modelDownload'), onClick: card.accept },
+        },
+      });
+      return;
+    case 'recognized':
+      corner.show({ id: ENGLISH_CARD_ID, timeout: null, view: { icon: 'done', title: t('enForeignDoneTitle'), hint: tf('enForeignDoneHint', { name }) } });
+      return;
+    case 'nothing':
+      corner.show({ id: ENGLISH_CARD_ID, timeout: null, view: { icon: 'info', title: t('enNothingTitle'), hint: t('enNothingHint') } });
+      return;
     case 'working':
       corner.show({
         id: ENGLISH_CARD_ID,
         timeout: null,
-        view: { icon: 'progress', title: t('enHeardWorkingTitle'), hint: t(card.step === 'download' ? 'enHeardDownloading' : card.step === 'wait' ? 'enHeardWaiting' : 'enHeardRerecognizing'), closable: false },
+        view: { icon: 'progress', title: t(card.silent ? 'enForeignWorkingTitle' : 'enHeardWorkingTitle'), hint: t(card.step === 'download' ? 'enHeardDownloading' : card.step === 'wait' ? 'enHeardWaiting' : 'enHeardRerecognizing'), closable: false },
       });
       return;
     case 'done':
@@ -46,8 +68,8 @@ function show(card: EnglishCard) {
         view: {
           icon: 'problem',
           role: 'alert',
-          title: t('enHeardFailedTitle'),
-          hint: t(card.reason === 'offline' ? 'enHeardOffline' : 'enHeardError'),
+          title: t(card.silent ? 'enForeignFailedTitle' : 'enHeardFailedTitle'),
+          hint: t(card.silent ? (card.reason === 'offline' ? 'enForeignOffline' : 'enForeignError') : card.reason === 'offline' ? 'enHeardOffline' : 'enHeardError'),
           action: { label: t('enHeardRetry'), onClick: card.retry },
         },
       });
@@ -65,16 +87,16 @@ function show(card: EnglishCard) {
 }
 
 function rerecognize(args: { meetingId: string; meetingFolderPath: string; language: string; model: string; provider: string }) {
-  return new Promise<{ ok: true } | { ok: false; error: string }>((resolve) => {
+  return new Promise<{ ok: true; segments?: number } | { ok: false; error: string }>((resolve) => {
     // Подписка до команды: событие не теряется, даже если ядро ответит сразу
     const offs: (() => void)[] = [];
-    const finish = (r: { ok: true } | { ok: false; error: string }) => {
+    const finish = (r: { ok: true; segments?: number } | { ok: false; error: string }) => {
       offs.forEach((off) => off());
       resolve(r);
     };
     offs.push(
-      subscribe<{ meeting_id?: string }>('retranscription-complete', (e) => {
-        if (e.payload?.meeting_id === args.meetingId) finish({ ok: true });
+      subscribe<{ meeting_id?: string; segments_count?: number }>('retranscription-complete', (e) => {
+        if (e.payload?.meeting_id === args.meetingId) finish({ ok: true, segments: e.payload.segments_count });
       }),
       subscribe<{ meeting_id?: string; error?: string }>('retranscription-error', (e) => {
         if (e.payload?.meeting_id === args.meetingId) finish({ ok: false, error: e.payload?.error ?? 'error' });
@@ -131,6 +153,7 @@ async function rebuildSummary(meetingId: string) {
 }
 
 export const englishDeps: EnglishDeps = {
+  ready: (spec) => checkSpeechModel(spec),
   obtain: (spec) => obtainSpeechModel(spec),
   waitIdle,
   rerecognize,
@@ -160,7 +183,7 @@ export const englishDeps: EnglishDeps = {
 
 /**
  * Только в разработке: карточка без настоящей записи для снимков.
- * ?english=download|wait|rerec|done|offline|error|reverted|revert-failed (язык: ?lang=…).
+ * ?english=download|wait|rerec|done|offline|error|reverted|revert-failed|ask|recognized|nothing (язык: ?lang=…).
  */
 export function previewEnglishCard(): boolean {
   if (process.env.NODE_ENV !== 'development' || typeof window === 'undefined') return false;
@@ -169,7 +192,11 @@ export function previewEnglishCard(): boolean {
   const card: EnglishCard | null =
     kind === 'download' || kind === 'wait' || kind === 'rerec'
       ? { kind: 'working', step: kind }
-      : kind === 'done'
+      : kind === 'ask'
+        ? { kind: 'ask', reason: 'silent', mb: 547, accept: noop }
+        : kind === 'recognized' || kind === 'nothing'
+        ? { kind }
+        : kind === 'done'
         ? { kind: 'done', revert: () => show({ kind: 'reverted' }) }
         : kind === 'offline' || kind === 'error'
           ? { kind: 'failed', reason: kind, retry: noop }

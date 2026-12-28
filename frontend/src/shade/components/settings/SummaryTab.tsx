@@ -22,6 +22,7 @@ import { Skeleton } from '@/shade/components/ui/skeleton';
 import { ChoiceRow, FIELD, Row, Section, SelectField } from '@/shade/components/settings/kit';
 import { DeleteModelDialog, languageName } from '@/shade/components/SpeechChoice';
 import { useLang } from '@/shade/lib/lang';
+import { modelSize } from '@/shade/lib/model-size';
 import {
   bestFirst,
   builtinSide,
@@ -196,7 +197,7 @@ function BuiltinList({ selected, onSelect }: { selected: string; onSelect: (name
         if (side === 'download') {
           action = (
             <Button variant="ghost" size="sm" className="hover:bg-input" onClick={() => void download(m.name)}>
-              {t('summaryDownload')} · {tf('modelSizeMb', { mb: m.size_mb })}
+              {t('summaryDownload')} · {modelSize(m.size_mb)}
             </Button>
           );
         } else if (side === 'cancel') {
