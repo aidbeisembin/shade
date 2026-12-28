@@ -101,6 +101,13 @@ test('ставится и не получилось: «Что нового» н�
   expect(render({ kind: 'failed', version: '0.5.0-beta.6' }).whatsNew()).toHaveLength(0);
 });
 
+test('ранняя версия: страницы выпуска нет, ссылки тоже, «Обновить» на месте', () => {
+  const { whatsNew, action, text } = render({ kind: 'ready', version: '0.5.0-beta.6.23' });
+  expect(whatsNew()).toHaveLength(0);
+  expect(action()).toHaveLength(1);
+  expect(text()).toContain('Встречи и настройки останутся');
+});
+
 test('английский: «What’s new» ведёт на английскую страницу', () => {
   resetLangForTests('en');
   opened.length = 0;

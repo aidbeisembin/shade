@@ -5,7 +5,10 @@ name: "Shade release"
 # workflow_dispatch: та же сборка и проверки без публикации, файлы в артефакте прогона.
 #   signing=secrets (по умолчанию): подпись из секретов, без них прогон падает с понятной ошибкой;
 #   signing=throwaway: одноразовые сертификат и ключ обновлений внутри прогона, чтобы проверить
-#   весь путь до того, как заданы секреты. Публикации нет ни в одном режиме dispatch.
+#   весь путь до того, как заданы секреты;
+#   channel=none (по умолчанию): публикации нет;
+#   channel=early: ранняя версия, уходит в отдельный релиз early (pre-release). Её видят только те, кто
+#   однажды поставил раннюю сборку; общий выпуск не трогается. Подробно: docs/release.md.
 # Секреты и шаги владельца: docs/release.md. Переход на Developer ID: заменить секреты MACOS_*
 # и добавить APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID (нотаризация включится сама), workflow тот же.
 
@@ -19,6 +22,11 @@ on:
         type: choice
         options: [secrets, throwaway]
         default: secrets
+      channel:
+        description: 'Публикация: none (нет) или early (ранняя версия, только для проверяющих)'
+        type: choice
+        options: [none, early]
+        default: none
 
 concurrency:
   group: shade-release-${{ github.ref }}
@@ -34,15 +42,26 @@ jobs:
     timeout-minutes: 120
     env:
       PUBLISH: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+      EARLY: ${{ inputs.channel == 'early' }}
       REPO_URL: https://github.com/${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Version matches tag (scripts/release/check-version.sh)
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING: ${{ inputs.signing }}
         run: |
           if [ "$PUBLISH" = true ]; then
             bash scripts/release/check-version.sh "$GITHUB_REF_NAME"
+          elif [ "$EARLY" = true ]; then
+            [ "$SIGNING" = secrets ] || { echo "::error::Ранняя версия подписывается только секретами: signing=secrets"; exit 1; }
+            last=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+            v=$(bash scripts/release/early-version.sh "$last" "$GITHUB_RUN_NUMBER")
+            echo "Вышла $last, ранняя версия $v"
+            echo "version=$v" >> "$GITHUB_OUTPUT"
+            echo "EARLY_VERSION=$v" >> "$GITHUB_ENV"
           else
             bash scripts/release/check-version.sh
           fi
@@ -146,12 +165,8 @@ jobs:
           # ни мест значков
           TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
         run: |
-          # Интерфейс уже собран шагом выше (beforeBuildCommand снят). В режиме throwaway публичный ключ
-          # одноразовый (сборка не публикуется).
-          # Окно .dmg: фон с шагами установки (scripts/release/dmg/make-background.swift, 680x480 pt);
-          # места значков совпадают с картинкой. tauri.conf.json не трогаем: всё через --config
-          dmg=$(jq -nc --arg bg "$GITHUB_WORKSPACE/scripts/release/dmg/background.png" '{background: $bg, windowSize: {width: 680, height: 480}, appPosition: {x: 170, y: 120}, applicationFolderPosition: {x: 510, y: 120}}')
-          config=$(jq -nc --arg k "${DRY_UPDATER_PUBKEY:-}" --argjson dmg "$dmg" '{build: {beforeBuildCommand: null}, bundle: {createUpdaterArtifacts: true, macOS: {dmg: $dmg}}} + (if $k == "" then {} else {plugins: {updater: {pubkey: $k}}} end)')
+          # Чем сборка отличается от tauri.conf.json: scripts/release/build-config.sh
+          config=$(bash "$GITHUB_WORKSPACE/scripts/release/build-config.sh" "$GITHUB_WORKSPACE/scripts/release/dmg/background.png")
           echo "$config" | jq .
           pnpm tauri build --target aarch64-apple-darwin --bundles app,dmg --config "$config" --features coreml
 
@@ -213,13 +228,19 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           OUT: ${{ steps.files.outputs.out }}
         run: |
-          tag="v$VERSION"
-          bash scripts/release/make-latest-json.sh "$VERSION" \
-            "$REPO_URL/releases/download/$tag/Shade_aarch64.app.tar.gz" \
-            "$OUT/Shade_aarch64.app.tar.gz.sig" \
-            "$(bash scripts/release/release-summary.sh "$VERSION" text ru)" > "$OUT/latest.json"
+          if [ "$EARLY" = true ]; then
+            url="$REPO_URL/releases/download/early/Shade_aarch64-$VERSION.app.tar.gz"
+            summary="Тестовая сборка"
+          else
+            url="$REPO_URL/releases/download/v$VERSION/Shade_aarch64.app.tar.gz"
+            summary=$(bash scripts/release/release-summary.sh "$VERSION" text ru)
+          fi
+          bash scripts/release/make-latest-json.sh "$VERSION" "$url" "$OUT/Shade_aarch64.app.tar.gz.sig" "$summary" > "$OUT/latest.json"
           (cd "$OUT" && shasum -a 256 Shade_aarch64.dmg Shade_aarch64.app.tar.gz install.sh latest.json > SHA256SUMS.txt)
-          bash scripts/release/release-notes.sh "$VERSION" "$OUT/SHA256SUMS.txt" > "$RUNNER_TEMP/notes.md"
+          # Описание релиза только у общего выпуска: у ранней версии текста выпуска нет
+          if [ "$EARLY" != true ]; then
+            bash scripts/release/release-notes.sh "$VERSION" "$OUT/SHA256SUMS.txt" > "$RUNNER_TEMP/notes.md"
+          fi
           cat "$OUT/latest.json"
           cat "$OUT/SHA256SUMS.txt"
 
@@ -264,6 +285,33 @@ jobs:
             || { echo "::error::install.sh не поставил этот .dmg. Подпись в секретах (MACOS_SIGNING_IDENTITY) и SIGNER в scripts/install.sh должны совпадать"; exit 1; }
           test -d "$apps/Shade.app"
 
+      # Настоящие приложения: вышедшая версия, поверх неё новая, потом снова вышедшая, на вымышленных
+      # встречах. У выпуска по тегу шага нет: его код уже прошёл это ранней версией
+      - name: Upgrade over existing meetings (scripts/release/smoke-upgrade.sh)
+        if: env.PUBLISH != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          APP: ${{ steps.files.outputs.app }}
+          CHANNEL: ${{ inputs.channel }}
+        run: bash scripts/release/smoke-upgrade.sh "$APP" "$VERSION" "$RUNNER_TEMP/shots" "$CHANNEL"
+
+      - name: Upload window screenshot (artifact)
+        if: always() && env.PUBLISH != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-${{ github.run_number }}
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Publish early version (scripts/release/publish-early.sh)
+        if: env.EARLY == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          OUT: ${{ steps.files.outputs.out }}
+        run: bash scripts/release/publish-early.sh "$OUT" "$VERSION" "$GITHUB_SHA"
+
       # Обычный релиз, не pre-release: /releases/latest (эндпоинт обновлений и install.sh)
       # pre-release не видит
       - name: Publish GitHub Release (tag only)
@@ -277,6 +325,17 @@ jobs:
             --title "Shade $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest --verify-tag \
             "$OUT/Shade_aarch64.dmg" "$OUT/Shade_aarch64.app.tar.gz" "$OUT/Shade_aarch64.app.tar.gz.sig" \
             "$OUT/latest.json" "$OUT/install.sh" "$OUT/SHA256SUMS.txt"
+
+      # Общий выпуск приходит и тем, кто на ранних версиях: иначе они остались бы на последней ранней
+      - name: Offer this release to early versions (tag only)
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUT: ${{ steps.files.outputs.out }}
+        run: |
+          if gh release view early --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload early --repo "$GITHUB_REPOSITORY" --clobber "$OUT/latest.json"
+          fi
 
       - name: Remove signing keychain
         if: always()

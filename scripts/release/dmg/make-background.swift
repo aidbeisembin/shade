@@ -5,7 +5,9 @@
 // ниже с ней совпадают: Shade в (170, 120), «Программы» в (510, 120), значки 128 pt.
 // Видно только верхние 420 pt: из 480 pt окна Finder отдаёт около 32 pt заголовку и 28 pt строке пути
 // (она видна, если у человека включено «Показать строку пути»). Всё содержимое выше 410 pt.
-// Цвет подписей под значками Finder подбирает сам по яркости картинки.
+// Подписи под значками Finder на картинке пишет чёрным даже в тёмной теме (снимок владельца 27.12.2026,
+// macOS 27): на #111 «Applications» не видно. Под подписями серые плашки #767676: на них читается и
+// чёрный, и белый текст (4,5:1).
 import AppKit
 
 let W: CGFloat = 680, H: CGFloat = 480, scale: CGFloat = 2
@@ -71,6 +73,12 @@ func draw(_ str: NSAttributedString, x: CGFloat, y: CGFloat, center: Bool = true
 }
 
 func width(_ s: String, _ f: NSFont) -> CGFloat { NSAttributedString(string: s, attributes: [.font: f]).size().width }
+
+// Плашки под подписями значков: центр подписи на 84,5 pt ниже центра значка (текст 16 pt, как у Tauri)
+NSColor(srgbRed: 0.463, green: 0.463, blue: 0.463, alpha: 1).setFill()
+for (x, w) in [(170, 76), (510, 112)] as [(CGFloat, CGFloat)] {
+    NSBezierPath(roundedRect: NSRect(x: x - w / 2, y: 192.5, width: w, height: 24), xRadius: 12, yRadius: 12).fill()
+}
 
 // 1. Перетащить: стрелка между значками и подпись над ней
 let arrowY: CGFloat = 120
