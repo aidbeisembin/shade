@@ -3,21 +3,21 @@
 // Язык встреч и модель распознавания (решение владельца 04.12.2026, docs/ui/settings.md):
 //  - MeetingLanguage: один выбор «Русский», «English», «Русский и английский», «Другой…» (Настройки →
 //    Общие). LangOptions: те же три первых пункта на первом запуске и в «Распознать заново».
-//  - ModelChoice: «Авто», две карточки главных моделей, остальные строками (Настройки → Распознавание), «Удалить» у скачанной ненужной. Правила: lib/speech-choice.ts,
+//  - ModelChoice: две карточки главных моделей, остальные в свёрнутом списке (Настройки → Распознавание), «Удалить» у скачанной ненужной. Правила: lib/speech-choice.ts,
 //    исполнение: lib/speech-choice-app.ts.
 
-import { useEffect, useMemo, useState } from 'react';
-import { Trash } from '@phosphor-icons/react';
+import { useEffect, useId, useMemo, useState } from 'react';
+import { CaretDown, Trash } from '@phosphor-icons/react';
 import { useConfig } from '@/contexts/ConfigContext';
 import type { TranscriptModelProps } from '@/types/settings';
 import { LANGUAGES } from '@/constants/languages';
 import { Button } from '@/shade/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/shade/components/ui/dialog';
 import { Spinner } from '@/shade/components/ui/spinner';
-import { Switch } from '@/shade/components/ui/switch';
 import { ChoiceCard, ChoiceRow, Row, Scale, Segmented, SelectField, SIDE_TEXT } from '@/shade/components/settings/kit';
 import { Waveform } from '@/shade/components/icons';
 import { corner } from '@/shade/lib/corner';
+import { systemLanguageCode } from '@/shade/lib/system-language';
 import { locale, useLang } from '@/shade/lib/lang';
 import { useRecordingControls } from '@/shade/lib/recording-controls';
 import {
@@ -27,14 +27,14 @@ import {
   LANG_CAPTION,
   LANG_SEGMENT,
   LANG_KINDS,
-  autoModelId,
-  autoSwitch,
   codeOfKind,
   deletable,
   langKind,
-  modelChoiceOf,
+  modelIdOf,
   modelSide,
-  onAutoToggle,
+  othersOpen,
+  prefersRussian,
+  recommendedModelId,
   shownSpeech,
   specOf,
   unfitReason,
@@ -246,6 +246,13 @@ const ABOUT: Record<ModelId, StringKey> = {
   'whisper-tiny': 'modelTinyAbout',
 };
 
+/** Описание модели; не умеет язык встреч - об этом до нажатия: GigaAM язык сменит, остальные нет. */
+function aboutOf(id: ModelId, language: string, selected: boolean): StringKey {
+  const reason = unfitReason(id, language);
+  if (!reason) return ABOUT[id];
+  return id === 'gigaam' && !selected ? 'modelGigaamSwitches' : UNFIT[reason];
+}
+
 /** Ход загрузки выбранной модели под её описанием: качается, не скачалась, пропала. */
 function DownloadStatus({ spec, waiting }: { spec: SpeechModelSpec; waiting: boolean }) {
   useLang();
@@ -337,12 +344,12 @@ function SideView({ side, name, onDelete }: { side: ModelSide; name: string; onD
 }
 
 /** Точность и скорость модели шкалами (MODEL_SCALE). */
-function ModelFacts({ id, off }: { id: ModelId; off: boolean }) {
+function ModelFacts({ id }: { id: ModelId }) {
   const { accuracy, speed } = MODEL_SCALE[id];
   return (
     <span className="flex gap-5">
-      <Scale label={t('modelAccuracy')} value={accuracy} spoken={tf('modelScale', { name: t('modelAccuracy'), n: accuracy })} off={off} />
-      <Scale label={t('modelSpeed')} value={speed} spoken={tf('modelScale', { name: t('modelSpeed'), n: speed })} off={off} />
+      <Scale label={t('modelAccuracy')} value={accuracy} spoken={tf('modelScale', { name: t('modelAccuracy'), n: accuracy })} />
+      <Scale label={t('modelSpeed')} value={speed} spoken={tf('modelScale', { name: t('modelSpeed'), n: speed })} />
     </span>
   );
 }
@@ -363,7 +370,7 @@ function ModelOption({
   /** Главная модель карточкой, остальные строкой. */
   card?: boolean;
   selected: boolean;
-  recommended: boolean;
+  recommended: ModelId;
   language: string;
   current: Speech;
   shown: Speech;
@@ -372,24 +379,22 @@ function ModelOption({
   onSelect: () => void;
 }) {
   useLang();
-  const reason = unfitReason(id, language);
   const spec = specOf(id, shown.provider, shown.model);
-  const canDelete = deletable(id, spec, { current, shown, recording });
+  const canDelete = deletable(id, spec, { current, shown, recording, recommended });
   const { state, checked, active } = useSpeechModel(spec);
   useEffect(() => {
     void checkSpeechModel(spec);
   }, [spec]);
   const [confirming, setConfirming] = useState(false);
-  const side = modelSide({ selected, unfit: Boolean(reason), checked, ready: state.ready, active, percent: state.percent, canDelete, mb: spec.mb });
+  const side = modelSide({ selected, checked, ready: state.ready, active, percent: state.percent, canDelete, mb: spec.mb });
   const view = {
     checked: selected,
-    disabled: Boolean(reason) && !selected,
     onSelect,
     title: MODEL_NAME[id],
-    badge: recommended ? t('modelBadge') : undefined,
-    about: reason ? t(UNFIT[reason]) : t(ABOUT[id]),
+    badge: recommended === id ? t('modelBadge') : undefined,
+    about: t(aboutOf(id, language, selected)),
     status: selected ? <DownloadStatus spec={spec} waiting={waiting} /> : undefined,
-    facts: <ModelFacts id={id} off={Boolean(reason)} />,
+    facts: <ModelFacts id={id} />,
     side: side.kind === 'none' ? undefined : <SideView side={side} name={MODEL_NAME[id]} onDelete={() => setConfirming(true)} />,
   };
   return (
@@ -401,27 +406,26 @@ function ModelOption({
 }
 
 /**
- * Модель распознавания: переключатель «Выбирать модель автоматически» с языком встреч, под ним две
- * главные модели карточками, та, что распознаёт, выделена (владелец 28.12.2026: «нагляднее»).
- * Остальные строками и только при выключенном переключателе (решение владельца 04.12.2026).
+ * Модель распознавания: язык встреч строкой, под ним две главные модели карточками, та, что распознаёт,
+ * выделена; остальные строками в свёрнутом «Другие модели». Нажали - выбрали, ничего не закрыто
+ * (владелец 28.12.2026: переключатель «Выбирать модель автоматически» убран).
  */
 export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void }) {
-  useLang();
+  const ui = useLang();
   const { isRecording } = useRecordingControls();
   const { current, shown, pending, manual, deps } = useSpeechChoice();
   const language = shown.language ?? 'auto';
-  const choice = modelChoiceOf(shown.provider, shown.model, language);
-  const auto = autoModelId(language);
+  const selected = modelIdOf(shown.provider, shown.model);
+  const recommended = recommendedModelId(language, prefersRussian(ui, systemLanguageCode()));
   const waiting = Boolean(pending || manual);
-  const [listOpen, setListOpen] = useState(false);
-  const { on, listVisible } = autoSwitch(choice, listOpen);
-  const nowName = engineName(shown.provider, shown.model);
+  const [toggled, setToggled] = useState<boolean | null>(null);
+  const open = othersOpen(selected, toggled);
+  const othersId = useId();
 
-  const pick = (next: 'auto' | ModelId) => void chooseModel(next, current, deps).catch((error) => log('выбор модели не записался', error));
-  const toggle = (next: boolean) => {
-    const plan = onAutoToggle(next, choice);
-    setListOpen(plan.listOpen);
-    if (plan.chooseAuto) pick('auto');
+  const pick = (next: ModelId) => {
+    // Выбрали из раскрытого списка главную карточку: список под рукой не захлопывается
+    setToggled(open);
+    void chooseModel(next, current, deps).catch((error) => log('выбор модели не записался', error));
   };
 
   const option = (id: ModelId, card?: boolean) => (
@@ -429,8 +433,8 @@ export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void
       key={id}
       id={id}
       card={card}
-      selected={choice === id || (choice === 'auto' && id === auto)}
-      recommended={id === auto}
+      selected={selected === id}
+      recommended={recommended}
       language={language}
       current={current}
       shown={shown}
@@ -442,35 +446,33 @@ export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void
 
   return (
     <>
-      <Row
-        title={t('modelAutoRow')}
-        hint={
-          <>
-            <p>
-              {tf('modelForLang', { lang: languageName(language) })}
-              {' · '}
-              <button type="button" className={SHADE_LINK} onClick={onChangeLanguage}>
-                {t('modelChangeLang')}
-              </button>
-            </p>
-          </>
-        }
-      >
-        <Switch checked={on} onCheckedChange={toggle} aria-label={t('modelAutoRow')} />
-      </Row>
-      <div role="radiogroup" aria-label={t('modelSection')} className="mt-1">
-        {choice === 'unknown' && (
+      <p className="mb-3 text-sm leading-5 text-muted-foreground">
+        {tf('modelForLang', { lang: languageName(language) })}
+        {' · '}
+        <button type="button" className={SHADE_LINK} onClick={onChangeLanguage}>
+          {t('modelChangeLang')}
+        </button>
+      </p>
+      <div role="radiogroup" aria-label={t('modelSection')}>
+        {selected === null && (
           <div className="-mx-3 mb-2">
-            <ChoiceRow checked onSelect={() => undefined} title={tf('modelUnknown', { name: nowName })} />
+            <ChoiceRow checked onSelect={() => undefined} title={tf('modelUnknown', { name: engineName(shown.provider, shown.model) })} />
           </div>
         )}
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{MAIN_MODELS.map((id) => option(id, true))}</div>
-        {listVisible && (
-          <>
-            <h3 className="mt-6 text-[15px] font-semibold leading-5">{t('modelOthers')}</h3>
-            <div className="-mx-3 mt-1 flex flex-col">{OTHER_MODELS.map((id) => option(id))}</div>
-          </>
-        )}
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={othersId}
+          onClick={() => setToggled(!open)}
+          className="-ml-3 mt-3 inline-flex h-10 items-center gap-2 rounded-full px-3 text-[15px] font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {t('modelOthers')}
+          <CaretDown weight="bold" className={cn('size-4 text-muted-foreground transition-transform', open && 'rotate-180')} aria-hidden />
+        </button>
+        <div id={othersId} hidden={!open}>
+          {open && <div className="-mx-3 mt-1 flex flex-col">{OTHER_MODELS.map((id) => option(id))}</div>}
+        </div>
       </div>
       {isRecording && <p className="py-2 text-sm font-medium text-foreground">{t('speechNextMeeting')}</p>}
     </>

@@ -2,9 +2,12 @@
 // отменяет отметки «Русский» и «English» от 30.11).
 //
 // Язык встреч задаёт человек (Настройки → Общие): «Русский», «English», «Русский и английский»,
-// «Другой…». Модель выбирает Shade по языку («Авто»), пока человек не выбрал модель сам
-// (Настройки → Распознавание). «Авто»: Русский → GigaAM; English → Whisper Turbo; Русский и
-// английский → Whisper Turbo `ru-en`; Другой → Whisper Turbo на этом языке.
+// «Другой…». Модель человек выбирает сам (Настройки → Распознавание), выбор ничем не закрыт (владелец
+// 28.12.2026, переключатель «Выбирать модель автоматически» убран). Shade ставит модель сама только в
+// двух случаях: на первом запуске и когда сменили язык встреч: Русский → GigaAM; English → Whisper
+// Turbo; Русский и английский → Whisper Turbo `ru-en`; Другой → Whisper Turbo на этом языке. Ниже это
+// зовётся «Авто»: слова на экране нет, только в коде. Метка «Рекомендуем» считается отдельно
+// (recommendedModelId): на русском Mac она у GigaAM и при «Обоих».
 //
 // Новых ключей нет. Язык это `primaryLanguage` (оригинал), модель это `transcript_settings` ядра.
 // «Авто» не хранится, а выводится: модель совпадает с той, что выбрало бы «Авто» для языка, - «Авто»;
@@ -130,7 +133,25 @@ export function autoModelId(language: string | null | undefined): ModelId {
   return langKind(language) === 'ru' ? 'gigaam' : 'whisper-turbo';
 }
 
-/** Почему модель не подходит языку; `null`: подходит. */
+/** Русский человек: русский интерфейс или русский первым в языках macOS (`systemLanguageCode`). */
+export function prefersRussian(ui: string | null | undefined, system: string | null | undefined): boolean {
+  return ui === 'ru' || system === 'ru';
+}
+
+/**
+ * У какой карточки «Рекомендуем» (владелец 28.12.2026: «если стоит русский, рекомендовать GigaAM»).
+ * У русского человека это GigaAM и при «Обоих», и пока язык не задан: английский во встрече Shade
+ * замечает и распознаёт заново сам (english-heard.ts). Язык встреч задан другим (English, немецкий):
+ * Whisper Turbo, GigaAM его не понимает.
+ */
+export function recommendedModelId(language: string | null | undefined, russian: boolean): ModelId {
+  const kind = langKind(language);
+  if (kind === 'ru') return 'gigaam';
+  const open = kind === 'ru-en' || !language || language === OTHER_DEFAULT_CODE;
+  return russian && open ? 'gigaam' : 'whisper-turbo';
+}
+
+/** Чего модель не умеет для языка (выбору не мешает, причина в описании); `null`: подходит. */
 export type Unfit = 'noEnglish' | 'onlyRussian' | 'noLanguage';
 
 export function unfitReason(id: ModelId, language: string | null | undefined): Unfit | null {
@@ -247,25 +268,27 @@ export function languageNow(current: Speech, next: string): boolean {
 
 /**
  * Можно ли предложить «Удалить» у скачанной модели (разбор штаба 04.12): она не распознаёт сейчас,
- * не ждёт загрузки (`shown`), не нужна «Авто» для языка встреч. Whisper tiny не удаляется, пока
+ * не ждёт загрузки (`shown`), не рекомендована. Whisper tiny не удаляется, пока
  * распознаёт GigaAM: это определитель «Услышан английский», SpeechKeeper сразу скачал бы её снова.
  * Во время записи не удаляется ничего. Скачана ли модель, проверяет экран.
  */
-export function deletable(id: ModelId, spec: SpeechModelSpec, ctx: { current: Speech; shown: Speech; recording: boolean }): boolean {
+export function deletable(id: ModelId, spec: SpeechModelSpec, ctx: { current: Speech; shown: Speech; recording: boolean; recommended: ModelId }): boolean {
   if (ctx.recording) return false;
   const same = (s: Speech) => s.provider === spec.provider && s.model === spec.model;
   if (same(ctx.current) || same(ctx.shown)) return false;
-  if (id === autoModelId(ctx.shown.language ?? OTHER_DEFAULT_CODE)) return false;
+  if (id === ctx.recommended) return false;
   const onGigaam = ctx.current.provider === GIGAAM_PROVIDER || ctx.shown.provider === GIGAAM_PROVIDER;
   if (spec.model === GUARD_SPEC.model && spec.provider === GUARD_SPEC.provider && onGigaam) return false;
   return true;
 }
 
-/** Выбор в «Модели распознавания». Неподходящая языку модель не выбирается (карточка выключена). */
+/**
+ * Выбор в «Модели распознавания». Выбирается любая: GigaAM при другом языке встреч ставит «Русский»
+ * (других она не понимает), карточка говорит об этом до нажатия; остальные язык не трогают.
+ */
 export function planModel(choice: 'auto' | ModelId, shown: Speech): Plan {
   const language = shown.language ?? OTHER_DEFAULT_CODE;
   if (choice === 'auto') return variantPlan(autoVariant(language), language);
-  if (unfitReason(choice, language)) return { kind: 'nothing' };
   if (choice === 'gigaam') return variantPlan('ru', language);
   if (choice === 'whisper-turbo') return variantPlan(turboVariant(language), language);
   const spec = specOf(choice, shown.provider, shown.model);
@@ -299,20 +322,11 @@ export const MODEL_SCALE: Record<ModelId, ModelScale> = {
 export const ALL_MODELS: readonly ModelId[] = [...MAIN_MODELS, ...OTHER_MODELS];
 
 /**
- * Переключатель «Выбирать модель автоматически» и список моделей. Ключа у переключателя нет:
- * включён, если модель совпадает с выбором «Авто» и человек не открыл список сам (`listOpen`,
- * состояние экрана). Выключил и ничего не выбрал: в хранилище ничего не изменилось, после
- * перезапуска переключатель снова включён. Список виден, только когда переключатель выключен.
+ * Раскрыты ли «Другие модели». `toggled`: человек нажал сам (состояние экрана), `null`: ещё нет;
+ * тогда список открыт, только если стоит модель из него, иначе выбранной не видно.
  */
-export function autoSwitch(choice: ModelChoice, listOpen: boolean): { on: boolean; listVisible: boolean } {
-  const on = choice === 'auto' && !listOpen;
-  return { on, listVisible: !on };
-}
-
-/** Что делает переключатель: включили - модель «Авто» (если стоит своя); выключили - только открыть список. */
-export function onAutoToggle(next: boolean, choice: ModelChoice): { listOpen: boolean; chooseAuto: boolean } {
-  if (next) return { listOpen: false, chooseAuto: choice !== 'auto' };
-  return { listOpen: true, chooseAuto: false };
+export function othersOpen(selected: ModelId | null, toggled: boolean | null): boolean {
+  return toggled ?? (selected !== null && OTHER_MODELS.includes(selected));
 }
 
 /** Справа в строке модели одно: размер нескачанной, ход загрузки, «Удалить» ненужной или ничего. */
@@ -321,21 +335,19 @@ export type ModelSide = { kind: 'none' } | { kind: 'size'; mb: number } | { kind
 export function modelSide(o: {
   /** Выбрана: её ход загрузки и ошибки под описанием, справа пусто. */
   selected: boolean;
-  /** Не подходит языку: строка выключена, справа пусто (кроме «Удалить» у скачанной). */
-  unfit: boolean;
   /** Проверено, скачана ли. Пока не проверено, размер не показываем. */
   checked: boolean;
   ready: boolean;
   /** Качается сейчас (её ждёт «Авто» или ручной выбор). */
   active: boolean;
   percent: number;
-  /** deletable(): не распознаёт, не ждёт загрузки, не нужна «Авто», не идёт запись. */
+  /** deletable(): не распознаёт, не ждёт загрузки, не рекомендована, не идёт запись. */
   canDelete: boolean;
   mb: number;
 }): ModelSide {
   if (o.selected) return { kind: 'none' };
   if (o.active) return { kind: 'progress', percent: Math.max(0, Math.min(100, Math.round(o.percent))) };
   if (o.ready) return o.canDelete ? { kind: 'delete' } : { kind: 'none' };
-  if (!o.checked || o.unfit) return { kind: 'none' };
+  if (!o.checked) return { kind: 'none' };
   return { kind: 'size', mb: o.mb };
 }

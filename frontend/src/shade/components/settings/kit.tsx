@@ -242,7 +242,6 @@ export function ChoiceRow({
  */
 export function ChoiceCard({
   checked,
-  disabled,
   onSelect,
   icon,
   title,
@@ -253,7 +252,6 @@ export function ChoiceCard({
   side,
 }: {
   checked: boolean;
-  disabled?: boolean;
   onSelect: () => void;
   icon: ReactNode;
   title: string;
@@ -269,7 +267,7 @@ export function ChoiceCard({
       className={cn(
         'relative flex min-w-0 flex-col rounded-tile border-2 p-4 transition-colors has-[[role=radio]:focus-visible]:ring-2 has-[[role=radio]:focus-visible]:ring-ring',
         checked ? 'shade-chip-on' : 'border-transparent bg-muted',
-        !checked && !disabled && 'has-[[role=radio]:hover]:bg-input',
+        !checked && 'has-[[role=radio]:hover]:bg-input',
       )}
       data-choice-card
     >
@@ -278,16 +276,15 @@ export function ChoiceCard({
         aria-checked={checked}
         aria-labelledby={`${id}-title`}
         aria-describedby={about ? `${id}-about` : undefined}
-        aria-disabled={disabled || undefined}
-        tabIndex={disabled ? -1 : 0}
-        onClick={() => !disabled && !checked && onSelect()}
+        tabIndex={0}
+        onClick={() => !checked && onSelect()}
         onKeyDown={(e) => {
-          if ((e.key === ' ' || e.key === 'Enter') && !disabled && !checked) {
+          if ((e.key === ' ' || e.key === 'Enter') && !checked) {
             e.preventDefault();
             onSelect();
           }
         }}
-        className={cn('absolute inset-0 rounded-[inherit] outline-none', !checked && !disabled && 'cursor-pointer')}
+        className={cn('absolute inset-0 rounded-[inherit] outline-none', !checked && 'cursor-pointer')}
       />
       <div className="pointer-events-none flex items-start justify-between gap-3">
         <span
@@ -319,7 +316,7 @@ export function ChoiceCard({
 }
 
 /** Шкала из трёх делений с подписью: «Точность», «Скорость». Диктору читается «Точность: 2 из 3». */
-export function Scale({ label, value, spoken, off }: { label: string; value: 1 | 2 | 3; spoken: string; /** Вариант сейчас не подходит: деления серые. */ off?: boolean }) {
+export function Scale({ label, value, spoken }: { label: string; value: 1 | 2 | 3; spoken: string }) {
   return (
     <span className="flex flex-col gap-1.5">
       <span className="text-xs leading-4 text-muted-foreground" aria-hidden>
@@ -327,7 +324,7 @@ export function Scale({ label, value, spoken, off }: { label: string; value: 1 |
       </span>
       <span className="flex gap-1" aria-hidden>
         {[1, 2, 3].map((n) => (
-          <span key={n} className={cn('h-1.5 w-5 rounded-full', n > value ? 'bg-foreground/[0.12]' : off ? 'bg-foreground/[0.35]' : 'bg-[hsl(var(--primary-edge))]')} />
+          <span key={n} className={cn('h-1.5 w-5 rounded-full', n > value ? 'bg-foreground/[0.12]' : 'bg-[hsl(var(--primary-edge))]')} />
         ))}
       </span>
       <span className="sr-only">{spoken}</span>
