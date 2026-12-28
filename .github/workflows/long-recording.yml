@@ -19,6 +19,7 @@ on:
       - scripts/bench-recording.sh
       - scripts/check-recording.sh
       - frontend/src-tauri/src/audio/recording_bench.rs
+      - frontend/src-tauri/src/audio/pipeline.rs
 
 concurrency:
   group: long-recording-${{ github.ref }}
