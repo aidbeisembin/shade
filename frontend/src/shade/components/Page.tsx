@@ -201,14 +201,9 @@ export function Page({ leading, title, titleAlways, actions, hero, children, lay
   );
 }
 
-/** Растворение снизу: два слоя размытия и тон поверхности (globals.css). */
+/** Плавное затемнение под кнопкой записи (globals.css). */
 function EdgeFade() {
-  return (
-    <div className="shade-edge-fade-bottom" aria-hidden>
-      <span />
-      <span />
-    </div>
-  );
+  return <div className="shade-edge-fade-bottom" aria-hidden />;
 }
 
 /**

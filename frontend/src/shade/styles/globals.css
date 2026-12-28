@@ -144,7 +144,9 @@
     --background: 0 0% 0%;
     --foreground: 0 0% 100%;
 
-    --card: 0 0% 7%;
+    /* #121212 ровно (18 из 255), а не 7 % (17,85): иначе полупрозрачный тон плитки поверх плитки
+       округляется то в 17, то в 18, и на пустом месте видны полосы */
+    --card: 0 0% 7.0588%;
     --card-foreground: 0 0% 100%;
     --popover: 0 0% 13%;
     --popover-foreground: 0 0% 100%;
@@ -496,9 +498,9 @@ body {
 }
 
 /* Фокус (клавиатура, кнопка исправления в сообщении об ошибке) докручивает элемент выше кнопки
-   записи и растворения над ней, а не под них: выше 232 px от низа растворение ещё не видно */
+   записи и затемнения, а не под них: выше 164 px от низа затемнения нет */
 :root:not([data-dock-off]) main[data-layout] .shade-scroll-under-head:not([data-fits]) {
-  scroll-padding-bottom: 232px;
+  scroll-padding-bottom: 164px;
 }
 
 /* Плитка (главная, настройки): полоса живёт в правом поле, до контента те же 20 px, что слева */
@@ -564,8 +566,8 @@ main[data-layout='tile'] .shade-sticky-head {
 /* Запас под капсулу записи (Page layout="bento"): полный, только если контент до неё
    доходит; иначе обычный отступ плитки, и прокрутки нет (data-fits ставит Page) */
 .shade-scroll {
-  /* 188 px: последняя строка встаёт над кнопкой (132 px) с запасом 56. Растворение выше, 260 px, но в
-     самом низу прокрутки его нет (data-end) */
+  /* 188 px: последняя строка встаёт над кнопкой (132 px) с запасом 56. Затемнение (156 px)
+     до неё не доходит, а в самом низу прокрутки его нет (data-end) */
   --dock-pad: calc(var(--dock-space) + 36px);
 }
 
@@ -1268,57 +1270,52 @@ main[data-layout='bento'] .shade-hero .hover\:bg-muted:hover {
   background-color: hsl(var(--foreground) / var(--glass-btn));
 }
 
-/* Низ под кнопкой записи: строки мягко размываются и уходят в тон поверхности (владелец 28.12.2026:
-   прежний переход в 44 px резал строку пополам и выглядел грязно). Верх кнопки в 132 px от низа, к
-   нему набрано почти 90 % тона и полное размытие: рядом с кнопкой строк уже нет.
-   Дальше тон сплошной. Тон набирается по плавной кривой, а не отрезками: излома не видно. Лежит поверх
-   области прокрутки в main. Только когда контент длиннее экрана: при data-fits запаса нет и прятать
-   нечего; без кнопки и капсулы (data-dock-off) тоже нет. Прокрутили до конца (data-end): уходит,
-   последняя строка чёткая. */
+/* Низ под кнопкой записи: плавное затемнение в тон поверхности, без размытия (владелец 28.12.2026:
+   размытые буквы читались грязью, а зона в 260 px съедала треть списка). Начинается чуть выше кнопки
+   (её верх в 132 px от низа), сплошной тон только у самого края: строки над кнопкой чёткие, по бокам
+   от неё гаснут.
+   На пустом фоне цвет меняться не должен, иначе видны горизонтальные полосы (владелец 28.12.2026):
+   округление давало то 17, то 18 из 255 через строку. Поэтому тон плитки целый (--card), а
+   затемнение сложено из 18 сплошных полос, по числу уровней тона: на каждой смешение даёт ровно тон
+   плитки. Обычный градиент не годится: движок подмешивает в него шум. На буквах ступень не видна. Сменится тон тёмной плитки - пересчитать (edge-fade.test.ts).
+   Лежит поверх области прокрутки в main. Только когда контент длиннее экрана (не data-fits) и есть
+   кнопка или капсула (не data-dock-off). Прокрутили до конца (data-end): уходит, последняя строка
+   чёткая. */
 .shade-edge-fade-bottom {
   position: absolute;
   z-index: 19;
   left: 0;
   right: 0;
   bottom: 0;
-  height: 260px;
+  height: 156px;
   pointer-events: none;
   transition: opacity 0.25s ease;
-}
-
-.shade-edge-fade-bottom > span {
-  position: absolute;
-  inset: 0;
-}
-
-.shade-edge-fade-bottom > span:nth-child(1) {
-  -webkit-backdrop-filter: blur(3px);
-  backdrop-filter: blur(3px);
-  -webkit-mask: linear-gradient(transparent 2%, #000 30%);
-  mask: linear-gradient(transparent 2%, #000 30%);
-}
-
-.shade-edge-fade-bottom > span:nth-child(2) {
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  -webkit-mask: linear-gradient(transparent 14%, #000 46%);
-  mask: linear-gradient(transparent 14%, #000 46%);
 }
 
 .shade-edge-fade-bottom::after {
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(
-    hsl(var(--head-surface) / 0),
-    hsl(var(--head-surface) / 0.05) 8%,
-    hsl(var(--head-surface) / 0.18) 17%,
-    hsl(var(--head-surface) / 0.4) 27%,
-    hsl(var(--head-surface) / 0.66) 37%,
-    hsl(var(--head-surface) / 0.86) 47%,
-    hsl(var(--head-surface) / 0.97) 57%,
-    hsl(var(--head-surface)) 66%
-  );
+  background:
+    linear-gradient(hsl(var(--head-surface) / 0.0549) 0 0) 0 16px / 100% 12px,
+    linear-gradient(hsl(var(--head-surface) / 0.1098) 0 0) 0 28px / 100% 9px,
+    linear-gradient(hsl(var(--head-surface) / 0.1647) 0 0) 0 37px / 100% 7px,
+    linear-gradient(hsl(var(--head-surface) / 0.2235) 0 0) 0 44px / 100% 7px,
+    linear-gradient(hsl(var(--head-surface) / 0.2784) 0 0) 0 51px / 100% 6px,
+    linear-gradient(hsl(var(--head-surface) / 0.3333) 0 0) 0 57px / 100% 6px,
+    linear-gradient(hsl(var(--head-surface) / 0.3882) 0 0) 0 63px / 100% 6px,
+    linear-gradient(hsl(var(--head-surface) / 0.4431) 0 0) 0 69px / 100% 6px,
+    linear-gradient(hsl(var(--head-surface) / 0.5020) 0 0) 0 75px / 100% 6px,
+    linear-gradient(hsl(var(--head-surface) / 0.5569) 0 0) 0 81px / 100% 6px,
+    linear-gradient(hsl(var(--head-surface) / 0.6118) 0 0) 0 87px / 100% 6px,
+    linear-gradient(hsl(var(--head-surface) / 0.6667) 0 0) 0 93px / 100% 6px,
+    linear-gradient(hsl(var(--head-surface) / 0.7216) 0 0) 0 99px / 100% 6px,
+    linear-gradient(hsl(var(--head-surface) / 0.7765) 0 0) 0 105px / 100% 7px,
+    linear-gradient(hsl(var(--head-surface) / 0.8314) 0 0) 0 112px / 100% 7px,
+    linear-gradient(hsl(var(--head-surface) / 0.8902) 0 0) 0 119px / 100% 9px,
+    linear-gradient(hsl(var(--head-surface) / 0.9451) 0 0) 0 128px / 100% 12px,
+    linear-gradient(hsl(var(--head-surface)) 0 0) 0 140px / 100% 16px;
+  background-repeat: no-repeat;
 }
 
 main:not(:has(.shade-glow)):has(.shade-scroll[data-end]) > .shade-edge-fade-bottom {
@@ -1352,7 +1349,6 @@ main[data-layout='bento']::after {
 
 /* Со свечением голоса (VoiceGlow) низ только размывается, без тона поверхности:
    тон на 72 % гасил бы свечение у капсулы, когда транскрипт длиннее экрана */
-main:has(.shade-glow) > .shade-edge-fade-bottom > span,
 main:has(.shade-glow) > .shade-edge-fade-bottom::after {
   display: none;
 }
@@ -1377,10 +1373,6 @@ main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .shade-edge-fade-bottom > span {
-    display: none;
-  }
-
   main:has(.shade-glow) > .shade-edge-fade-bottom {
     background: hsl(var(--head-surface));
     -webkit-backdrop-filter: none;
