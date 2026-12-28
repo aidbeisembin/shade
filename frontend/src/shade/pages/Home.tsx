@@ -22,6 +22,7 @@ import { MeetingRow, PendingRow, type MeetingListItem } from '@/shade/components
 import { activeFilter, emptyHint, nothingYet } from '@/shade/lib/home-start';
 import { daysLeft, deleteForever, emptyTrash, isTrashed, loadTrash, onTrashChange, restoreMeeting, trashedMeetings, type TrashedMeeting } from '@/shade/lib/meeting-trash';
 import { cachedDetails, cachedLines, loadDetails, normalizeForSearch } from '@/shade/lib/meeting-details-cache';
+import { finishedSummaries, SUMMARY_WATCH_MS } from '@/shade/lib/summary-watch';
 import { findInTranscript, type TranscriptMatch } from '@/shade/lib/transcript-search';
 import { deleteMeeting, toastTrashed, openMeetingFolder, renameMeeting } from '@/shade/lib/meeting-actions';
 import { warmUpRoutes } from '@/shade/lib/open-meeting';
@@ -114,6 +115,37 @@ function useMeetingsList(refreshKey: unknown) {
     },
     [],
   );
+
+  // Пока у встречи спиннер «Готовим итоги», спрашиваем ядро, готовы ли они, и перечитываем строку
+  const busy = state.kind === 'ready' ? state.meetings.filter((m) => m.details?.status === 'summarizing').map((m) => m.id).join('\n') : '';
+  useEffect(() => {
+    if (!busy) return;
+    const signal = { cancelled: false };
+    let timer: ReturnType<typeof setTimeout>;
+    const ask = async () => {
+      const done = await finishedSummaries(busy.split('\n'), async (meetingId) => {
+        const res = await invoke<{ status?: string } | null>('api_get_summary', { meetingId });
+        return res?.status ?? '';
+      });
+      if (signal.cancelled) return;
+      if (done.length) {
+        await loadDetails(
+          done,
+          (id, details) =>
+            setState((prev) =>
+              prev.kind === 'ready' ? { kind: 'ready', meetings: prev.meetings.map((x) => (x.id === id ? { ...x, details } : x)) } : prev,
+            ),
+          signal,
+        );
+      }
+      if (!signal.cancelled) timer = setTimeout(() => void ask(), SUMMARY_WATCH_MS);
+    };
+    timer = setTimeout(() => void ask(), SUMMARY_WATCH_MS);
+    return () => {
+      signal.cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [busy]);
 
   // «Вернуть» и решение после стопа меняют пометки: перечитать список
   useEffect(() => onMarksChange(() => void load()), [load]);

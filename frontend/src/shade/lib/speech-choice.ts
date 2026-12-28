@@ -275,6 +275,26 @@ export function planModel(choice: 'auto' | ModelId, shown: Speech): Plan {
 
 // ─── Вид раздела «Модель распознавания» (чистка настроек 04.12.2026) ───
 
+/**
+ * Точность и скорость для карточек и строк, 1-3. Не замер, а порядок между моделями, тот же, что в
+ * описаниях (model*About): замеры 29.11 дали Turbo 7,6 % ошибок, GigaAM 8,5 %, Parakeet 11,8 %;
+ * GigaAM на русском втрое быстрее Turbo.
+ */
+export interface ModelScale {
+  accuracy: 1 | 2 | 3;
+  speed: 1 | 2 | 3;
+}
+export const MODEL_SCALE: Record<ModelId, ModelScale> = {
+  gigaam: { accuracy: 3, speed: 3 },
+  'whisper-turbo': { accuracy: 3, speed: 2 },
+  parakeet: { accuracy: 2, speed: 3 },
+  'whisper-large': { accuracy: 3, speed: 1 },
+  'whisper-medium': { accuracy: 2, speed: 1 },
+  'whisper-small': { accuracy: 2, speed: 2 },
+  'whisper-base': { accuracy: 1, speed: 3 },
+  'whisper-tiny': { accuracy: 1, speed: 3 },
+};
+
 /** Все модели списка: две основные, дальше остальные. */
 export const ALL_MODELS: readonly ModelId[] = [...MAIN_MODELS, ...OTHER_MODELS];
 

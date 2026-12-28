@@ -169,6 +169,7 @@ export function ChoiceRow({
   badge,
   about,
   status,
+  facts,
   side,
 }: {
   checked: boolean;
@@ -179,6 +180,8 @@ export function ChoiceRow({
   about?: ReactNode;
   /** Строка состояния под описанием: ход загрузки, ошибка с «Повторить». */
   status?: ReactNode;
+  /** Наглядное справа перед действием (шкалы модели); в узком окне прячется, то же сказано описанием. */
+  facts?: ReactNode;
   side?: ReactNode;
 }) {
   const id = useId();
@@ -225,7 +228,109 @@ export function ChoiceRow({
           {status}
         </span>
       </div>
-      {side && <div className="flex shrink-0 items-center">{side}</div>}
+      {facts && <div className="hidden shrink-0 lg:block">{facts}</div>}
+      {/* Со шкалами место под действие есть всегда: столбцы шкал в списке стоят ровно */}
+      {(side || facts) && <div className={cn('flex shrink-0 items-center', facts && 'lg:min-w-[108px] lg:justify-end')}>{side}</div>}
     </div>
+  );
+}
+
+/**
+ * Карточка выбора: знак, название, метка, описание, внизу наглядное (`facts`) и одно действие (`side`).
+ * Для двух-трёх главных вариантов рядом; остальные строками (ChoiceRow). Нажимается вся карточка,
+ * действие стоит поверх и не вложено в role="radio".
+ */
+export function ChoiceCard({
+  checked,
+  disabled,
+  onSelect,
+  icon,
+  title,
+  badge,
+  about,
+  status,
+  facts,
+  side,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+  icon: ReactNode;
+  title: string;
+  badge?: string;
+  about?: ReactNode;
+  status?: ReactNode;
+  facts?: ReactNode;
+  side?: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <div
+      className={cn(
+        'relative flex min-w-0 flex-col rounded-tile border-2 p-4 transition-colors has-[[role=radio]:focus-visible]:ring-2 has-[[role=radio]:focus-visible]:ring-ring',
+        checked ? 'shade-chip-on' : 'border-transparent bg-muted',
+        !checked && !disabled && 'has-[[role=radio]:hover]:bg-input',
+      )}
+      data-choice-card
+    >
+      <div
+        role="radio"
+        aria-checked={checked}
+        aria-labelledby={`${id}-title`}
+        aria-describedby={about ? `${id}-about` : undefined}
+        aria-disabled={disabled || undefined}
+        tabIndex={disabled ? -1 : 0}
+        onClick={() => !disabled && !checked && onSelect()}
+        onKeyDown={(e) => {
+          if ((e.key === ' ' || e.key === 'Enter') && !disabled && !checked) {
+            e.preventDefault();
+            onSelect();
+          }
+        }}
+        className={cn('absolute inset-0 rounded-[inherit] outline-none', !checked && !disabled && 'cursor-pointer')}
+      />
+      <div className="pointer-events-none flex items-start justify-between gap-3">
+        <span
+          aria-hidden
+          className={cn(
+            'grid size-11 shrink-0 place-items-center rounded-full',
+            checked ? 'bg-primary text-primary-foreground' : 'bg-foreground/[0.06] text-muted-foreground',
+          )}
+        >
+          {icon}
+        </span>
+        {badge && <Badge>{badge}</Badge>}
+      </div>
+      <p id={`${id}-title`} className="pointer-events-none mt-3 text-[17px] font-semibold leading-6">
+        {title}
+      </p>
+      {about && (
+        <p id={`${id}-about`} className="pointer-events-none mt-0.5 text-pretty text-sm leading-5 text-muted-foreground">
+          {text(about)}
+        </p>
+      )}
+      {status && <div className="relative">{status}</div>}
+      <div className="pointer-events-none mt-auto flex min-h-9 flex-wrap items-end justify-between gap-x-4 gap-y-2 pt-4">
+        {facts}
+        {side && <div className="pointer-events-auto relative ml-auto flex items-center">{side}</div>}
+      </div>
+    </div>
+  );
+}
+
+/** Шкала из трёх делений с подписью: «Точность», «Скорость». Диктору читается «Точность: 2 из 3». */
+export function Scale({ label, value, spoken, off }: { label: string; value: 1 | 2 | 3; spoken: string; /** Вариант сейчас не подходит: деления серые. */ off?: boolean }) {
+  return (
+    <span className="flex flex-col gap-1.5">
+      <span className="text-xs leading-4 text-muted-foreground" aria-hidden>
+        {label}
+      </span>
+      <span className="flex gap-1" aria-hidden>
+        {[1, 2, 3].map((n) => (
+          <span key={n} className={cn('h-1.5 w-5 rounded-full', n > value ? 'bg-foreground/[0.12]' : off ? 'bg-foreground/[0.35]' : 'bg-[hsl(var(--primary-edge))]')} />
+        ))}
+      </span>
+      <span className="sr-only">{spoken}</span>
+    </span>
   );
 }

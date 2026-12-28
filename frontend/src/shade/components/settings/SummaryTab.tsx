@@ -23,6 +23,7 @@ import { ChoiceRow, FIELD, Row, Section, SelectField } from '@/shade/components/
 import { DeleteModelDialog, languageName } from '@/shade/components/SpeechChoice';
 import { useLang } from '@/shade/lib/lang';
 import {
+  bestFirst,
   builtinSide,
   builtinTitle,
   draftStatus,
@@ -116,7 +117,7 @@ function CommitInput({ value, onCommit, label, type = 'text', placeholder }: { v
   );
 }
 
-/** Встроенные модели строками: выбрать можно скачанную; справа «Скачать», «Отмена» или «Удалить». */
+/** Встроенные модели строками, лучшая сверху: выбрать можно скачанную; справа «Скачать», «Отмена» или «Удалить». */
 function BuiltinList({ selected, onSelect }: { selected: string; onSelect: (name: string) => void }) {
   useLang();
   const [models, setModels] = useState<BuiltinModel[] | null>(null);
@@ -124,6 +125,11 @@ function BuiltinList({ selected, onSelect }: { selected: string; onSelect: (name
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [errors, setErrors] = useState<Record<string, boolean>>({});
   const [deleting, setDeleting] = useState<BuiltinModel | null>(null);
+  // Что советует ядро этому Mac по объёму памяти; не ответило - без метки
+  const [recommended, setRecommended] = useState<string | null>(null);
+  useEffect(() => {
+    invoke<string>('builtin_ai_get_recommended_model').then(setRecommended, (e) => log('рекомендация не пришла', e));
+  }, []);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
   const selectedRef = useRef(selected);
@@ -132,7 +138,7 @@ function BuiltinList({ selected, onSelect }: { selected: string; onSelect: (name
   const refresh = useCallback(async () => {
     try {
       const list = await invoke<BuiltinModel[]>('builtin_ai_list_models');
-      setModels(list);
+      setModels(bestFirst(list));
       setFailed(null);
       // Как у оригинала: модель не выбрана, а скачанная есть - берём её
       if (!selectedRef.current) {
@@ -214,6 +220,7 @@ function BuiltinList({ selected, onSelect }: { selected: string; onSelect: (name
             disabled={status !== 'available'}
             onSelect={() => onSelect(m.name)}
             title={builtinTitle(m.display_name)}
+            badge={m.name === recommended ? t('modelBadge') : undefined}
             about={about}
             status={
               downloading ? (

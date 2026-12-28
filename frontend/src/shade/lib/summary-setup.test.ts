@@ -2,6 +2,7 @@
 // что уходит в ядро, отказ ядра. bun test src/shade.
 import { describe, expect, test } from 'bun:test';
 import {
+  bestFirst,
   builtinSide,
   builtinTitle,
   draftStatus,
@@ -180,4 +181,9 @@ describe('импорт и «Распознать заново» вышли из 
   };
   test('флаг выключен: включается один раз, в журнал строка', () => expect(run(false)).toMatchObject({ changed: true, enabled: true, writes: 1, logs: 1 }));
   test('флаг включён или его нет (по умолчанию включён): не трогаем', () => expect(run(true)).toMatchObject({ changed: false, writes: 0, logs: 0 }));
+});
+
+test('встроенные модели: лучшая сверху, незнакомая в конце', () => {
+  const core = ['gemma3:1b', 'new:9b', 'gemma3:4b', 'qwen3.5:2b', 'qwen3.5:4b'].map((name) => ({ name }));
+  expect(bestFirst(core).map((m) => m.name)).toEqual(['qwen3.5:4b', 'gemma3:4b', 'qwen3.5:2b', 'gemma3:1b', 'new:9b']);
 });
