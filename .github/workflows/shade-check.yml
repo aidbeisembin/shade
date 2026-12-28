@@ -126,6 +126,13 @@ jobs:
           CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
         run: cargo test -p shade --lib -- database::indexes database::repositories::transcript
 
+      # Ранние версии: адрес обновлений только у тех, кто в канале, копия базы до первого открытия новой
+      # версией, отказ копии не мешает запуску. Таблица: docs/isolation.md, раздел 23.
+      - name: 'Early versions and database copy (cargo test -p shade --lib -- early::)'
+        env:
+          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
+        run: 'cargo test -p shade --lib -- early::'
+
       # Нарезка живой записи на куски (VAD): речь с паузами как раньше, речь без пауз не длиннее
       # жёсткого порога, тишина и шум без кусков, последний кусок при остановке, таймкоды; понижение
       # частоты 48 -> 16 кГц без наложения частот, сдвига времени и потери длины (PR Б, раздел 16).

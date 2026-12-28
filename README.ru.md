@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/aidbeisembin/shade/releases/latest"><img src="https://img.shields.io/github/v/release/aidbeisembin/shade?include_prereleases&label=%D0%B1%D0%B5%D1%82%D0%B0&color=E4FB77&labelColor=111" alt="Последний релиз"></a>
+  <a href="https://github.com/aidbeisembin/shade/releases/latest"><img src="https://img.shields.io/github/v/release/aidbeisembin/shade?label=%D0%B1%D0%B5%D1%82%D0%B0&color=E4FB77&labelColor=111" alt="Последний релиз"></a>
   <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-111?logo=apple&logoColor=white" alt="macOS, Apple Silicon">
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-MIT-111" alt="Лицензия MIT"></a>
 </p>

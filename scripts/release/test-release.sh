@@ -4,6 +4,9 @@
 #  - секреты: все на месте; секрета сертификата нет (понятная ошибка); подпись «-» (ad-hoc) не принимается;
 #  - latest.json: обе записи darwin-aarch64, адрес не https, нет подписи;
 #  - подпись обновления: сходится с pubkey; файл подменён (битая подпись); чужой ключ;
+#  - ранняя версия: номер между вышедшей и следующей; --config обычной сборки не меняет адрес и версию,
+#    у ранней свой адрес первым; окно отличается только местом кнопок;
+#  - публикация ранней: latest.json последним, лишние архивы уходят, общий релиз не трогается;
 #  - описание релиза и README: сначала Терминал, потом .dmg; запасная команда xattr; ссылка на чат
 #    только когда задана.
 # Нужны jq; для подписи обновления minisign (без него эти случаи пропускаются с пометкой).
@@ -120,6 +123,59 @@ run bash "$HERE/make-latest-json.sh" 0.5.0 http://example.com/a.tar.gz "$WORK/a.
 check "latest.json: адрес не https отклонён" test "$CODE" != 0
 run bash "$HERE/make-latest-json.sh" 0.5.0 https://example.com/a.tar.gz "$WORK/missing.sig"
 check "latest.json: без подписи отклонён" test "$CODE" != 0
+
+# --- ранние версии ---
+run bash "$HERE/early-version.sh" v0.5.0-beta.6 23
+check "ранняя: между beta.6 и beta.7" test "$CODE" = 0 -a "$OUT" = 0.5.0-beta.6.23
+run bash "$HERE/early-version.sh" v0.5.0 23
+check "ранняя: после обычной 0.5.0" test "$CODE" = 0 -a "$OUT" = 0.5.1-early.23
+run bash "$HERE/early-version.sh" early 23
+check "ранняя: непонятная вышедшая версия падает" test "$CODE" != 0
+run bash "$HERE/early-version.sh" v0.5.0-beta.6 ""
+check "ранняя: без номера прогона падает" test "$CODE" != 0
+
+conf="$ROOT/frontend/src-tauri/tauri.conf.json"
+EARLY_URL=$(sed -n 's/^pub const EARLY_ENDPOINT: &str = "\(.*\)";/\1/p' "$ROOT/frontend/src-tauri/src/early.rs")
+STABLE_URL=$(jq -r '.plugins.updater.endpoints[0]' "$conf")
+run env -u EARLY_VERSION -u DRY_UPDATER_PUBKEY bash "$HERE/build-config.sh" /bg.png
+check "сборка: обычная не меняет версию и обновления" test "$CODE" = 0 -a "$(jq -c '[has("version"), has("plugins")]' <<<"$OUT")" = '[false,false]'
+check "сборка: фон .dmg и архив обновления" test "$(jq -r '.bundle | "\(.macOS.dmg.background) \(.createUpdaterArtifacts)"' <<<"$OUT")" = "/bg.png true"
+check "сборка: у окна меняется только место кнопок" test "$(jq -cS '.app.windows[0].trafficLightPosition = null | .app.windows' <<<"$OUT")" = "$(jq -cS '.app.windows[0].trafficLightPosition = null | .app.windows' "$conf")"
+check "сборка: кнопки окна для SDK 15" test "$(jq -c '.app.windows[0].trafficLightPosition' <<<"$OUT")" = '{"x":17,"y":19}'
+run env -u DRY_UPDATER_PUBKEY EARLY_VERSION=0.5.0-beta.6.23 bash "$HERE/build-config.sh" /bg.png
+check "сборка: ранняя версия" test "$(jq -r .version <<<"$OUT")" = 0.5.0-beta.6.23
+check "сборка: ранний адрес первым, обычный вторым" test -n "$EARLY_URL" -a "$(jq -r '.plugins.updater.endpoints | join(" ")' <<<"$OUT")" = "$EARLY_URL $STABLE_URL"
+check "сборка: ключ обновлений ранней прежний" test "$(jq -c '.plugins.updater | has("pubkey")' <<<"$OUT")" = false
+run env -u EARLY_VERSION DRY_UPDATER_PUBKEY=k bash "$HERE/build-config.sh" /bg.png
+check "сборка: одноразовый ключ" test "$(jq -r '.plugins.updater.pubkey' <<<"$OUT")" = k
+
+# gh подставной: пишет вызовы, на view отвечает списком архивов
+stub="$WORK/gh-stub"; mkdir -p "$stub" "$WORK/early-out"
+cat > "$stub/gh" <<'GH'
+#!/bin/bash
+echo "$*" >> "$GH_LOG"
+if [ "$1 $2" = "release view" ]; then
+  [ "${GH_NO_RELEASE:-0}" = 1 ] && exit 1
+  case "$*" in *assets*) printf '%s\n' Shade_aarch64-0.5.0-beta.6.{9,20,21,22,23}.app.tar.gz ;; esac
+fi
+exit 0
+GH
+chmod +x "$stub/gh"
+for f in Shade_aarch64.dmg Shade_aarch64.app.tar.gz Shade_aarch64.app.tar.gz.sig; do echo "$f" > "$WORK/early-out/$f"; done
+echo '{}' > "$WORK/early-out/latest.json"
+export GH_LOG="$WORK/gh.log"
+run env PATH="$stub:$PATH" bash "$HERE/publish-early.sh" "$WORK/early-out" 0.5.0-beta.6.23 abc123
+OUT="$OUT
+$(cat "$GH_LOG")"
+check "публикация ранней: код 0" test "$CODE" = 0
+check "публикация ранней: релиз не создаётся второй раз" bash -c "! grep -q 'release create' '$GH_LOG'"
+check "публикация ранней: latest.json после архива" first_then "Shade_aarch64-0.5.0-beta.6.23.app.tar.gz" "latest.json"
+check "публикация ранней: latest.json последней загрузкой" test "$(grep 'release upload' "$GH_LOG" | tail -1 | grep -c latest.json)" = 1
+check "публикация ранней: старые архивы уходят, три остаются" test "$(grep -o 'delete-asset early Shade_aarch64-[^ ]*gz ' "$GH_LOG" | tr -d '\n')" = "delete-asset early Shade_aarch64-0.5.0-beta.6.9.app.tar.gz delete-asset early Shade_aarch64-0.5.0-beta.6.20.app.tar.gz "
+check "публикация ранней: только релиз early" bash -c "! grep '^release ' '$GH_LOG' | grep -vq '^release [a-z-]* early '"
+: > "$GH_LOG"
+run env PATH="$stub:$PATH" GH_NO_RELEASE=1 bash "$HERE/publish-early.sh" "$WORK/early-out" 0.5.0-beta.6.23 abc123
+check "публикация ранней: первый раз создаётся pre-release" bash -c "grep 'release create early' '$GH_LOG' | grep -q -- '--prerelease'"
 
 # --- подпись обновления (minisign, формат Tauri: base64 от файлов minisign) ---
 if command -v minisign >/dev/null; then

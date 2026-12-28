@@ -13,3 +13,11 @@ export function whatsNewUrl(version: string, lang: string | null | undefined): s
   const root = lang === 'ru' ? WHATS_NEW_BASE : `${WHATS_NEW_BASE}/en`;
   return `${root}/whats-new/${versionSlug(version)}`;
 }
+
+/**
+ * Ранние версии (docs/release.md) выходят без текста выпуска: 0.5.0-beta.6.23, 0.5.1-early.23.
+ * Ссылка вела бы на пустую страницу.
+ */
+export function hasReleasePage(version: string): boolean {
+  return !/-(?:early\.\d+|[a-z]+\.\d+\.\d+)$/.test(version);
+}

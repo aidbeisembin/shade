@@ -391,3 +391,27 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 | Импорт файла | Когда добавили, как раньше | `imported_file_keeps_the_time_it_was_added` |
 | «Распознать заново» создало `metadata.json` само | Имя папки, а не время распознавания | `retranscription_metadata_is_not_the_start` |
 | Часы перевели назад во время записи | Время сохранения | `start_after_saving_is_ignored` |
+
+## 23. Правки ядра: ранние версии и копия базы
+
+Разрешение владельца 2026-12-27. Команды, события, форматы данных, миграции и ключи не меняются. У людей вне канала поведение прежнее.
+
+| Файл | Что | Зачем |
+|---|---|---|
+| `src-tauri/src/early.rs` (новый) | Адрес ранних версий для тех, у кого есть отметка `early-channel`; копия базы при смене версии | Владелец проверяет новое на своих встречах до общего выпуска |
+| `src-tauri/src/lib.rs` | Адрес решается до запуска плагина обновлений | Плагин читает адреса один раз при запуске |
+| `src-tauri/src/database/setup.rs` | Копия до первого открытия базы | После открытия миграции уже применены |
+| `.github/workflows/shade-check.yml` | Шаг `early::` | Таблица случаев в CI |
+
+| Случай | Ожидаемое | Тест |
+|---|---|---|
+| Обычный человек, отметки нет | Адрес прежний, копий нет | `ordinary_person_stays_on_the_ordinary_address`, `smoke-upgrade.sh` без `early` |
+| Общий конфиг репозитория | Раннего адреса в нём нет | `repository_config_is_the_ordinary_channel` |
+| Общий выпуск у человека с отметкой | Ранний адрес первым, обычный запасным | `marked_person_gets_early_versions_from_an_ordinary_release` |
+| Первый запуск новой версии | Копия до открытия базы, в отметке версия | `new_version_copies_the_database_before_opening_it`, `smoke-upgrade.sh early` |
+| Прежняя версия упала, правки в журнале `-wal` | Журнал тоже в копии | `copy_keeps_what_a_crash_left_in_the_journal` |
+| Повторный запуск той же версии | Второй копии нет | `same_version_does_not_copy_again` |
+| Базы ещё нет | Только отметка | `first_launch_only_leaves_the_mark` |
+| Копия не вышла (нет места, нет прав) | Запуск идёт дальше без копии, ошибка в журнале, при следующем запуске вторая попытка | `failed_copy_does_not_stop_the_launch_and_is_tried_again` |
+| Копий больше трёх, осталась недописанная | Остаются три последние, недописанная уходит | `keeps_three_latest_and_drops_an_unfinished_one` |
+| Часы перевели назад | Новая копия не удаляется | `fresh_copy_survives_a_clock_set_back` |
