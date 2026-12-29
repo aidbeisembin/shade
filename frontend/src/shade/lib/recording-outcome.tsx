@@ -32,7 +32,7 @@ import { RESULT_ACTION_MS, RESULT_MS, outcomeTimeout } from './notice-timing';
 import { corner } from './corner';
 import { notifyRestored } from './corner-messages';
 import { runCrashRecovery } from './crash-recovery';
-import { previewBackfillCard, runTitleBackfill, stillBusy } from './title-service';
+import { nameAfterRecording, nameRecentMeetings, previewBackfillCard, runTitleBackfill, stillBusy } from './title-service';
 import { runAfterMeeting, silentForeign, type EnglishTally } from './english-heard';
 import { englishDeps } from './english-heard-app';
 import { displayTitleBrief } from './format';
@@ -188,9 +188,8 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
   const recordingNow = useRef(recording.isRecording);
   recordingNow.current = recording.isRecording;
 
-  // id сохранённой встречи после «Остановить» (для «Услышан английский»): ловится в том же кадре,
-  // где встреча появилась. Название после «Остановить» больше не придумывается (задача 10.12.2026:
-  // название приходит с итогами), поэтому ожидание названия (полоса пикселей) здесь не берётся.
+  // id сохранённой встречи после «Остановить» (для «Услышан английский» и названия): ловится в том же
+  // кадре, где встреча появилась. Полоса пикселей вместо названия идёт, только пока отвечает модель.
   /** Провайдер, на котором началась запись. */
   const engine = useRef<string | null>(null);
   const awaitingId = useRef<{ before: string | null; resolve: (id: string) => void } | null>(null);
@@ -361,6 +360,21 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
     await runAfterMeeting(id, meta.folder_path, tally, englishDeps, silent);
   }, []);
 
+  const waitIdle = useCallback(async () => !(await stillBusy(() => recordingNow.current, TITLE_WAIT_TRIES, TITLE_WAIT_MS, sleep)), []);
+
+  /**
+   * Название по расшифровке (владелец 29.12.2026): последним, когда текст встречи уже окончательный
+   * (английский распознан заново) и проверка моделью её не убрала. Две модели разом не работают.
+   */
+  const nameSaved = useCallback(
+    async (savedId: Promise<string | null>, before: Array<Promise<void> | null>) => {
+      await Promise.allSettled(before);
+      const id = await savedId;
+      if (id) await nameAfterRecording(id, waitIdle);
+    },
+    [waitIdle],
+  );
+
   // При запуске: удалить из базы пустые записи, которые не успели удалить в прошлый
   // раз, и очистить корзину от встреч старше TRASH_TTL_DAYS (30 дней, discard-policy.ts)
   useEffect(() => {
@@ -375,7 +389,7 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
     // Один проход по старым встречам с названием-датой и готовыми итогами (title-backfill.ts):
     // после старта, в фоне, только локальной моделью; идёт запись - ждёт её конца
     const backfill = setTimeout(
-      () => void runTitleBackfill(async () => !(await stillBusy(() => recordingNow.current, TITLE_WAIT_TRIES, TITLE_WAIT_MS, sleep))),
+      () => void runTitleBackfill(waitIdle).then(() => nameRecentMeetings(waitIdle)),
       BACKFILL_DELAY_MS,
     );
     // Приложение живёт в трее неделями: срок корзины проверяется и раз в 6 часов
@@ -384,7 +398,7 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
       clearInterval(id);
       clearTimeout(backfill);
     };
-  }, []);
+  }, [waitIdle]);
 
   seconds.current = recording.activeDuration ?? seconds.current;
 
@@ -512,7 +526,8 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
           setFinishing(null);
           await handle(true);
           const review = check ? reviewSaved(check, before, folder) : null;
-          void englishSaved(savedId, folder, review, silent);
+          const english = englishSaved(savedId, folder, review, silent);
+          void nameSaved(savedId, [review, english]);
           return verdict;
         }
 
@@ -543,7 +558,7 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
         setFinishing(null);
       }
     },
-    [transcriptsRef, showNotice, reviewSaved, englishSaved],
+    [transcriptsRef, showNotice, reviewSaved, englishSaved, nameSaved],
   );
 
   const abandon = useCallback(async (handle: StopHandler) => {

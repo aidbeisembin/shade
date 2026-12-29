@@ -15,6 +15,7 @@ import { createPendingStore } from './title-reveal';
 import { track } from './stats';
 import { corner } from './corner';
 import { BACKFILL_CARD_ID, BACKFILL_KEY, parseBackfillState, runBackfill, type BackfillCard, type BackfillDeps } from './title-backfill';
+import { nameRecent, RECENT_KEY } from './title-recent';
 import { t, tp } from '@/shade/strings';
 
 export type { ModelInfo, SkipReason, TitleLog, TitleMode, TitleOutcome } from './title-core';
@@ -192,6 +193,38 @@ export async function runTitleBackfill(waitIdle: () => Promise<boolean>): Promis
   backfillStarted = true;
   const result = await runBackfill(backfillDeps(waitIdle)).catch((e) => `error: ${String(e)}`);
   console.info(`[shade] titles backfill: ${result}`);
+}
+
+/** Запись сохранена: название по расшифровке, локальной моделью. Идёт новая запись - ждём её конца. */
+export async function nameAfterRecording(id: string, waitIdle: () => Promise<boolean>): Promise<void> {
+  if (await waitIdle()) await titler.titleOne(id, { mode: 'after-recording' });
+}
+
+/** При запуске, после прохода по старым: недавние встречи, которые не успели получить название (title-recent.ts). */
+export async function nameRecentMeetings(waitIdle: () => Promise<boolean>): Promise<void> {
+  const named = await nameRecent({
+    asked() {
+      try {
+        const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
+        return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+      } catch {
+        return [];
+      }
+    },
+    remember(ids) {
+      try {
+        localStorage.setItem(RECENT_KEY, JSON.stringify(ids));
+      } catch (error) {
+        console.warn('[shade] recent titles: state not saved', error);
+      }
+    },
+    list: () => invoke<Array<{ id: string; title: string }>>('api_get_meetings').then((l) => l ?? []),
+    trashed: (id) => isTrashed(id),
+    waitIdle,
+    titleOne: (id) => titler.titleOne(id, { mode: 'after-recording' }),
+    now: () => Date.now(),
+  }).catch((e) => `error: ${String(e)}`);
+  console.info(`[shade] recent titles: ${named}`);
 }
 
 /** Только в разработке: карточка прохода без модели (?titles=renamed|reverted|revert-failed). */

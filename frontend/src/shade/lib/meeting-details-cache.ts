@@ -38,6 +38,11 @@ export function normalizeForSearch(text: string): string {
   return text.toLowerCase().replace(/ё/g, 'е');
 }
 
+/** Итоги готовы и не пусты. */
+export function isSummaryReady(s: { status?: string; data?: unknown } | null | undefined): boolean {
+  return (s?.status ?? '').toLowerCase() === 'completed' && Boolean(s?.data);
+}
+
 async function load(meetingId: string): Promise<MeetingDetails> {
   const [summary, page, meta] = await Promise.allSettled([
     invoke<{ status?: string; data?: unknown } | null>('api_get_summary', { meetingId }),
@@ -53,7 +58,7 @@ async function load(meetingId: string): Promise<MeetingDetails> {
   const last = list[list.length - 1];
   let status: MeetingStatus = 'unknown';
   if (PROCESSING.includes(st)) status = 'summarizing';
-  else if (st === 'completed' && summary.status === 'fulfilled' && summary.value?.data) status = 'summary';
+  else if (summary.status === 'fulfilled' && isSummaryReady(summary.value)) status = 'summary';
   else if (page.status === 'fulfilled') status = total > 0 ? 'transcript' : 'silent';
   const details: MeetingDetails = {
     status,
