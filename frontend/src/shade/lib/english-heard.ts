@@ -28,6 +28,7 @@
 
 import { GIGAAM_PROVIDER, modelOf, targetOf, variantOf, WHISPER_PROVIDER, type SpeechModelSpec, type SpeechVariant } from '@/shade/lib/speech-variant';
 import type { CurrentSpeech } from '@/shade/lib/speech-switch';
+import { TimeLeft } from '@/shade/lib/time-left';
 import type { SummaryKind } from '@/shade/lib/summary-kind';
 
 export type { SummaryKind };
@@ -51,12 +52,26 @@ export const GUARD_SPEC: SpeechModelSpec = { engine: 'whisper', provider: WHISPE
 export const ENGLISH_CARD_ID = 'english-heard';
 
 /**
+ * Доля английского в речи, с которой встреча распознаётся заново сама (владелец 29.12.2026: русская
+ * встреча на 56 минут ушла на перераспознавание). Порог ядра, 3 %, подобран на чистых записях; в живой
+ * встрече столько набирается из названий, терминов и шума. Меньше пятой части - встреча русская:
+ * ничего не делаем, «Распознать заново» есть на её странице.
+ */
+export const AUTO_MIN_SHARE = 0.2;
+
+export function englishShare(t: Pick<EnglishTally, 'en_seconds' | 'ru_seconds'>): number {
+  const decided = t.en_seconds + t.ru_seconds;
+  return decided > 0 ? t.en_seconds / decided : 0;
+}
+
+/**
  * Переходить ли. Только встреча на GigaAM (вариант «Русский») с работавшим определителем и порогом.
  * Другой выбор человека (English, «Русский и английский», ручной движок) не трогаем: там
  * определитель не работает или английский уже распознаётся.
  */
 export function shouldSwitch(tally: EnglishTally | null | undefined, variant: SpeechVariant | null): boolean {
   if (!tally || !tally.guard_ready || !tally.heard) return false;
+  if (englishShare(tally) < AUTO_MIN_SHARE) return false;
   return variant === 'ru';
 }
 
@@ -77,7 +92,9 @@ export type EnglishReason = 'heard' | 'silent';
 export type EnglishCard =
   /** Модели нет: спросить до загрузки. */
   | { kind: 'ask'; reason: EnglishReason; mb: number; accept: () => void }
-  | { kind: 'working'; step: 'download' | 'wait' | 'rerec'; silent?: boolean }
+  | { kind: 'working'; step: 'download' | 'wait' | 'rerec'; silent?: boolean; percent?: number; minutes?: number | null; stop?: () => void }
+  /** Человек остановил: прежний текст на месте. */
+  | { kind: 'stopped' }
   | { kind: 'done'; revert: () => void }
   /** `silent`: прежнего текста не было, возвращать нечего. */
   | { kind: 'recognized' }
@@ -101,7 +118,9 @@ export interface EnglishDeps {
   /** Дождаться конца записи. `onWait` вызывается один раз, если запись идёт и ждать придётся. */
   waitIdle(onWait: () => void): Promise<void>;
   /** Распознать встречу заново и дождаться события ядра по ней. */
-  rerecognize(args: { meetingId: string; meetingFolderPath: string; language: string; model: string; provider: string }): Promise<{ ok: true; segments?: number } | { ok: false; error: string }>;
+  rerecognize(args: { meetingId: string; meetingFolderPath: string; language: string; model: string; provider: string }, onProgress: (percent: number) => void): Promise<{ ok: true } | { ok: false; error: string }>;
+  /** Остановить распознавание: ядро закончит кусок и ответит ошибкой, текст встречи не изменится. */
+  cancel(): Promise<void>;
   restore(meetingId: string, folder: string): Promise<void>;
   /** Итоги встречи: нет, собраны ядром и не правлены, правлены (или не понять). */
   summaryKind(meetingId: string): Promise<SummaryKind>;
@@ -122,7 +141,7 @@ export interface EnglishDeps {
   log(message: string, extra?: unknown): void;
 }
 
-export type EnglishOutcome = 'skip' | 'asked' | 'done' | 'nothing' | 'offline' | 'error';
+export type EnglishOutcome = 'skip' | 'asked' | 'done' | 'nothing' | 'stopped' | 'offline' | 'error';
 
 /** Журнал разработчика через внедрённую зависимость (имя `log`: проверка i18n его не считает интерфейсом). */
 const log = (deps: EnglishDeps, message: string, extra?: unknown) => deps.log(message, extra);
@@ -148,8 +167,10 @@ export async function afterMeeting(meetingId: string, folder: string, tally: Eng
     log(deps, 'речь была, GigaAM не дала текста');
     return start(meetingId, folder, 'silent', env, deps);
   }
+  if (tally?.guard_ready) {
+    log(deps, `английского ${tally.en_seconds.toFixed(0)} с в ${tally.en_chunks} кусках из ${tally.judged_chunks}, ${(englishShare(tally) * 100).toFixed(0)} % речи, порог ${AUTO_MIN_SHARE * 100} %`);
+  }
   if (!shouldSwitch(tally, variantOf(now.provider, now.model, now.language))) return 'skip';
-  log(deps, `английский услышан: ${tally?.en_seconds.toFixed(0)} с в ${tally?.en_chunks} кусках из ${tally?.judged_chunks}`);
   return start(meetingId, folder, 'heard', env, deps);
 }
 
@@ -205,15 +226,35 @@ export async function switchToRuEn(meetingId: string, folder: string, env: Engli
     deps.show({ kind: 'working', step: 'wait', ...silent });
   });
 
-  deps.show({ kind: 'working', step: 'rerec', ...silent });
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+    log(deps, 'остановлено человеком');
+    void deps.cancel().catch((error) => log(deps, 'остановка не удалась', error));
+  };
+  const left = new TimeLeft();
+  deps.show({ kind: 'working', step: 'rerec', ...silent, stop });
   auto.add(meetingId);
-  let result: { ok: true; segments?: number } | { ok: false; error: string };
+  let result: { ok: true } | { ok: false; error: string };
   try {
-    result = await deps.rerecognize({ meetingId, meetingFolderPath: folder, language: target.language, model: target.model, provider: target.provider });
+    result = await deps.rerecognize({ meetingId, meetingFolderPath: folder, language: target.language, model: target.model, provider: target.provider }, (percent) => {
+      const minutes = left.push(percent);
+      // Нажали «Остановить»: ядро дочитывает кусок, карточку не возвращаем
+      if (!stopped) deps.show({ kind: 'working', step: 'rerec', ...silent, percent, minutes, stop });
+    });
   } catch (error) {
     result = { ok: false, error: String(error) };
   } finally {
     auto.delete(meetingId);
+  }
+  if (!result.ok && stopped) {
+    deps.show({ kind: 'stopped' });
+    return 'stopped';
+  }
+  // Слов нет - для ядра это ошибка, прежний текст (пустой) остался
+  if (!result.ok && reason === 'silent' && /No text recognized|No speech detected/.test(result.error)) {
+    deps.show({ kind: 'nothing' });
+    return 'nothing';
   }
   if (!result.ok) {
     log(deps, 'перераспознавание не удалось, текст GigaAM остаётся', result.error);
@@ -225,18 +266,17 @@ export async function switchToRuEn(meetingId: string, folder: string, env: Engli
   deps.replaced(meetingId);
   if (reason === 'silent') {
     // Прежнего текста не было: «Вернуть» нечего
-    const empty = result.segments === 0;
-    deps.show({ kind: empty ? 'nothing' : 'recognized' });
-    return empty ? 'nothing' : 'done';
+    deps.show({ kind: 'recognized' });
+    return 'done';
   }
   let stale = false;
-  const stop = deps.watchStale(meetingId, (why) => {
+  const unsubscribe = deps.watchStale(meetingId, (why) => {
     stale = true;
     log(deps, `«Вернуть» снят: ${why === 'trashed' ? 'встреча в корзине' : 'текст распознан заново'}`);
     unwatch();
     deps.hide();
   });
-  stopWatch = stop;
+  stopWatch = unsubscribe;
   deps.show({
     kind: 'done',
     revert: () => {

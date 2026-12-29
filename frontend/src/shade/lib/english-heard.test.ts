@@ -18,7 +18,7 @@ import type { CurrentSpeech } from './speech-switch';
 const GIGAAM: CurrentSpeech = { provider: 'gigaam', model: 'gigaam-v3-e2e-rnnt', language: 'ru' };
 const RU_EN: CurrentSpeech = { provider: 'localWhisper', model: 'large-v3-turbo-q5_0', language: 'ru-en' };
 
-const HEARD: EnglishTally = { en_seconds: 120, ru_seconds: 600, unsure_seconds: 10, en_chunks: 20, judged_chunks: 140, guard_ready: true, heard: true };
+const HEARD: EnglishTally = { en_seconds: 240, ru_seconds: 600, unsure_seconds: 10, en_chunks: 20, judged_chunks: 140, guard_ready: true, heard: true };
 
 /** Запись, которую тест начинает и останавливает. */
 function recorder() {
@@ -60,6 +60,9 @@ function world(start: CurrentSpeech = GIGAAM, over: Partial<EnglishDeps> = {}, s
       calls.push(`rerec ${a.meetingId} ${a.provider}/${a.model} ${a.language}`);
       expect(isAutoRerecognizing(a.meetingId)).toBe(true);
       return { ok: true };
+    },
+    cancel: async () => {
+      calls.push('cancel');
     },
     restore: async (id) => {
       calls.push(`restore ${id}`);
@@ -321,7 +324,7 @@ describe('запись без единого слова на GigaAM: говор�
     expect(silentForeign({ ...base, provider: null })).toBe(false);
   });
   it('Turbo скачана: распознаётся в ru-en, счёт определителя не нужен, «Вернуть» нет', async () => {
-    const w = world(GIGAAM, { rerecognize: async () => ({ ok: true, segments: 12 }) });
+    const w = world(GIGAAM, { rerecognize: async () => ({ ok: true }) });
     expect(await afterMeeting('m1', '/f', null, w.env, w.deps, true)).toBe('done');
     expect(kinds(w.cards)).toEqual(['working:download', 'working:rerec', 'recognized']);
     expect(w.replaced).toEqual(['m1']);
@@ -331,7 +334,7 @@ describe('запись без единого слова на GigaAM: говор�
     expect(await afterMeeting('m1', '/f', null, w.env, w.deps, true)).toBe('done');
   });
   it('и Turbo слов не нашла: честная карточка', async () => {
-    const w = world(GIGAAM, { rerecognize: async () => ({ ok: true, segments: 0 }) });
+    const w = world(GIGAAM, { rerecognize: async () => ({ ok: false, error: 'No text recognized, old transcript kept' }) });
     expect(await afterMeeting('m1', '/f', null, w.env, w.deps, true)).toBe('nothing');
     expect(last(w.cards).kind).toBe('nothing');
   });
@@ -360,5 +363,47 @@ describe('запись без единого слова на GigaAM: говор�
     card.retry();
     await tick();
     expect(last(w.cards).kind).toBe('recognized');
+  });
+});
+
+describe('русская встреча не уходит на перераспознавание (владелец 29.12.2026)', () => {
+  it('56 минут русской речи, английского 3-19 %: ничего не происходит', async () => {
+    for (const en of [83, 250, 520]) {
+      const w = world();
+      expect(await afterMeeting('m1', '/f', { ...HEARD, en_seconds: en, ru_seconds: 2700 - en }, w.env, w.deps)).toBe('skip');
+      expect([...w.cards, ...w.calls]).toEqual([]);
+    }
+  });
+  it('пятая часть и больше: распознаётся', () => {
+    expect(shouldSwitch({ ...HEARD, en_seconds: 540, ru_seconds: 2160 }, 'ru')).toBe(true);
+    expect(shouldSwitch({ ...HEARD, en_seconds: 0, ru_seconds: 0 }, 'ru')).toBe(false);
+  });
+});
+
+describe('ход и остановка перераспознавания', () => {
+  it('проценты на карточке, «Остановить» останавливает ядро, карточка хода не возвращается', async () => {
+    let progress: (p: number) => void = () => undefined;
+    let end: (r: { ok: false; error: string }) => void = () => undefined;
+    const w = world(GIGAAM, {
+      rerecognize: (_a, onProgress) => {
+        progress = onProgress;
+        return new Promise((r) => (end = r));
+      },
+    });
+    const run = afterMeeting('m1', '/f', HEARD, w.env, w.deps);
+    await tick();
+    progress(42);
+    const card = last(w.cards);
+    if (card.kind !== 'working') throw new Error('нет хода');
+    expect(card.percent).toBe(42);
+    card.stop?.();
+    const shown = w.cards.length;
+    progress(43);
+    expect(w.cards.length).toBe(shown);
+    expect(w.calls).toContain('cancel');
+    end({ ok: false, error: 'Retranscription cancelled' });
+    expect(await run).toBe('stopped');
+    expect(last(w.cards).kind).toBe('stopped');
+    expect(w.replaced).toEqual([]);
   });
 });

@@ -365,7 +365,7 @@ describe('«Удалить» у скачанной модели: не распо
 });
 
 describe('«Услышан английский» как раньше: только Русский на GigaAM', () => {
-  const tally = { en_seconds: 120, ru_seconds: 600, unsure_seconds: 0, en_chunks: 20, judged_chunks: 60, guard_ready: true, heard: true };
+  const tally = { en_seconds: 240, ru_seconds: 600, unsure_seconds: 0, en_chunks: 20, judged_chunks: 60, guard_ready: true, heard: true };
   it('Русский + «Авто» (GigaAM): переход', () => {
     expect(shouldSwitch(tally, variantOf(GIGAAM.provider, GIGAAM.model, 'ru'))).toBe(true);
   });

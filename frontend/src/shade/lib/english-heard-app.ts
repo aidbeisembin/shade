@@ -49,8 +49,20 @@ function show(card: EnglishCard) {
       corner.show({
         id: ENGLISH_CARD_ID,
         timeout: null,
-        view: { icon: 'progress', title: t(card.silent ? 'enForeignWorkingTitle' : 'enHeardWorkingTitle'), hint: t(card.step === 'download' ? 'enHeardDownloading' : card.step === 'wait' ? 'enHeardWaiting' : 'enHeardRerecognizing'), closable: false },
+        view: {
+          icon: 'progress',
+          title: t(card.silent ? 'enForeignWorkingTitle' : 'enHeardWorkingTitle'),
+          hint: card.minutes
+            ? tf('enHeardMinutes', { n: card.minutes })
+            : t(card.step === 'download' ? 'enHeardDownloading' : card.step === 'wait' ? 'enHeardWaiting' : 'enHeardRerecognizing'),
+          percent: card.percent,
+          action: card.stop && { label: t('rerecStop'), onClick: card.stop },
+          closable: false,
+        },
       });
+      return;
+    case 'stopped':
+      corner.show({ id: ENGLISH_CARD_ID, view: { icon: 'info', title: t('enStoppedTitle'), hint: t('enStoppedHint') } });
       return;
     case 'done':
       // Без срока: «Вернуть» нужно, пока человек не посмотрел текст. Снимается, когда текст встречи
@@ -86,17 +98,20 @@ function show(card: EnglishCard) {
   }
 }
 
-function rerecognize(args: { meetingId: string; meetingFolderPath: string; language: string; model: string; provider: string }) {
-  return new Promise<{ ok: true; segments?: number } | { ok: false; error: string }>((resolve) => {
+function rerecognize(args: { meetingId: string; meetingFolderPath: string; language: string; model: string; provider: string }, onProgress: (percent: number) => void) {
+  return new Promise<{ ok: true } | { ok: false; error: string }>((resolve) => {
     // Подписка до команды: событие не теряется, даже если ядро ответит сразу
     const offs: (() => void)[] = [];
-    const finish = (r: { ok: true; segments?: number } | { ok: false; error: string }) => {
+    const finish = (r: { ok: true } | { ok: false; error: string }) => {
       offs.forEach((off) => off());
       resolve(r);
     };
     offs.push(
-      subscribe<{ meeting_id?: string; segments_count?: number }>('retranscription-complete', (e) => {
-        if (e.payload?.meeting_id === args.meetingId) finish({ ok: true, segments: e.payload.segments_count });
+      subscribe<{ meeting_id?: string; progress_percentage?: number }>('retranscription-progress', (e) => {
+        if (e.payload?.meeting_id === args.meetingId && typeof e.payload.progress_percentage === 'number') onProgress(e.payload.progress_percentage);
+      }),
+      subscribe<{ meeting_id?: string }>('retranscription-complete', (e) => {
+        if (e.payload?.meeting_id === args.meetingId) finish({ ok: true });
       }),
       subscribe<{ meeting_id?: string; error?: string }>('retranscription-error', (e) => {
         if (e.payload?.meeting_id === args.meetingId) finish({ ok: false, error: e.payload?.error ?? 'error' });
@@ -157,6 +172,9 @@ export const englishDeps: EnglishDeps = {
   obtain: (spec) => obtainSpeechModel(spec),
   waitIdle,
   rerecognize,
+  cancel: async () => {
+    await invoke('cancel_retranscription_command');
+  },
   restore: async (meetingId, folder) => {
     await invoke('restore_previous_transcript_command', { meetingId, meetingFolderPath: folder });
   },
@@ -183,7 +201,7 @@ export const englishDeps: EnglishDeps = {
 
 /**
  * Только в разработке: карточка без настоящей записи для снимков.
- * ?english=download|wait|rerec|done|offline|error|reverted|revert-failed|ask|recognized|nothing (язык: ?lang=…).
+ * ?english=download|wait|rerec|done|offline|error|reverted|revert-failed|ask|recognized|nothing|stopped (язык: ?lang=…).
  */
 export function previewEnglishCard(): boolean {
   if (process.env.NODE_ENV !== 'development' || typeof window === 'undefined') return false;
@@ -191,10 +209,10 @@ export function previewEnglishCard(): boolean {
   const noop = () => undefined;
   const card: EnglishCard | null =
     kind === 'download' || kind === 'wait' || kind === 'rerec'
-      ? { kind: 'working', step: kind }
+      ? { kind: 'working', step: kind, ...(kind === 'rerec' && { percent: 42, minutes: 12, stop: () => setTimeout(() => show({ kind: 'stopped' }), 0) }) } // нажатие закрывает карточку, итог приходит после, как от ядра
       : kind === 'ask'
         ? { kind: 'ask', reason: 'silent', mb: 547, accept: noop }
-        : kind === 'recognized' || kind === 'nothing'
+        : kind === 'recognized' || kind === 'nothing' || kind === 'stopped'
         ? { kind }
         : kind === 'done'
         ? { kind: 'done', revert: () => show({ kind: 'reverted' }) }
