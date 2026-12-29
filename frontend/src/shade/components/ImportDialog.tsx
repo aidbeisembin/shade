@@ -28,7 +28,7 @@ import { RU_EN_LANG } from '@/shade/lib/speech-variant';
 import { useLang } from '@/shade/lib/lang';
 import { ArrowClockwise } from '@/shade/components/icons';
 
-const FORMATS = 'MP4, WAV, MP3, FLAC, OGG, MKV, WebM, WMA';
+export const FORMATS = 'MP4, WAV, MP3, FLAC, OGG, MKV, WebM, WMA';
 
 /** Модель в списке импорта: модели оригинального хука и GigaAM (её хук оригинала не знает). */
 type ImportModel = Omit<ModelOption, 'provider'> & { provider: ModelOption['provider'] | 'gigaam' };
@@ -110,10 +110,21 @@ export function ImportDialog({ open, onOpenChange, preselectedFile }: Props) {
     onError,
   });
 
+  const lastFile = useRef<string | null>(null);
   // Как в оригинале: сброс только при открытии окна, не при смене настроек
   useEffect(() => {
     const was = prevOpen.current;
     prevOpen.current = open;
+    const dropped = preselectedFile && preselectedFile !== lastFile.current ? preselectedFile : null;
+    lastFile.current = open ? (preselectedFile ?? null) : null;
+    // Файл перетащили в уже открытое окно: берём его вместо прежнего (раньше ничего не происходило)
+    if (open && was && dropped && !isProcessing) {
+      void validateFile(dropped).then((info) => {
+        if (!info) return;
+        setTitle(info.filename);
+        setTitleTouched(false);
+      });
+    }
     if (!open || was) return;
     reset();
     resetSelection();
@@ -192,12 +203,15 @@ export function ImportDialog({ open, onOpenChange, preselectedFile }: Props) {
               type="button"
               onClick={() => void choose()}
               disabled={status === 'validating'}
-              className="flex w-full flex-col items-center gap-3 rounded-nested bg-muted px-6 py-8 text-center transition-colors hover:bg-input focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+              className="shade-drop flex w-full flex-col items-center gap-3 rounded-nested px-6 py-8 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
             >
               <span className="flex size-12 items-center justify-center rounded-full bg-primary/15 text-primary-ink" aria-hidden>
                 {status === 'validating' ? <Spinner /> : <ImportIcon className="size-5" />}
               </span>
-              <span className="text-[15px] font-semibold">{status === 'validating' ? t('importChecking') : t('importChoose')}</span>
+              <span>
+                <span className="block text-[15px] font-semibold">{status === 'validating' ? t('importChecking') : t('importChoose')}</span>
+                {status !== 'validating' && <span className="mt-0.5 block text-sm text-muted-foreground">{t('importChooseHint')}</span>}
+              </span>
               <span className="text-xs text-muted-foreground">{FORMATS}</span>
             </button>
           )}
