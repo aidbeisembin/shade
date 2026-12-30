@@ -371,3 +371,86 @@ async fn bench_recording_session() {
     println!("{summary}");
     std::fs::write(out.join("summary.txt"), &summary).unwrap();
 }
+
+// ---------------------------------------------------------------------------
+// От начала речи до текста (30.12.2026)
+
+/// Текст, пришедший интерфейсу: когда (секунда звука), начало и конец куска, сам текст.
+type Shown = Arc<Mutex<Vec<(f64, f64, f64, String)>>>;
+
+/// Сколько ждать первые слова: холодный старт (модель читается с диска впервые в процессе) и
+/// тёплый (вторая запись подряд). Звук идёт в настоящем темпе, путь настоящий: старт записи,
+/// смешивание, детектор речи, очередь, модель, событие интерфейсу. Запуск:
+/// `scripts/bench-recording.sh <бинарник> <метка> first-text`, звук: `tests/fixtures/asr-bench/latency.py`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "scripts/bench-recording.sh"]
+async fn bench_first_text() {
+    let Some(dir) = bench_dir() else {
+        eprintln!("SHADE_BENCH_DIR is not set: bench skipped");
+        return;
+    };
+    bench_log();
+    let (provider, model) = (env("SHADE_BENCH_PROVIDER", "gigaam"), env("SHADE_BENCH_MODEL", "gigaam-v3-e2e-rnnt"));
+    let app = app(&provider, &model, &env("SHADE_BENCH_LANG", "ru")).await;
+    let handle = app.handle().clone();
+    let stats_now: Arc<Mutex<Arc<file_mic::Stats>>> = Arc::default();
+    let shown: Shown = Arc::default();
+    let (stats_in, shown_in) = (stats_now.clone(), shown.clone());
+    app.listen("transcript-update", move |e| {
+        let u: commands::TranscriptUpdate = serde_json::from_str(e.payload()).expect("update");
+        let at = stats_in.lock().unwrap().seconds();
+        shown_in.lock().unwrap().push((at, u.audio_start_time, u.audio_end_time, u.text));
+    });
+
+    let mut table = String::from(
+        "| звук | старт | «Записать» до первого кадра, мс | первый текст после начала речи, с | самое старое слово куска ждёт: медиана / худшее, с | текст после конца куска: медиана, с | кусков | WER, % | процессор, % | память, МБ |\n|---|---|---|---|---|---|---|---|---|---|\n",
+    );
+    for name in env("SHADE_BENCH_AUDIO", "lat-pauses,lat-solid").split(',') {
+        let audio = dir.join("audio").join(name);
+        let rows = std::fs::read_to_string(audio.with_extension("tsv")).expect("reference");
+        let phrases: Vec<(f64, f64, String)> = rows
+            .lines()
+            .map(|l| {
+                let c: Vec<&str> = l.split('\t').collect();
+                (c[0].parse().unwrap(), c[1].parse().unwrap(), c[3].to_string())
+            })
+            .collect();
+        let end = phrases.last().expect("phrases").1 + 1.5;
+        for start in ["холодный", "тёплый"] {
+            let stats = Arc::new(file_mic::Stats::default());
+            *stats_now.lock().unwrap() = stats.clone();
+            shown.lock().unwrap().clear();
+            file_mic::set(Some(file_mic::Source { wav: audio.with_extension("wav"), speed: 1.0, stats: stats.clone() }));
+            let (pressed, before) = (Instant::now(), usage());
+            commands::start_recording_with_meeting_name(handle.clone(), Some("Замер".into())).await.expect("start");
+            while stats.seconds() < end {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            let (secs, after) = (pressed.elapsed().as_secs_f64(), usage());
+            commands::stop_recording(handle.clone(), commands::RecordingArgs { save_path: String::new() }).await.expect("stop");
+            file_mic::set(None);
+            let first_frame = stats.first_frame.lock().unwrap().map_or(0, |t| (t - pressed).as_millis());
+            let lines = shown.lock().unwrap().clone();
+            let first = lines.iter().map(|l| l.0).fold(f64::INFINITY, f64::min) - phrases[0].0;
+            let mut oldest: Vec<f64> = lines.iter().map(|l| l.0 - l.1).collect();
+            let mut lag: Vec<f64> = lines.iter().map(|l| l.0 - l.2).collect();
+            let reference = phrases.iter().map(|p| p.2.as_str()).collect::<Vec<_>>().join(" ");
+            let text = lines.iter().map(|l| l.3.as_str()).collect::<Vec<_>>().join(" ");
+            let row = format!(
+                "| {name} | {start} | {first_frame} | {first:.2} | {:.1} / {:.1} | {:.2} | {} | {:.1} | {:.0} | {:.0} |\n",
+                percentile(&mut oldest, 0.5),
+                percentile(&mut oldest, 1.0),
+                percentile(&mut lag, 0.5),
+                lines.len(),
+                wer(&reference, &text),
+                (after.cpu - before.cpu) / secs * 100.0,
+                after.mb,
+            );
+            print!("{row}");
+            table.push_str(&row);
+        }
+    }
+    let out = dir.join("out").join(env("SHADE_BENCH_TAG", "first-text"));
+    std::fs::create_dir_all(&out).expect("out");
+    std::fs::write(out.join("first-text.md"), &table).expect("table");
+}
