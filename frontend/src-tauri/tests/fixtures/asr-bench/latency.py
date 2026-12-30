@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Звук для замера «от начала речи до текста» (recording_bench::bench_first_text), 48 кГц.
 
-  latency.py <папка с manifest.tsv> <папка audio прогона> [секунд, по умолчанию 40]
+  latency.py <папка с manifest.tsv> <папка audio прогона> [секунд, по умолчанию 30]
 
 lat-pauses: фразы FLEURS, между ними 1,2 с тишины. lat-solid: подкаст, речь без длинных пауз.
 Секунда тишины в начале; начало и конец фраз в .tsv.
@@ -10,17 +10,22 @@ import array, subprocess, sys, wave
 from pathlib import Path
 
 root, out = Path(sys.argv[1]), Path(sys.argv[2])
-limit = float(sys.argv[3]) if len(sys.argv) > 3 else 40
+limit = float(sys.argv[3]) if len(sys.argv) > 3 else 30
 out.mkdir(parents=True, exist_ok=True)
 rows = [l.split("\t") for l in (root / "manifest.tsv").read_text(encoding="utf-8").splitlines()]
 RATE = 16_000
 
 
 def pcm(path):
+    """Звук без тишины по краям. Порог от громкости самой записи и только подряд от 0,1 с: жёсткий
+    порог принимал шум за начало речи, а тихую запись обрезал на середине."""
     with wave.open(path, "rb") as w:
         data = array.array("h", w.readframes(w.getnframes()))
-    loud = [i for i in range(0, len(data) - 320, 320) if max(map(abs, data[i:i + 320])) > 700]
-    return data[max(0, loud[0] - 320):loud[-1] + 640]  # тишина по краям файла не считается речью
+    step = RATE // 50
+    level = [sum(x * x for x in data[i:i + step]) ** 0.5 for i in range(0, len(data) - step, step)]
+    limit = sorted(level)[int(len(level) * 0.95)] * 0.1
+    loud = [i for i in range(len(level) - 5) if min(level[i:i + 5]) > limit]
+    return data[max(0, loud[0] - 1) * step:(loud[-1] + 7) * step]
 
 
 def build(name, group, gap, pick):
@@ -43,5 +48,6 @@ def build(name, group, gap, pick):
     print(name, f"{len(data) / RATE:.0f} с, фраз {len(tsv)}")
 
 
-build("lat-pauses", "fleurs-ru", 1.2, lambda r: r)
-build("lat-solid", "podcast", 0.15, lambda r: sorted(r, key=lambda x: -Path(x[2]).stat().st_size))
+# Первая запись набора начинается двумя секундами шума: начало речи по ней не измерить
+build("lat-pauses", "fleurs-ru", 1.2, lambda r: r[1:])
+build("lat-solid", "podcast", 0.15, lambda r: [x for x in r if Path(x[2]).stat().st_size > 35 * 2 * RATE])

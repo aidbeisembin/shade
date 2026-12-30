@@ -403,7 +403,7 @@ async fn bench_first_text() {
     });
 
     let mut table = String::from(
-        "| звук | старт | «Записать» до первого кадра, мс | первый текст после начала речи, с | самое старое слово куска ждёт: медиана / худшее, с | текст после конца куска: медиана, с | кусков | WER, % | процессор, % | память, МБ |\n|---|---|---|---|---|---|---|---|---|---|\n",
+        "| звук | старт | «Записать» до первого кадра, мс | первый текст после начала речи, с | первый текст каждой фразы: медиана / худшее, с | самое старое слово куска ждёт: медиана / худшее, с | текст после конца куска: медиана, с | кусков | WER, % | процессор, % | память, МБ |\n|---|---|---|---|---|---|---|---|---|---|---|\n",
     );
     for name in env("SHADE_BENCH_AUDIO", "lat-pauses,lat-solid").split(',') {
         let audio = dir.join("audio").join(name);
@@ -432,12 +432,19 @@ async fn bench_first_text() {
             let first_frame = stats.first_frame.lock().unwrap().map_or(0, |t| (t - pressed).as_millis());
             let lines = shown.lock().unwrap().clone();
             let first = lines.iter().map(|l| l.0).fold(f64::INFINITY, f64::min) - phrases[0].0;
+            // Первый текст, который относится к фразе, а не к хвосту предыдущей
+            let mut each: Vec<f64> = phrases
+                .iter()
+                .filter_map(|p| lines.iter().filter(|l| l.2 > p.0 + 0.5 && l.1 < p.1).map(|l| l.0 - p.0).min_by(|a, b| a.total_cmp(b)))
+                .collect();
             let mut oldest: Vec<f64> = lines.iter().map(|l| l.0 - l.1).collect();
             let mut lag: Vec<f64> = lines.iter().map(|l| l.0 - l.2).collect();
             let reference = phrases.iter().map(|p| p.2.as_str()).collect::<Vec<_>>().join(" ");
             let text = lines.iter().map(|l| l.3.as_str()).collect::<Vec<_>>().join(" ");
             let row = format!(
-                "| {name} | {start} | {first_frame} | {first:.2} | {:.1} / {:.1} | {:.2} | {} | {:.1} | {:.0} | {:.0} |\n",
+                "| {name} | {start} | {first_frame} | {first:.2} | {:.1} / {:.1} | {:.1} / {:.1} | {:.2} | {} | {:.1} | {:.0} | {:.0} |\n",
+                percentile(&mut each, 0.5),
+                percentile(&mut each, 1.0),
                 percentile(&mut oldest, 0.5),
                 percentile(&mut oldest, 1.0),
                 percentile(&mut lag, 0.5),
