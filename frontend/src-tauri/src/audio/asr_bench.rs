@@ -74,3 +74,29 @@ fn bench_engines_on_same_pieces() {
         }
     }
 }
+
+/// Что определитель «ru или en» (`lang_guard.rs`) слышит на тех же живых кусках. Строки как у
+/// движков, вместо текста ответ: `en`, `ru`, `unsure`. Долю считает `share.py`.
+#[test]
+#[ignore = "tests/fixtures/asr-bench/README.md"]
+fn bench_guard_on_same_pieces() {
+    use crate::whisper_engine::lang_guard::{GuardVerdict, LangGuard};
+    let manifest = std::fs::read_to_string(env("SHADE_ASR_MANIFEST").expect("SHADE_ASR_MANIFEST")).expect("manifest");
+    let model = env("SHADE_ASR_GUARD").expect("SHADE_ASR_GUARD: ggml-tiny.bin");
+    let mut guard = LangGuard::load(std::path::Path::new(&model), true).expect("guard");
+    let mut out = std::fs::File::create(env("SHADE_ASR_OUT").expect("SHADE_ASR_OUT")).expect("out");
+    for line in manifest.lines() {
+        let c: Vec<&str> = line.split('\t').collect();
+        let audio = decode_audio_file(std::path::Path::new(c[2])).expect("audio").to_whisper_format();
+        for (n, (start, samples)) in pieces(&audio, "live").into_iter().enumerate() {
+            let t = Instant::now();
+            let verdict = match guard.verdict(&samples) {
+                GuardVerdict::En => "en",
+                GuardVerdict::Ru => "ru",
+                GuardVerdict::Unsure => "unsure",
+            };
+            let (sec, ms) = (samples.len() as f64 / SR as f64, t.elapsed().as_millis());
+            writeln!(out, "guard\tlive\t{}\t{}\t{n}\t{start:.0}\t{sec:.2}\t{ms}\t{verdict}", c[1], c[0]).unwrap();
+        }
+    }
+}

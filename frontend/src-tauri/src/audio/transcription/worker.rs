@@ -425,6 +425,13 @@ async fn transcribe_chunk_with_provider<R: Runtime>(
     Ok((fin.text, confidence, is_partial))
 }
 
+/// Слушает ли определитель «ru или en» кусок с таким ответом GigaAM. Кусок без текста тоже: на
+/// английском GigaAM часто не пишет ни слова, и пропуск таких кусков занижал долю английского.
+/// Только сбой модели ничего не говорит о языке.
+fn guard_listens<E>(result: &std::result::Result<String, E>) -> bool {
+    result.is_ok()
+}
+
 /// Transcribe audio chunk using the appropriate provider (Whisper, Parakeet, or trait-based)
 /// Returns: (text, confidence Option, is_partial)
 async fn transcribe_chunk_raw<R: Runtime>(
@@ -518,7 +525,7 @@ async fn transcribe_chunk_raw<R: Runtime>(
                     // после записи интерфейс спросит счёт. Нет модели: кусок не считается
                     let guard_audio = speech_samples.clone();
                     let result = gigaam_engine.transcribe_audio(speech_samples).await;
-                    if matches!(&result, Ok(text) if !text.trim().is_empty()) {
+                    if guard_listens(&result) {
                         let _ = tokio::task::spawn_blocking(move || crate::whisper_engine::lang_guard::observe(&guard_audio)).await;
                     }
                     ("GigaAM", result)
@@ -648,6 +655,14 @@ fn format_recording_time(seconds: f64) -> String {
         fn keeps_short_acknowledgements() {
             assert!(should_emit_transcript("Yes"));
             assert!(should_emit_transcript("ok"));
+        }
+
+        #[test]
+        fn guard_listens_to_pieces_without_text_but_not_to_failures() {
+            assert!(guard_listens::<String>(&Ok("Привет".into())));
+            assert!(guard_listens::<String>(&Ok(String::new())));
+            assert!(guard_listens::<String>(&Ok("  ".into())));
+            assert!(!guard_listens(&Err("ORT error".to_string())));
         }
 
         #[test]

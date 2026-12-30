@@ -36,6 +36,16 @@ python3 -I <папка этого файла>/score.py manifest.tsv out/*.tsv
 
 Полная GigaAM: файлы `v3_e2e_rnnt_{encoder,decoder,joint}.onnx` того же коммита, что в `gigaam_engine/mod.rs`, под именами `*.int8.onnx` в отдельной папке.
 
+## Доля английского
+
+Что насчитает определитель языка на тех же кусках (нужны строки `live` из прошлого раздела).
+
+```bash
+SHADE_ASR_MANIFEST=manifest.tsv SHADE_ASR_GUARD=<ggml-tiny.bin> SHADE_ASR_OUT=out/guard.tsv \
+  $BIN asr_bench::bench_guard --ignored --nocapture
+python3 -I <папка этого файла>/share.py out/guard.tsv out/int8-*.tsv
+```
+
 ## Время до текста
 
 Идёт в настоящем темпе (около трёх минут), рядом ничего не запускать.
