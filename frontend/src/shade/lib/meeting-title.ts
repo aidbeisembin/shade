@@ -217,18 +217,25 @@ export interface TitleFacts {
   title: string;
   /** Текст готовых итогов (Markdown) или null: итогов нет. */
   summary: string | null;
+  /** Сколько слов в расшифровке: задано - итоги не нужны, хватит текста (после записи). */
+  words?: number;
 }
 
-export type Ineligible = 'not-default' | 'no-summary';
+export type Ineligible = 'not-default' | 'no-summary' | 'little-text';
+
+/** Меньше слов - проба микрофона, темы из неё не выйдет. */
+export const MIN_WORDS_FOR_TITLE = 20;
 
 /**
- * Автоматике положено только название по умолчанию (дата) у встречи с готовыми итогами
- * (задача 10.12.2026: название приходит вместе с итогами; итогов нет - остаётся дата).
+ * Автоматике положено только название по умолчанию (дата): у встречи с готовыми итогами или, сразу
+ * после записи, с текстом от MIN_WORDS_FOR_TITLE слов (владелец 29.12.2026).
  * Название по содержанию («Обновить итоги», второй проход) не перезаписывается: оно уже не дата.
  * «25 декабря 2026» от модели (до 25.12.2026 проходило) - тоже дата. Своё название человека бережёт пометка manual.
  */
 export function ineligibleReason(f: TitleFacts): Ineligible | null {
   if (!isDefaultTitle(f.title) && !isDateTitle(f.title)) return 'not-default';
-  if (!(f.summary ?? '').trim()) return 'no-summary';
+  if ((f.summary ?? '').trim()) return null;
+  if (f.words === undefined) return 'no-summary';
+  if (f.words < MIN_WORDS_FOR_TITLE) return 'little-text';
   return null;
 }

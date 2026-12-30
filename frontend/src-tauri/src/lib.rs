@@ -50,6 +50,7 @@ pub mod onboarding;
 pub mod openai;
 pub mod anthropic;
 pub mod gigaam_engine;
+pub mod tinyasr_engine;
 pub mod groq;
 pub mod openrouter;
 pub mod parakeet_engine;
@@ -733,6 +734,13 @@ pub fn run() {
             gigaam_engine::commands::gigaam_download_model,
             gigaam_engine::commands::gigaam_cancel_download,
             gigaam_engine::commands::gigaam_delete_corrupted_model,
+            // TinyASR (черновик живого текста): загрузка и обзор модели
+            tinyasr_engine::commands::tinyasr_init,
+            tinyasr_engine::commands::tinyasr_get_available_models,
+            tinyasr_engine::commands::tinyasr_has_available_models,
+            tinyasr_engine::commands::tinyasr_download_model,
+            tinyasr_engine::commands::tinyasr_cancel_download,
+            tinyasr_engine::commands::tinyasr_delete_corrupted_model,
             // Parallel processing commands
             whisper_engine::parallel_commands::initialize_parallel_processor,
             whisper_engine::parallel_commands::start_parallel_processing,

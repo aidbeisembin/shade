@@ -102,6 +102,8 @@ pub struct EnglishTally {
     pub unsure_seconds: f32,
     pub en_chunks: u32,
     pub judged_chunks: u32,
+    /// Из `en_seconds` уже записано английскими словами (tinyasr_engine/english.rs): заново не нужно.
+    pub written_seconds: f32,
     /// Определитель работал: модель была и загрузилась. Нет: английский не проверялся.
     pub guard_ready: bool,
     /// Порог пройден: английский услышан.
@@ -180,16 +182,16 @@ fn guard_path() -> Option<std::path::PathBuf> {
 }
 
 /**
- * Определить язык куска GigaAM и добавить в счёт записи. Нет модели или не загрузилась: кусок не
- * считается, запись и текст идут как раньше. Синхронно: зовётся из `spawn_blocking`.
+ * Язык куска. `None`: модели нет или она не загрузилась, запись и текст идут как без неё.
+ * Синхронно: зовётся из `spawn_blocking`. В счёт записи ответ добавляет `count`.
  */
-pub fn observe(audio: &[f32]) {
+pub fn judge(audio: &[f32]) -> Option<GuardVerdict> {
     if GUARD_FAILED.load(std::sync::atomic::Ordering::Relaxed) {
-        return;
+        return None;
     }
-    let Ok(mut guard) = GUARD.lock() else { return };
+    let mut guard = GUARD.lock().ok()?;
     if guard.is_none() {
-        let Some(path) = guard_path() else { return };
+        let path = guard_path()?;
         match LangGuard::load(&path, true).or_else(|e| {
             log::warn!("[shade] lang guard: GPU load failed ({e}), trying CPU");
             LangGuard::load(&path, false)
@@ -198,13 +200,15 @@ pub fn observe(audio: &[f32]) {
             Err(e) => {
                 log::warn!("[shade] lang guard: model not loaded ({e}), English is not checked");
                 GUARD_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
-                return;
+                return None;
             }
         }
     }
-    let Some(g) = guard.as_mut() else { return };
-    let verdict = g.verdict(audio);
-    let seconds = audio.len() as f32 / SAMPLE_RATE as f32;
+    guard.as_mut().map(|g| g.verdict(audio))
+}
+
+/** Кусок живой записи на GigaAM: в счёт «сколько услышано английского». */
+pub fn count(verdict: GuardVerdict, seconds: f32) {
     if let Ok(mut t) = TALLY.lock() {
         let t = t.get_or_insert_with(EnglishTally::default);
         t.guard_ready = true;
@@ -212,8 +216,15 @@ pub fn observe(audio: &[f32]) {
     }
 }
 
+/** Английский кусок уже записан английскими словами. */
+pub fn count_written(seconds: f32) {
+    if let Ok(mut t) = TALLY.lock() {
+        t.get_or_insert_with(EnglishTally::default).written_seconds += seconds;
+    }
+}
+
 /** Запись закончилась: модель определителя больше не нужна. Счёт (`TALLY`) остаётся: интерфейс
-    спрашивает о нём после остановки. Следующая запись загрузит модель снова в `observe`. */
+    спрашивает о нём после остановки. Следующая запись загрузит модель снова в `judge`. */
 pub fn release() {
     let freed = GUARD.lock().unwrap_or_else(|e| e.into_inner()).take().is_some();
     if freed {
@@ -224,8 +235,8 @@ pub fn release() {
 /** Счёт записи одной строкой журнала (после каждой записи на GigaAM, worker.rs). Без текста речи. */
 pub fn tally_line(t: &EnglishTally) -> String {
     format!(
-        "[shade] lang guard: en {:.1} s, ru {:.1} s, unsure {:.1} s, chunks en {} of {}, guard_ready {}, heard {}",
-        t.en_seconds, t.ru_seconds, t.unsure_seconds, t.en_chunks, t.judged_chunks, t.guard_ready, t.heard
+        "[shade] lang guard: en {:.1} s (written {:.1} s), ru {:.1} s, unsure {:.1} s, chunks en {} of {}, guard_ready {}, heard {}",
+        t.en_seconds, t.written_seconds, t.ru_seconds, t.unsure_seconds, t.en_chunks, t.judged_chunks, t.guard_ready, t.heard
     )
 }
 
@@ -284,7 +295,7 @@ mod tests {
         let line = tally_line(&t);
         assert_eq!(
             line,
-            "[shade] lang guard: en 4.5 s, ru 6.0 s, unsure 2.0 s, chunks en 1 of 3, guard_ready true, heard false"
+            "[shade] lang guard: en 4.5 s (written 0.0 s), ru 6.0 s, unsure 2.0 s, chunks en 1 of 3, guard_ready true, heard false"
         );
         assert!(!line.contains('\n'));
         // Определителя не было (нет модели tiny): строка всё равно есть, по ней видно почему молчал

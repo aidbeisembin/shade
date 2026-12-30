@@ -16,6 +16,7 @@ import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { useTranscripts } from '@/contexts/TranscriptContext';
 import { shadeToast } from './toasts';
 import { useRecordingOutcome } from './recording-outcome';
+import { PAGE_OPENED_EVENT } from '@/shade/lib/open-page';
 import { t } from '@/shade/strings';
 import { useLang } from '@/shade/lib/lang';
 import { noteMeetingCompleted } from '@/shade/lib/feedback/store';
@@ -96,6 +97,13 @@ export function ShadeRecordingControls({ children }: { children: ReactNode }) {
   if (meetingTitle) titleRef.current = meetingTitle;
 
   useEffect(() => setHotkey(hotkeyLabel()), []);
+
+  // Открыли настройки или встречу во время записи: экран записи уступает (open-page.ts)
+  useEffect(() => {
+    const onPage = () => setView('list');
+    window.addEventListener(PAGE_OPENED_EVENT, onPage);
+    return () => window.removeEventListener(PAGE_OPENED_EVENT, onPage);
+  }, []);
 
   // Новая запись (в том числе из трея) открывается на экране транскрипта; после
   // «Остановить» главная сразу показывает список встреч
