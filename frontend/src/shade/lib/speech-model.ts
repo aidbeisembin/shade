@@ -269,6 +269,12 @@ export function cancelSpeechModel(spec: SpeechModelSpec) {
   invoke(COMMANDS[spec.engine].cancel, { modelName: spec.model }).catch((err) => log(`${spec.model}: отмена не удалась`, err));
 }
 
+/** Качается прямо сейчас (без ошибки): второй раз про загрузку не спрашиваем. */
+export function isDownloading(spec: SpeechModelSpec): boolean {
+  const e = entry(spec.model);
+  return e.active && !e.error && !e.ready;
+}
+
 function subscribe(fn: () => void) {
   subscribers.add(fn);
   return () => subscribers.delete(fn);

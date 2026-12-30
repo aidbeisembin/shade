@@ -70,6 +70,10 @@ mod recording_bench;
 #[cfg(test)]
 mod recording_parts_bench;
 
+// Замер движков распознавания на одних кусках (Shade, вручную, tests/fixtures/asr-bench)
+#[cfg(test)]
+mod asr_bench;
+
 // Retranscription module (re-process stored audio with different settings)
 pub mod retranscription;
 

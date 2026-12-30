@@ -1,0 +1,106 @@
+name: "Shade long recording"
+
+# Запись на 30 минут целиком: речь из файла вместо микрофона, дальше настоящий конвейер от «Записать»
+# до сохранённой встречи (audio/recording_bench.rs). Идёт перед ранней версией (docs/release.md) по
+# кнопке и на PR, которые меняют сам прогон. Распознаёт GigaAM: ему хватает процессора. Whisper здесь
+# не проверяется: ему нужна видеокарта, а у раннера она виртуальная. Настоящий микрофон и окно сюда не
+# входят.
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: 'Минут записи (не меньше 11: рост памяти считается с десятой)'
+        default: '30'
+  pull_request:
+    branches: [shade]
+    paths:
+      - .github/workflows/long-recording.yml
+      - scripts/bench-recording.sh
+      - scripts/check-recording.sh
+      - frontend/src-tauri/src/audio/recording_bench.rs
+      - frontend/src-tauri/src/audio/pipeline.rs
+
+concurrency:
+  group: long-recording-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  recording:
+    name: 30 minutes, file instead of microphone
+    runs-on: macos-15
+    timeout-minutes: 150
+    env:
+      CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
+      MINUTES: ${{ inputs.minutes || '30' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Result check test (bash scripts/test-check-recording.sh)
+        run: bash scripts/test-check-recording.sh
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: long-recording
+
+      # Заглушки, как в shade-check: интерфейс и помощник llama здесь не нужны
+      - name: Stubs for frontendDist and llama-helper
+        run: |
+          mkdir -p frontend/out frontend/src-tauri/binaries
+          echo '<!doctype html><title>stub</title>' > frontend/out/index.html
+          stub=frontend/src-tauri/binaries/llama-helper-aarch64-apple-darwin
+          printf '#!/bin/sh\nexit 0\n' > "$stub" && chmod +x "$stub"
+
+      - name: Test binary (cargo test -p shade --lib --no-run)
+        run: |
+          bin=$(cargo test -p shade --lib --no-run --message-format=json | jq -r 'select(.executable != null and .target.name != "build-script-build") | .executable' | tail -1)
+          test -x "$bin"
+          echo "BIN=$bin" >> "$GITHUB_ENV"
+
+      # Тот же ключ, что в shade-check: модель закреплена на коммите Hugging Face
+      - name: GigaAM model cache
+        uses: actions/cache@v4
+        with:
+          path: ~/gigaam-models
+          key: gigaam-v3-e2e-rnnt-322c3b29492673eb7d0b434bfa9dfb8653e34d02
+
+      - name: GigaAM model
+        run: |
+          mkdir -p ~/gigaam-models
+          SHADE_GIGAAM_MODELS_ROOT=~/gigaam-models cargo test -p shade --lib gigaam_engine::tests::fetch_pinned_model_for_ci -- --ignored
+
+      - name: Speech (tests/fixtures/recording/make.py, macOS voices)
+        run: |
+          say -v '?' | grep -E 'ru_RU|Samantha|Daniel' || true
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/bench/audio"
+          ln -sf "$PWD/frontend/src-tauri/binaries/ffmpeg-aarch64-apple-darwin" "$RUNNER_TEMP/bin/ffmpeg"
+          PATH="$RUNNER_TEMP/bin:$PATH" python3 frontend/src-tauri/tests/fixtures/recording/make.py "$RUNNER_TEMP/bench/audio" "$MINUTES"
+
+      - name: Recording (scripts/bench-recording.sh)
+        env:
+          SHADE_BENCH_DIR: ${{ runner.temp }}/bench
+          SHADE_BENCH_PROVIDER: gigaam
+          SHADE_BENCH_MODEL: gigaam-v3-e2e-rnnt
+          SHADE_BENCH_LANG: ru
+        run: |
+          SHADE_BENCH_MODELS="$HOME/gigaam-models" SHADE_BENCH_AUDIO="speech-$MINUTES" bash scripts/bench-recording.sh "$BIN" ci "$MINUTES"
+
+      - name: Sound, lines and memory (scripts/check-recording.sh)
+        run: bash scripts/check-recording.sh "$RUNNER_TEMP/bench/out/ci/summary.txt" "$MINUTES"
+
+      # Только цифры: звук и текст синтезированные, но в артефакте не нужны
+      - name: Upload numbers (artifact)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: long-recording-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/bench/out/ci/summary.txt
+            ${{ runner.temp }}/bench/out/ci/timeline.tsv
+          if-no-files-found: ignore
+          retention-days: 14
