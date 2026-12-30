@@ -370,7 +370,8 @@ export function othersOpen(selected: ModelId | null, toggled: boolean | null): b
  * Числа на карточках главных моделей. Ошибки: доля неверных слов в % на одних и тех же открытых
  * записях (docs/case/metrics.md, 30.12.2026: «Смешанная речь», «Маленькие модели»): русский подкаст,
  * английское чтение, русские и английские фразы подряд. У GigaAM английские фразы пишет TinyASR.
- * `englishWords`: верно одно английское слово из скольких внутри русской речи.
+ * `englishWords`: доля английских слов внутри русской речи, записанных неверно, в %; «деплой» вместо
+ * deploy тоже неверно. GigaAM 94 из 126, TinyASR 63 из 126, Whisper 13 из 29 на части тех же записей.
  */
 type FigureKind = Exclude<LangKind, 'other'>;
 type MainModelId = 'gigaam' | 'whisper-turbo' | 'tinyasr';
@@ -379,7 +380,7 @@ const ERRORS: Record<MainModelId, Record<FigureKind, number | null>> = {
   'whisper-turbo': { ru: 9.2, en: 14.8, 'ru-en': 15.6 },
   tinyasr: { ru: 10.3, en: 18.1, 'ru-en': 16.7 },
 };
-const ENGLISH_WORDS: Record<MainModelId, number> = { gigaam: 4, 'whisper-turbo': 2, tinyasr: 2 };
+const ENGLISH_WORDS: Record<MainModelId, number> = { gigaam: 75, 'whisper-turbo': 45, tinyasr: 50 };
 
 export interface ModelFigures {
   /** Язык, на котором посчитаны ошибки; `percent: null`: этого языка модель не понимает. */

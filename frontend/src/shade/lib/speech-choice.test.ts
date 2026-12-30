@@ -481,7 +481,7 @@ describe('модель: справа в строке одно', () => {
     expect(errors('ru-en', 'gigaam')).toEqual([16, 16, 17]);
     expect(errors('auto', 'gigaam')).toEqual([9, 9, 10]);
     expect(choice.modelFigures('whisper-turbo', 'de', 'whisper-turbo')).toEqual({ errors: null, englishWords: null });
-    expect(ids.map((id) => choice.modelFigures(id, 'ru', 'gigaam')?.englishWords)).toEqual([4, 2, 2]);
+    expect(ids.map((id) => choice.modelFigures(id, 'ru', 'gigaam')?.englishWords)).toEqual([75, 45, 50]);
     expect(choice.modelFigures('gigaam', 'en', 'whisper-turbo')?.englishWords).toBeNull();
     expect(choice.modelFigures('parakeet', 'ru', 'gigaam')).toBeNull();
   });

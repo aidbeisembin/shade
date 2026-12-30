@@ -293,7 +293,7 @@ function cardRows(id: ModelId, language: string, recommended: ModelId): { label:
   const { errors, englishWords } = figures;
   return [
     ...(errors ? [{ label: t(ERRORS_LABEL[errors.kind]), value: errors.percent === null ? t('modelErrorsNone') : tf('modelPercent', { p: errors.percent }) }] : []),
-    ...(englishWords ? [{ label: t('modelEnglishWords'), value: tf('modelEnglishWordsValue', { n: englishWords }) }] : []),
+    ...(englishWords ? [{ label: t('modelEnglishWords'), value: tf('modelPercent', { p: englishWords }) }] : []),
     { label: t('modelSpeed'), value: t(info.speed) },
   ];
 }
