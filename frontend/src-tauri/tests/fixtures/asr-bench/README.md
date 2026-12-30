@@ -56,3 +56,14 @@ scripts/bench-recording.sh $BIN <метка> first-text   # таблица: /tmp
 ```
 
 Измеряется от звука до события интерфейсу. Рисование на экране сюда не входит.
+
+С черновиком: `SHADE_BENCH_DRAFT=<папка models/tinyasr>`, в таблице появятся его колонки. `SHADE_BENCH_DRAFT_LOG=1` печатает, что было на экране в каждый момент.
+
+## Черновик на трудном звуке
+
+Что покажет TinyASR на тишине, шуме, музыке, двух голосах и на часе подряд. Звук кладётся в папку как `.f32` (`ffmpeg -i звук.wav -ac 1 -ar 48000 -f f32le звук.f32`).
+
+```bash
+SHADE_DRAFT_MODEL=<папка models/tinyasr/tinyasr-en-ru-uk> SHADE_DRAFT_AUDIO=<папка с .f32> \
+  $BIN check_on_real_model --ignored --nocapture
+```

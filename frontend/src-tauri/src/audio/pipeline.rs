@@ -26,35 +26,41 @@ use super::vad::{ContinuousVadProcessor, LiveLimits};
 /// bounded separately: see `LiveLimits` in vad.rs (Shade, 2026-11-22).
 const VAD_REDEMPTION_TIME_MS: u32 = 500;
 
+/// Окно смешивания. Было 600 мс: столько звук ждал ещё до распознавания, и живой текст опаздывал.
+const MIX_WINDOW_MS: usize = 200;
+/// Сколько ждать источник, который отстал от второго, прежде чем поставить вместо него тишину.
+const MIX_WAIT_MS: usize = 300;
+/// Предел очереди: больше значит, что конвейер встал.
+const MIX_MAX_MS: usize = 4_800;
+
 /// Ring buffer for synchronized audio mixing
 /// Accumulates samples from mic and system streams until we have aligned windows
 struct AudioMixerRingBuffer {
     mic_buffer: VecDeque<f32>,
     system_buffer: VecDeque<f32>,
-    window_size_samples: usize,  // Fixed mixing window (e.g., 50ms)
+    window_size_samples: usize,  // MIX_WINDOW_MS
+    /// Сколько ждать отставший источник сверх окна (MIX_WAIT_MS)
+    wait_samples: usize,
     max_buffer_size: usize,  // Safety limit (e.g., 100ms)
 }
 
 impl AudioMixerRingBuffer {
     fn new(sample_rate: u32) -> Self {
-        // Use 50ms windows for mixing
-        let window_ms = 600.0;
-        let window_size_samples = (sample_rate as f32 * window_ms / 1000.0) as usize;
-
-        // CRITICAL FIX: Increase max buffer to 400ms for system audio stability
+        let samples = |ms: usize| sample_rate as usize * ms / 1000;
+        let window_size_samples = samples(MIX_WINDOW_MS);
         // System audio (especially Core Audio on macOS) can have significant jitter
         // due to sample-by-sample streaming → batching → channel transmission
         // Accounts for: RNNoise buffering + Core Audio jitter + processing delays
-        let max_buffer_size = window_size_samples * 8;  // 400ms (was 200ms)
+        let max_buffer_size = samples(MIX_MAX_MS);
 
         info!("🔊 Ring buffer initialized: window={}ms ({} samples), max={}ms ({} samples)",
-              window_ms, window_size_samples,
-              window_ms * 8.0, max_buffer_size);
+              MIX_WINDOW_MS, window_size_samples, MIX_MAX_MS, max_buffer_size);
 
         Self {
             mic_buffer: VecDeque::with_capacity(max_buffer_size),
             system_buffer: VecDeque::with_capacity(max_buffer_size),
             window_size_samples,
+            wait_samples: samples(MIX_WAIT_MS),
             max_buffer_size,
         }
     }
@@ -99,12 +105,11 @@ impl AudioMixerRingBuffer {
 
     /// Окно готово, когда его набрали оба источника. Они приходят порознь, и второму обычно не хватает
     /// одной порции: возьми окно сразу, и вместо неё встанет тишина, а сама порция уйдёт в следующее
-    /// окно. Так запись растягивалась и рвалась внутри слов. Отставшего ждём до половины окна
-    /// (300 мс): если его нет и тогда, источник молчит или отключён, и тишина на его месте верна.
+    /// окно. Так запись растягивалась и рвалась внутри слов. Отставшего ждём MIX_WAIT_MS: если его нет и тогда, источник молчит или отключён, и тишина на его месте верна.
     fn can_mix(&self) -> bool {
         let (mic, system) = (self.mic_buffer.len(), self.system_buffer.len());
         mic.min(system) >= self.window_size_samples
-            || mic.max(system) >= self.window_size_samples + self.window_size_samples / 2
+            || mic.max(system) >= self.window_size_samples + self.wait_samples
     }
 
     fn extract_window(&mut self) -> Option<(Vec<f32>, Vec<f32>)> {
@@ -738,6 +743,8 @@ pub struct AudioPipeline {
     mixer: ProfessionalAudioMixer,
     // Recording sender for pre-mixed audio
     recording_sender_for_mixed: Option<mpsc::UnboundedSender<AudioChunk>>,
+    /// Черновик живого текста (draft.rs); нет: конвейер работает как без него
+    draft: Option<super::draft::Draft>,
 }
 
 impl AudioPipeline {
@@ -792,6 +799,8 @@ impl AudioPipeline {
         // coming.
         let vad_processor = ContinuousVadProcessor::new(sample_rate, VAD_REDEMPTION_TIME_MS)?
             .with_live_limits(LiveLimits::DEFAULT);
+        let draft = super::draft::current();
+        let vad_processor = if draft.is_some() { vad_processor.with_tap() } else { vad_processor };
         info!(
             "VAD-driven pipeline: segments dispatched per speech burst (redemption_time={}ms, live limits {:?})",
             VAD_REDEMPTION_TIME_MS,
@@ -821,6 +830,7 @@ impl AudioPipeline {
             ring_buffer,
             mixer,
             recording_sender_for_mixed: None,  // Will be set by manager
+            draft,
         })
     }
 
@@ -936,6 +946,9 @@ impl AudioPipeline {
 
                         // Речь в смеси микрофона и звука компьютера: счёт тишины с нуля
                         self.state.note_speech();
+                        if let Some(draft) = &self.draft {
+                            draft.sent(segment.start_timestamp_ms / 1000.0, segment.end_timestamp_ms / 1000.0);
+                        }
                         if let Err(e) = self.transcription_sender.send(transcription_chunk) {
                             warn!("Failed to send VAD segment: {}", e);
                         } else {
@@ -951,6 +964,7 @@ impl AudioPipeline {
                 warn!("⚠️ VAD error: {}", e);
             }
         }
+        self.feed_draft();
 
         // STEP 4: Send mixed audio for recording (WAV file)
         if let Some(ref sender) = self.recording_sender_for_mixed {
@@ -965,10 +979,17 @@ impl AudioPipeline {
         }
     }
 
+    /// Звук этого окна черновику, после кусков: они уже в очереди основной модели.
+    fn feed_draft(&mut self) {
+        if let Some(draft) = &self.draft {
+            draft.audio(self.vad_processor.take_16k(), self.vad_processor.open_piece_start_ms().map(|ms| ms / 1000.0));
+        }
+    }
+
     fn flush_remaining_audio(&mut self) -> Result<()> {
         info!("Flushing remaining audio from pipeline (processed {} chunks)", self.processed_chunks);
 
-        // Последние доли секунды не набрали окна смешивания (600 мс): без этого конец последнего
+        // Последние доли секунды не набрали окна смешивания: без этого конец последнего
         // слова не попадал ни в файл, ни в распознавание. Сигнал сброса приходит только на
         // остановке, когда потоки уже закрыты
         if let Some((mic, sys)) = self.ring_buffer.extract_rest() {
@@ -994,6 +1015,9 @@ impl AudioPipeline {
                             device_type: DeviceType::Microphone,
                         };
 
+                        if let Some(draft) = &self.draft {
+                            draft.sent(segment.start_timestamp_ms / 1000.0, segment.end_timestamp_ms / 1000.0);
+                        }
                         if let Err(e) = self.transcription_sender.send(transcription_chunk) {
                             warn!("Failed to send final VAD segment: {}", e);
                         } else {
@@ -1009,6 +1033,7 @@ impl AudioPipeline {
                 warn!("Failed to flush VAD processor: {}", e);
             }
         }
+        self.feed_draft();
 
         Ok(())
     }
@@ -1240,7 +1265,7 @@ mod tests {
         assert!(intact(&mic, sent[0]));
     }
 
-    /// Остановка: последние доли секунды короче окна смешивания (600 мс) тоже в записи.
+    /// Остановка: последние доли секунды короче окна смешивания тоже в записи.
     #[tokio::test]
     async fn stop_keeps_the_last_partial_window() {
         use super::super::device_detection::InputDeviceKind;
@@ -1254,7 +1279,7 @@ mod tests {
         .unwrap();
         pipeline.recording_sender_for_mixed = Some(saved);
         let run = tokio::spawn(pipeline.run());
-        // 1,25 с с микрофона и чуть меньше со звука компьютера: два окна и остаток
+        // 1,25 с с микрофона и чуть меньше со звука компьютера: окна и остаток
         let send = |device_type: DeviceType, len: usize, level: f32| {
             for part in vec![level; len].chunks(480) {
                 audio

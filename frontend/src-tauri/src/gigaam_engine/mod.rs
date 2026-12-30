@@ -58,6 +58,7 @@ const GIGAAM_MODEL_SPECS: &[ModelSpec] = &[ModelSpec {
     // ONNX-конвертация GigaAM v3 (тот же автор, что у файлов Parakeet), закреплённая на коммите.
     // Лицензия модели MIT (THIRD_PARTY_NOTICES.md).
     source_base_url: "https://huggingface.co/istupakov/gigaam-v3-onnx/resolve/322c3b29492673eb7d0b434bfa9dfb8653e34d02",
+    mirror_base_url: None,
     artifacts: GIGAAM_V3_E2E_RNNT_ARTIFACTS,
 }];
 

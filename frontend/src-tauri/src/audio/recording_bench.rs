@@ -401,9 +401,25 @@ async fn bench_first_text() {
         let at = stats_in.lock().unwrap().seconds();
         shown_in.lock().unwrap().push((at, u.audio_start_time, u.audio_end_time, u.text));
     });
+    // Черновик: когда слово впервые показано и сколько раз менялся экран
+    let draft: Arc<Mutex<(Vec<(f64, f64, f64)>, usize)>> = Arc::default();
+    let (stats_draft, draft_in) = (stats_now.clone(), draft.clone());
+    app.listen("transcript-draft", move |e| {
+        let u: serde_json::Value = serde_json::from_str(e.payload()).expect("draft");
+        let at = stats_draft.lock().unwrap().seconds();
+        let mut d = draft_in.lock().unwrap();
+        d.1 += 1;
+        if std::env::var_os("SHADE_BENCH_DRAFT_LOG").is_some() {
+            let text: Vec<&str> = u["words"].as_array().expect("words").iter().filter_map(|w| w["text"].as_str()).collect();
+            println!("draft {at:.2} | {}", text.join(" "));
+        }
+        for w in u["words"].as_array().expect("words") {
+            d.0.push((at, w["start"].as_f64().unwrap(), w["end"].as_f64().unwrap()));
+        }
+    });
 
     let mut table = String::from(
-        "| звук | старт | «Записать» до первого кадра, мс | первый текст после начала речи, с | первый текст каждой фразы: медиана / худшее, с | самое старое слово куска ждёт: медиана / худшее, с | текст после конца куска: медиана, с | кусков | WER, % | процессор, % | память, МБ |\n|---|---|---|---|---|---|---|---|---|---|---|\n",
+        "| звук | старт | черновик после начала речи, с | черновик каждой фразы: медиана / худшее, с | обновлений черновика | «Записать» до первого кадра, мс | первый текст после начала речи, с | первый текст каждой фразы: медиана / худшее, с | самое старое слово куска ждёт: медиана / худшее, с | текст после конца куска: медиана, с | кусков | WER, % | процессор, % | память, МБ |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
     );
     for name in env("SHADE_BENCH_AUDIO", "lat-pauses,lat-solid").split(',') {
         let audio = dir.join("audio").join(name);
@@ -420,6 +436,7 @@ async fn bench_first_text() {
             let stats = Arc::new(file_mic::Stats::default());
             *stats_now.lock().unwrap() = stats.clone();
             shown.lock().unwrap().clear();
+            *draft.lock().unwrap() = Default::default();
             file_mic::set(Some(file_mic::Source { wav: audio.with_extension("wav"), speed: 1.0, stats: stats.clone() }));
             let (pressed, before) = (Instant::now(), usage());
             commands::start_recording_with_meeting_name(handle.clone(), Some("Замер".into())).await.expect("start");
@@ -439,10 +456,22 @@ async fn bench_first_text() {
                 .collect();
             let mut oldest: Vec<f64> = lines.iter().map(|l| l.0 - l.1).collect();
             let mut lag: Vec<f64> = lines.iter().map(|l| l.0 - l.2).collect();
+            let (drafted, updates) = draft.lock().unwrap().clone();
+            let mut early: Vec<f64> = phrases
+                .iter()
+                .filter_map(|p| drafted.iter().filter(|w| w.2 > p.0 && w.1 < p.1).map(|w| w.0 - p.0).min_by(|a, b| a.total_cmp(b)))
+                .collect();
+            let early_first = early.first().copied().unwrap_or(f64::NAN);
+            let early_missed = phrases.len() - early.len();
+            if early_missed > 0 {
+                println!("{name}, {start}: фраз без черновика {early_missed} из {}", phrases.len());
+            }
             let reference = phrases.iter().map(|p| p.2.as_str()).collect::<Vec<_>>().join(" ");
             let text = lines.iter().map(|l| l.3.as_str()).collect::<Vec<_>>().join(" ");
             let row = format!(
-                "| {name} | {start} | {first_frame} | {first:.2} | {:.1} / {:.1} | {:.1} / {:.1} | {:.2} | {} | {:.1} | {:.0} | {:.0} |\n",
+                "| {name} | {start} | {early_first:.2} | {:.1} / {:.1} | {updates} | {first_frame} | {first:.2} | {:.1} / {:.1} | {:.1} / {:.1} | {:.2} | {} | {:.1} | {:.0} | {:.0} |\n",
+                percentile(&mut early, 0.5),
+                percentile(&mut early, 1.0),
                 percentile(&mut each, 0.5),
                 percentile(&mut each, 1.0),
                 percentile(&mut oldest, 0.5),

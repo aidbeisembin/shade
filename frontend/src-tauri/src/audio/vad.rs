@@ -16,7 +16,7 @@ const POST_SPEECH_PAD_MS: usize = 400;
 const RESAMPLE_CHUNK: usize = 1024;
 
 /// Streaming downsampler from the capture rate to `VAD_SAMPLE_RATE` (live path, pipeline.rs
-/// sends 48 kHz). Its state runs across calls, so the 600 ms mixing windows join without
+/// sends 48 kHz). Its state runs across calls, so the mixing windows (`MIX_WINDOW_MS`) join without
 /// seams, and its own delay is dropped from the start, so every timestamp stays where the
 /// audio is. The earlier per-call resampler (moving average + linear interpolation) let the
 /// band above 8 kHz fold back into speech: on the owner's 36-minute recording Silero found
@@ -248,6 +248,9 @@ pub struct ContinuousVadProcessor {
     // Input not at 16 kHz (live path). None if it could not be built: then the old
     // per-call resampler is used, worse but the recording goes on
     resampler: Option<StreamResampler>,
+    /// The 16 kHz audio the VAD has seen since the last `take_16k` (None: nobody asked).
+    /// Live draft text (draft.rs) listens to the same samples, so its times are ours
+    tap: Option<Vec<f32>>,
 }
 
 impl ContinuousVadProcessor {
@@ -309,6 +312,7 @@ impl ContinuousVadProcessor {
             long_piece_logged: false,
             long_pieces: 0,
             flushing: false,
+            tap: None,
             resampler: if input_sample_rate == VAD_SAMPLE_RATE || Self::simple_resampler_forced() {
                 None
             } else {
@@ -384,6 +388,28 @@ impl ContinuousVadProcessor {
         self.clear_current_speech();
     }
 
+    /// Keep a copy of the 16 kHz audio for `take_16k`.
+    pub fn with_tap(mut self) -> Self {
+        self.tap = Some(Vec::new());
+        self
+    }
+
+    /// The 16 kHz audio since the last call, from the start of the recording without gaps.
+    pub fn take_16k(&mut self) -> Vec<f32> {
+        self.tap.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// Where the speech not sent for recognition yet begins, in ms; None while there is no speech.
+    pub fn open_piece_start_ms(&self) -> Option<f64> {
+        self.in_speech.then(|| {
+            if self.cut_in_utterance {
+                self.piece_start_ms as f64
+            } else {
+                self.speech_start_sample as f64 * 1000.0 / VAD_SAMPLE_RATE as f64
+            }
+        })
+    }
+
     fn clear_current_speech(&mut self) {
         self.current_speech.clear();
         self.long_piece_logged = false;
@@ -426,6 +452,9 @@ impl ContinuousVadProcessor {
             self.resample_to_16k(samples)?
         };
 
+        if let Some(tap) = self.tap.as_mut() {
+            tap.extend_from_slice(&resampled_audio);
+        }
         self.buffer.extend_from_slice(&resampled_audio);
         let mut completed_segments = Vec::new();
 
@@ -502,7 +531,12 @@ impl ContinuousVadProcessor {
         // The downsampler still holds the last few milliseconds of input
         if let Some(r) = self.resampler.as_mut() {
             match r.finish() {
-                Ok(tail) => self.buffer.extend_from_slice(&tail),
+                Ok(tail) => {
+                    if let Some(tap) = self.tap.as_mut() {
+                        tap.extend_from_slice(&tail);
+                    }
+                    self.buffer.extend_from_slice(&tail);
+                }
                 Err(e) => warn!("{e}; the last {} ms of input are not checked for speech", RESAMPLE_CHUNK * 1000 / self.sample_rate as usize),
             }
         }
@@ -1516,6 +1550,40 @@ mod tests {
             p.process_audio(window).unwrap();
         }
         assert_eq!(p.long_pieces, 2);
+    }
+
+    /// Pause, Mac sleep, microphone change: windows of any size arrive with any break between
+    /// them. The draft counts time by the audio it was given, the pieces by the same audio, so a
+    /// piece is exactly the draft's audio at the piece's own time, and its start was known early.
+    #[test]
+    fn pause_and_gap_do_not_shift_the_draft() {
+        let audio = [babble(9.0, 20.0, |_| 1.0), vec![0.0; 24_000], babble(4.0, 20.0, |_| 1.0), vec![0.0; 24_000]].concat();
+        let mut p = ContinuousVadProcessor::new(16000, 500).expect("processor").with_live_limits(LiveLimits::DEFAULT).with_tap();
+        let (mut heard, mut pieces, mut opened) = (Vec::new(), Vec::new(), Vec::new());
+        let mut at = 0;
+        for size in [3_200usize, 700, 9_600, 160, 5_000].into_iter().cycle() {
+            if at >= audio.len() {
+                break;
+            }
+            let end = (at + size).min(audio.len());
+            pieces.extend(p.process_audio(&audio[at..end]).unwrap());
+            heard.extend(p.take_16k());
+            opened.extend(p.open_piece_start_ms());
+            if pieces.len() == 1 && size == 160 {
+                std::thread::sleep(std::time::Duration::from_millis(150)); // the clock went on, the audio did not
+            }
+            at = end;
+        }
+        pieces.extend(p.flush().unwrap());
+        heard.extend(p.take_16k());
+        assert!(heard.len() <= audio.len() && audio.len() - heard.len() < 1_000, "{} of {}", heard.len(), audio.len());
+        assert!(pieces.len() >= 3, "{} pieces", pieces.len());
+        for piece in &pieces {
+            let from = (piece.start_timestamp_ms * 16.0).round() as usize;
+            let n = piece.samples.len().min(heard.len() - from);
+            assert_eq!(piece.samples[..n], heard[from..from + n], "piece at {} ms", piece.start_timestamp_ms);
+            assert!(opened.iter().any(|ms| (ms - piece.start_timestamp_ms).abs() < 1.0), "start {} ms was not announced", piece.start_timestamp_ms);
+        }
     }
 
     fn tone(freq: f32, rate: u32, seconds: f32) -> Vec<f32> {

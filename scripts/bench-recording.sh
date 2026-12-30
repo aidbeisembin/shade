@@ -33,6 +33,10 @@ for f in "ggml-$MODEL.bin" ggml-tiny.bin gigaam; do
   [ -e "$MODELS/$f" ] && cp -cR "$MODELS/$f" "$DATA/"
 done
 
+# Черновик живого текста (TinyASR): папка tinyasr с моделью. Нет: прогон без черновика
+DRAFT=${SHADE_BENCH_DRAFT:-$MODELS/tinyasr}
+[ -d "$DRAFT" ] && cp -cR "$DRAFT" "$DATA/tinyasr"
+
 TEST=bench_recording_session
 if [ "$MINUTES" = first-text ]; then
   TEST=bench_first_text

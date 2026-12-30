@@ -87,6 +87,15 @@ const COMMANDS = {
     remove: 'parakeet_delete_corrupted_model',
     events: 'parakeet-model-download',
   },
+  // Черновик живого текста (lib/live-draft.ts)
+  tinyasr: {
+    init: 'tinyasr_init',
+    list: 'tinyasr_get_available_models',
+    download: 'tinyasr_download_model',
+    cancel: 'tinyasr_cancel_download',
+    remove: 'tinyasr_delete_corrupted_model',
+    events: 'tinyasr-model-download',
+  },
 } as const;
 
 interface Entry {
@@ -134,7 +143,7 @@ function touch(): Partial<Entry> {
 function ensureListening() {
   if (listening || typeof window === 'undefined') return;
   listening = true;
-  for (const engine of ['whisper', 'gigaam', 'parakeet'] as const) {
+  for (const engine of ['whisper', 'gigaam', 'parakeet', 'tinyasr'] as const) {
     const prefix = COMMANDS[engine].events;
     void listen<{ modelName: string; progress: number; status?: string }>(`${prefix}-progress`, (event) => {
       const { modelName, progress, status } = event.payload;

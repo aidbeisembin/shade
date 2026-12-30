@@ -293,6 +293,8 @@ export const ru = {
   noticeCore: 'Ядро записи и распознавания речи, итоги и хранение встреч, часть компонентов интерфейса',
   noticeKokonut: 'Механика формы отзыва в Настройках',
   noticeGigaam: 'Модель распознавания русской речи (вариант «Русский»), скачивается по выбору',
+  noticeTinyasr: 'Черновик живого текста во время записи. Модель обучена в основном на наборе YODAS v3 (ESPnet, CC BY 3.0)',
+  noticeSilero: 'Детектор речи: отличает голос от тишины',
 
   // приватность
   privacy: 'Приватность',
@@ -1035,6 +1037,8 @@ export const en: Mirror<RuDict> = {
   noticeCore: 'Recording and speech recognition core, summaries, meeting storage and some interface components',
   noticeKokonut: 'Motion of the feedback form in Settings',
   noticeGigaam: 'Russian speech recognition model (the Russian option), downloaded on request',
+  noticeTinyasr: 'Live draft text while recording. The model was trained mainly on the YODAS v3 dataset (ESPnet, CC BY 3.0)',
+  noticeSilero: 'Speech detector: tells a voice from silence',
 
   // приватность
   privacy: 'Privacy',
