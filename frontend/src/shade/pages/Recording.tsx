@@ -23,6 +23,7 @@ import type { LiveSpeech } from '@/shade/lib/recording-outcome';
 import { TranscriptList } from '@/shade/components/TranscriptList';
 import { LivePulse } from '@/shade/components/LivePulse';
 import { useHearing } from '@/shade/lib/use-hearing';
+import { useLiveDraft } from '@/shade/lib/use-live-draft';
 import { VoiceGlow } from '@/shade/components/VoiceGlow';
 import { useRecordingControls } from '@/shade/lib/recording-controls';
 import { toSegment } from '@/shade/lib/meeting';
@@ -140,6 +141,9 @@ export function RecordingView({ isPaused, duration, live, onBack, onStop }: Reco
   const { transcripts, meetingTitle } = useTranscripts();
   // Галлюцинации на тишине («Thank you.» на 0:00) не показываем (speech.ts, isShownText)
   const segments = useMemo(() => transcripts.filter((tr) => tr.text?.trim()).map(toSegment).filter((x) => isShownText(x.text)), [transcripts]);
+  // Черновик: только на экране, в реплики встречи не попадает (lib/live-draft.ts)
+  const exactUntil = useMemo(() => transcripts.reduce((end, tr) => Math.max(end, tr.audio_end_time ?? 0), 0), [transcripts]);
+  const draft = useLiveDraft(exactUntil);
   const listRef = useRef<HTMLDivElement>(null);
   const problems = useTranscriptionProblems();
   // «Продолжить» откладывает вопрос: следующий раз через те же 2 минуты тишины
@@ -150,7 +154,7 @@ export function RecordingView({ isPaused, duration, live, onBack, onStop }: Reco
     live.tracking && !isPaused && live.lastSpeechAt !== null && duration - silentSince >= LONG_SILENCE_SEC;
 
   // Лента едет за новыми репликами, только если человек внизу (lib/follow-tail.ts)
-  const hasLines = segments.length > 0;
+  const hasLines = segments.length > 0 || draft.length > 0;
   const { atBottom, jumpToEnd } = useFollowTail(listRef, hasLines);
   // Реплики, которые уже были, когда экран записи открылся (вернулись из списка):
   // их не перепечатываем; всё, что пришло после, печатается, включая первую
@@ -203,7 +207,7 @@ export function RecordingView({ isPaused, duration, live, onBack, onStop }: Reco
         {/* Первым ребёнком: замер «доходит ли контент до капсулы» (Page) смотрит на последний */}
         <VoiceGlow mode={glow} />
         <h2 className="mb-4 text-[22px] font-bold leading-7 tracking-tight">{t('transcript')}</h2>
-        {segments.length === 0 ? (
+        {!hasLines ? (
           // Ждём речь: первой строкой, на месте будущей первой реплики. По центру плитки она
           // пряталась под капсулой в окне 1100 x 700
           <div className="flex items-center gap-3" role="status">
@@ -215,7 +219,7 @@ export function RecordingView({ isPaused, duration, live, onBack, onStop }: Reco
         ) : (
           <>
             <div ref={listRef} className="max-w-[760px]">
-              <TranscriptList segments={segments} live settledIds={settledIds} hearingLabel={hearing ? t('hearingSpeech') : undefined} />
+              <TranscriptList segments={segments} live settledIds={settledIds} hearingLabel={hearing ? t('hearingSpeech') : undefined} draft={draft} />
             </div>
             {/* Прокрутили вверх: лента стоит, над капсулой записи «К новым». Нулевая высота:
                 появление кнопки не двигает ленту */}

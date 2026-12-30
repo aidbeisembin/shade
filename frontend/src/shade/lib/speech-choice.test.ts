@@ -132,7 +132,7 @@ describe('«Авто» по языку', () => {
   });
 });
 
-describe('модель не подходит языку: карточка выключена с причиной', () => {
+describe('чего модель не умеет для языка: причина в описании, выбор открыт', () => {
   it('GigaAM: только русский', () => {
     expect(unfitReason('gigaam', 'ru')).toBeNull();
     expect(unfitReason('gigaam', 'en')).toBe('noEnglish');
@@ -145,12 +145,6 @@ describe('модель не подходит языку: карточка вык
   });
   it('Whisper любого размера подходит любому языку', () => {
     for (const code of ['ru', 'en', 'ru-en', 'de']) expect(unfitReason('whisper-small', code)).toBeNull();
-  });
-  it('выключенную не выбрать: ничего не меняется', async () => {
-    const w = world({ ...TURBO, language: 'en' }, ['gigaam-v3-e2e-rnnt']);
-    await app.chooseModel('gigaam', w.state.current, w.deps);
-    expect(w.state.current).toEqual({ ...TURBO, language: 'en' });
-    expect(w.state.pending).toBeNull();
   });
 });
 
@@ -329,17 +323,17 @@ describe('выбор модели', () => {
   });
 });
 
-describe('«Удалить» у скачанной модели: не распознаёт, не ждёт загрузки, не нужна «Авто»', () => {
-  const ctx = (current: Speech, shown: Speech = current, recording = false) => ({ current, shown, recording });
+describe('«Удалить» у скачанной модели: не распознаёт, не ждёт загрузки, не рекомендована', () => {
+  const ctx = (current: Speech, shown: Speech = current, recording = false) => ({ current, shown, recording, recommended: choice.recommendedModelId(shown.language, false) });
   const can = (id: Parameters<typeof choice.deletable>[0], c: ReturnType<typeof ctx>) => choice.deletable(id, specOf(id, c.shown.provider, c.shown.model), c);
-  it('English + Turbo: GigaAM, Parakeet, Small удаляются; Turbo нет (распознаёт и нужна «Авто»)', () => {
+  it('English + Turbo: GigaAM, Parakeet, Small удаляются; Turbo нет (распознаёт)', () => {
     const c = ctx({ ...TURBO, language: 'en' });
-    expect(can('gigaam', c)).toBe(true); // выключена языком, но удалить можно
+    expect(can('gigaam', c)).toBe(true); // английский не понимает, не нужна
     expect(can('parakeet', c)).toBe(true);
     expect(can('whisper-small', c)).toBe(true);
     expect(can('whisper-turbo', c)).toBe(false);
   });
-  it('Русский + ручная Parakeet: Parakeet распознаёт, GigaAM нужна «Авто» - обе нет; Turbo да', () => {
+  it('Русский + ручная Parakeet: Parakeet распознаёт, GigaAM рекомендована - обе нет; Turbo да', () => {
     const c = ctx({ ...PARAKEET, language: 'ru' });
     expect(can('parakeet', c)).toBe(false);
     expect(can('gigaam', c)).toBe(false);
@@ -356,10 +350,14 @@ describe('«Удалить» у скачанной модели: не распо
     expect(can('whisper-tiny', ctx({ ...TURBO, language: 'en' }, { ...GIGAAM, language: 'ru' }))).toBe(false);
     expect(can('whisper-tiny', ctx({ ...TURBO, language: 'en' }))).toBe(true);
   });
+  it('«Оба» на русском Mac, распознаёт Turbo: рекомендованная GigaAM не удаляется', () => {
+    const c = { ...ctx({ ...TURBO, language: 'ru-en' }), recommended: 'gigaam' as const };
+    expect(can('gigaam', c)).toBe(false);
+  });
   it('во время записи не удаляется ничего', () => {
     expect(can('parakeet', ctx({ ...TURBO, language: 'en' }, { ...TURBO, language: 'en' }, true))).toBe(false);
   });
-  it('облачный провайдер оригинала: удаляются все, кроме модели «Авто»', () => {
+  it('облачный провайдер оригинала: удаляются все, кроме рекомендованной', () => {
     const c = ctx({ provider: 'deepgram', model: 'nova-2', language: 'ru' });
     expect(can('gigaam', c)).toBe(false);
     expect(can('whisper-turbo', c)).toBe(true);
@@ -367,7 +365,7 @@ describe('«Удалить» у скачанной модели: не распо
 });
 
 describe('«Услышан английский» как раньше: только Русский на GigaAM', () => {
-  const tally = { en_seconds: 120, ru_seconds: 600, unsure_seconds: 0, en_chunks: 20, judged_chunks: 60, guard_ready: true, heard: true };
+  const tally = { en_seconds: 240, ru_seconds: 600, unsure_seconds: 0, en_chunks: 20, judged_chunks: 60, guard_ready: true, heard: true };
   it('Русский + «Авто» (GigaAM): переход', () => {
     expect(shouldSwitch(tally, variantOf(GIGAAM.provider, GIGAAM.model, 'ru'))).toBe(true);
   });
@@ -397,40 +395,69 @@ describe('язык встреч: таблетки и одна подпись, м
   });
 });
 
-describe('модель: переключатель «Выбирать модель автоматически»', () => {
-  const { autoSwitch, onAutoToggle } = choice;
-  it('модель «Авто»: включён, списка нет', () => {
-    expect(autoSwitch('auto', false)).toEqual({ on: true, listVisible: false });
+describe('«Рекомендуем»: русский Mac или интерфейс → GigaAM (владелец 28.12.2026)', () => {
+  const { recommendedModelId, prefersRussian } = choice;
+  it('русский у человека: язык интерфейса или язык системы', () => {
+    expect(prefersRussian('ru', 'en')).toBe(true);
+    expect(prefersRussian('en', 'ru')).toBe(true);
+    expect(prefersRussian('en', 'de')).toBe(false);
+    expect(prefersRussian('en', null)).toBe(false);
   });
-  it('своя модель: выключен, список виден', () => {
-    expect(autoSwitch('parakeet', false)).toEqual({ on: false, listVisible: true });
+  it('Русский, «Оба» и «Определять сам» у русского человека → GigaAM', () => {
+    for (const code of ['ru', 'ru-en', 'auto', null]) expect(recommendedModelId(code, true)).toBe('gigaam');
   });
-  it('модель не из списка (облако оригинала): выключен, список виден', () => {
-    expect(autoSwitch('unknown', false)).toEqual({ on: false, listVisible: true });
+  it('язык встреч задан другим (English, немецкий) → Turbo и на русском Mac: GigaAM их не понимает', () => {
+    expect(recommendedModelId('en', true)).toBe('whisper-turbo');
+    expect(recommendedModelId('de', true)).toBe('whisper-turbo');
   });
-  it('выключили при «Авто»: список открыт, в ядро ничего не уходит', () => {
-    expect(onAutoToggle(false, 'auto')).toEqual({ listOpen: true, chooseAuto: false });
-    expect(autoSwitch('auto', true)).toEqual({ on: false, listVisible: true });
+  it('не русский человек: GigaAM только для встреч на русском', () => {
+    expect(recommendedModelId('ru', false)).toBe('gigaam');
+    for (const code of ['ru-en', 'en', 'auto', null]) expect(recommendedModelId(code, false)).toBe('whisper-turbo');
   });
-  it('выключили и ничего не выбрали: после перезапуска (listOpen сброшен) снова включён', () => {
-    expect(autoSwitch(modelChoiceOf(GIGAAM.provider, GIGAAM.model, 'ru'), false).on).toBe(true);
+});
+
+describe('выбор модели ничем не закрыт (владелец 28.12.2026)', () => {
+  it('«Оба» → GigaAM скачана или нет: ждёт GigaAM, язык встреч станет русским', async () => {
+    const w = world({ ...TURBO, language: 'ru-en' });
+    await app.chooseModel('gigaam', w.state.current, w.deps);
+    expect(w.state.pending?.variant).toBe('ru');
+    expect(w.state.current).toEqual({ ...TURBO, language: 'ru-en' }); // до загрузки распознаёт прежняя
+    expect(sw.targetForPending(w.state.pending!, w.state.current)).toEqual({ ...GIGAAM, language: 'ru' });
+    expect(w.view()).toEqual({ lang: 'ru', code: 'ru', model: 'auto' });
   });
-  it('включили при своей модели: модель «Авто»; при «Авто» ничего не меняется', () => {
-    expect(onAutoToggle(true, 'whisper-small')).toEqual({ listOpen: false, chooseAuto: true });
-    expect(onAutoToggle(true, 'auto')).toEqual({ listOpen: false, chooseAuto: false });
+  it('English и немецкий → GigaAM: тоже выбирается', () => {
+    for (const code of ['en', 'de']) expect(planModel('gigaam', { ...TURBO, language: code })).toEqual({ kind: 'variant', variant: 'ru' });
   });
-  it('включили: выбор «Авто» по языку тот же, что раньше (English → Whisper Turbo)', async () => {
-    const w = world({ ...SMALL, language: 'en' }, ['large-v3-turbo-q5_0']);
-    await app.chooseModel('auto', w.state.current, w.deps);
-    expect(w.state.pending?.variant).toBe('en');
-    expect(w.view().model).toBe('auto');
-    expect(choice.autoSwitch(w.view().model, false).on).toBe(true);
+  it('немецкий → Parakeet: выбирается, язык встреч прежний', async () => {
+    const w = world({ ...TURBO, language: 'de' }, [PARAKEET.model]);
+    await app.chooseModel('parakeet', w.state.current, w.deps);
+    expect(w.state.current).toEqual({ ...PARAKEET, language: 'de' });
+  });
+  it('GigaAM записана при языке «Оба» (старые данные): нажали её ещё раз - язык станет русским', async () => {
+    const w = world({ ...GIGAAM, language: 'ru-en' });
+    await app.chooseModel('gigaam', w.state.current, w.deps);
+    expect(w.state.current).toEqual({ ...GIGAAM, language: 'ru' });
+  });
+});
+
+describe('«Другие модели» свёрнуты, пока человек не открыл и не выбрал из них', () => {
+  const { othersOpen } = choice;
+  it('главная модель: свёрнуто; нажали: открыто', () => {
+    expect(othersOpen('gigaam', null)).toBe(false);
+    expect(othersOpen('whisper-turbo', true)).toBe(true);
+  });
+  it('стоит модель из списка: открыто сразу, свернуть можно', () => {
+    expect(othersOpen('parakeet', null)).toBe(true);
+    expect(othersOpen('whisper-small', false)).toBe(false);
+  });
+  it('облачная модель оригинала показана своей строкой: список свёрнут', () => {
+    expect(othersOpen(null, null)).toBe(false);
   });
 });
 
 describe('модель: справа в строке одно', () => {
   const { modelSide } = choice;
-  const base = { selected: false, unfit: false, checked: true, ready: false, active: false, percent: 0, canDelete: false, mb: 547 };
+  const base = { selected: false, checked: true, ready: false, active: false, percent: 0, canDelete: false, mb: 547 };
   it('не скачана: размер', () => expect(modelSide(base)).toEqual({ kind: 'size', mb: 547 }));
   it('ещё не проверена: ничего (размер не мигает)', () => expect(modelSide({ ...base, checked: false })).toEqual({ kind: 'none' }));
   it('качается: проценты, округлённые и в пределах 0-100', () => {
@@ -444,11 +471,31 @@ describe('модель: справа в строке одно', () => {
   it('выбрана: ничего (ход загрузки и ошибки под описанием)', () => {
     expect(modelSide({ ...base, selected: true, active: true, percent: 10 })).toEqual({ kind: 'none' });
   });
-  it('не подходит языку: размера нет, скачанную можно удалить', () => {
-    expect(modelSide({ ...base, unfit: true })).toEqual({ kind: 'none' });
-    expect(modelSide({ ...base, unfit: true, ready: true, canDelete: true })).toEqual({ kind: 'delete' });
-  });
   it('в списке все восемь моделей, основные первыми', () => {
     expect(choice.ALL_MODELS).toEqual(['gigaam', 'whisper-turbo', 'parakeet', 'whisper-large', 'whisper-medium', 'whisper-small', 'whisper-base', 'whisper-tiny']);
+  });
+});
+
+describe('спросить перед загрузкой: какая модель понадобится (владелец 28.12.2026)', () => {
+  const spec = (plan: ReturnType<typeof planModel>, current: Parameters<typeof planModel>[1]) => choice.specOfPlan(plan, current)?.model ?? null;
+  it('выбор модели', () => {
+    const cur = { ...TURBO, language: 'ru' };
+    expect(spec(planModel('gigaam', cur), cur)).toBe(GIGAAM.model);
+    expect(spec(planModel('parakeet', cur), cur)).toBe(PARAKEET.model);
+    expect(spec(planModel('whisper-turbo', cur), cur)).toBe(null); // уже распознаёт
+  });
+  it('смена языка: движок меняется - модель, тот же движок - спрашивать нечего', () => {
+    const giga = { ...GIGAAM, language: 'ru' };
+    const turbo = { ...TURBO, language: 'en' };
+    expect(spec(choice.planLanguage(giga, 'en'), giga)).toBe(TURBO.model);
+    expect(spec(choice.planLanguage(turbo, 'ru'), turbo)).toBe(GIGAAM.model);
+    expect(spec(choice.planLanguage(turbo, 'de'), turbo)).toBe(null);
+    expect(spec(choice.planLanguage(turbo, 'en'), turbo)).toBe(null);
+  });
+  it('качать не стали, нынешняя язык понимает: меняется только язык', async () => {
+    const w = world({ ...TURBO, language: 'en' });
+    app.chooseLanguageOnly('ru', w.deps);
+    expect(w.state.current).toEqual({ ...TURBO, language: 'ru' });
+    expect(w.state.pending).toBeNull();
   });
 });

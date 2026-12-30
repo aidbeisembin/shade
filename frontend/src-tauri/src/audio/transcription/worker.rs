@@ -56,6 +56,8 @@ pub fn start_transcription_task<R: Runtime>(
         info!("🚀 Starting optimized parallel transcription task - guaranteeing zero chunk loss");
         // Shade: новая запись, счёт английского на GigaAM с нуля (whisper_engine/lang_guard.rs)
         crate::whisper_engine::lang_guard::reset_tally();
+        // Черновик этой записи узнаёт отсюда, какие куски уже получили точный текст (audio/draft.rs)
+        let draft = crate::audio::draft::current();
 
         // Initialize transcription engine (Whisper or Parakeet based on config)
         let transcription_engine = match super::engine::get_or_init_transcription_engine(&app).await {
@@ -68,6 +70,7 @@ pub fn start_transcription_task<R: Runtime>(
                     "actionable": true,
                     "phase": "active"
                 }));
+                crate::audio::draft::release();
                 return;
             }
         };
@@ -98,6 +101,7 @@ pub fn start_transcription_task<R: Runtime>(
             let chunks_completed_clone = chunks_completed.clone();
             let input_finished_clone = input_finished.clone();
             let chunks_queued_clone = chunks_queued.clone();
+            let draft = draft.clone();
 
             let worker_handle = tokio::spawn(async move {
                 info!("👷 Worker {} started", worker_id);
@@ -145,12 +149,15 @@ pub fn start_transcription_task<R: Runtime>(
                             // Check if model is still loaded before processing
                             if !engine_clone.is_model_loaded().await {
                                 warn!("⚠️ Worker {}: Model unloaded, but continuing to preserve chunk {}", worker_id, chunk.chunk_id);
+                                drop(DraftDone(draft.as_ref(), chunk.timestamp));
                                 // Still count as completed even if we can't process
                                 chunks_completed_clone.fetch_add(1, Ordering::SeqCst);
                                 continue;
                             }
 
                             let chunk_timestamp = chunk.timestamp;
+                            // После события с точным текстом, и если текста нет, и при ошибке
+                            let _draft_done = DraftDone(draft.as_ref(), chunk_timestamp);
                             let chunk_duration = chunk.data.len() as f64 / chunk.sample_rate as f64;
 
                             // Transcribe with provider-agnostic approach
@@ -401,6 +408,7 @@ pub fn start_transcription_task<R: Runtime>(
             crate::whisper_engine::lang_guard::release();
         }
 
+        crate::audio::draft::release();
         info!("✅ Parallel transcription task completed - all workers finished, ready for model unload");
     })
 }
@@ -423,6 +431,25 @@ async fn transcribe_chunk_with_provider<R: Runtime>(
         info!("Chunk {}: reply left out of the meeting text by the quality filter", chunk_id);
     }
     Ok((fin.text, confidence, is_partial))
+}
+
+/// Основная модель закончила кусок: черновик на его месте больше не нужен. Срабатывает на любом
+/// выходе из обработки куска, чтобы черновик не остался висеть.
+struct DraftDone<'a>(Option<&'a crate::audio::draft::Draft>, f64);
+
+impl Drop for DraftDone<'_> {
+    fn drop(&mut self) {
+        if let Some(draft) = self.0 {
+            draft.done(self.1);
+        }
+    }
+}
+
+/// Слушает ли определитель «ru или en» кусок с таким ответом GigaAM. Кусок без текста тоже: на
+/// английском GigaAM часто не пишет ни слова, и пропуск таких кусков занижал долю английского.
+/// Только сбой модели ничего не говорит о языке.
+fn guard_listens<E>(result: &std::result::Result<String, E>) -> bool {
+    result.is_ok()
 }
 
 /// Transcribe audio chunk using the appropriate provider (Whisper, Parakeet, or trait-based)
@@ -518,7 +545,7 @@ async fn transcribe_chunk_raw<R: Runtime>(
                     // после записи интерфейс спросит счёт. Нет модели: кусок не считается
                     let guard_audio = speech_samples.clone();
                     let result = gigaam_engine.transcribe_audio(speech_samples).await;
-                    if matches!(&result, Ok(text) if !text.trim().is_empty()) {
+                    if guard_listens(&result) {
                         let _ = tokio::task::spawn_blocking(move || crate::whisper_engine::lang_guard::observe(&guard_audio)).await;
                     }
                     ("GigaAM", result)
@@ -648,6 +675,14 @@ fn format_recording_time(seconds: f64) -> String {
         fn keeps_short_acknowledgements() {
             assert!(should_emit_transcript("Yes"));
             assert!(should_emit_transcript("ok"));
+        }
+
+        #[test]
+        fn guard_listens_to_pieces_without_text_but_not_to_failures() {
+            assert!(guard_listens::<String>(&Ok("Привет".into())));
+            assert!(guard_listens::<String>(&Ok(String::new())));
+            assert!(guard_listens::<String>(&Ok("  ".into())));
+            assert!(!guard_listens(&Err("ORT error".to_string())));
         }
 
         #[test]

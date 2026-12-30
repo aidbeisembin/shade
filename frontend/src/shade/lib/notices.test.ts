@@ -56,7 +56,8 @@ describe('THIRD_PARTY_NOTICES.md в репозитории', () => {
   test('каждый раздел с notice разобран и несёт текст лицензии', () => {
     expect(notices.length).toBe(markers.length);
     expect(notices.length).toBeGreaterThan(0);
-    for (const n of notices) expect(n.license).toMatch(/Copyright \(c\)/);
+    // У Apache 2.0 своей строки «Copyright (c)» нет: автор назван в разделе, текст лицензии общий
+    for (const n of notices) expect(n.license).toMatch(/Copyright \(c\)|Apache License\s+Version 2\.0/);
   });
 
   test('ядро записи (core): лицензия MIT целиком, с копирайтом автора 2024 года', () => {

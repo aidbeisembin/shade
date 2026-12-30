@@ -555,11 +555,17 @@ async fn start_session<R: Runtime>(
         }
     });
 
+    // Черновик живого текста: до конвейера, чтобы слышать запись с первой секунды
+    super::draft::start_for_recording(&app).await;
+
     // Start recording with resolved devices
     let transcription_receiver = manager
         .start_recording(microphone_device, system_device, auto_save)
         .await
-        .map_err(|error| map_recording_start_error(&app, error))?;
+        .map_err(|error| {
+            super::draft::release();
+            map_recording_start_error(&app, error)
+        })?;
 
     // Take the device event receiver BEFORE storing manager globally.
     // A background task will process device events (hot-swap) without frontend polling.

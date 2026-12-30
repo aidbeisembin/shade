@@ -18,7 +18,7 @@ import { ConfigProvider, useConfig } from '@/contexts/ConfigContext'
 import { OnboardingProvider } from '@/contexts/OnboardingContext'
 import { loadBetaFeatures } from '@/types/betaFeatures'
 import { DownloadProgressToastProvider } from '@/components/shared/DownloadProgressToast'
-import { ImportDropOverlay } from '@/components/ImportAudio/ImportDropOverlay'
+import { ImportDropHint } from '@/shade/components/ImportDropHint'
 import { ImportDialogProvider } from '@/contexts/ImportDialogContext'
 import { isAudioExtension, getAudioFormatsDisplayList } from '@/constants/audioFormats'
 import { themeScript } from '@/shade/lib/theme'
@@ -340,7 +340,7 @@ export default function RootLayout({
                               </ShadeIcons>
                             )}
                             {/* Import audio overlay and dialog */}
-                            <ImportDropOverlay visible={showDropOverlay} />
+                            <ImportDropHint visible={showDropOverlay} />
                             <ConditionalImportDialog
                               showImportDialog={showImportDialog}
                               handleImportDialogClose={handleImportDialogClose}
