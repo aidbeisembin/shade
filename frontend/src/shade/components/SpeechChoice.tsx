@@ -33,6 +33,7 @@ import {
   deletable,
   langKind,
   languageNow,
+  modelFigures,
   modelIdOf,
   modelSide,
   othersOpen,
@@ -276,12 +277,26 @@ const ABOUT: Record<ModelId, StringKey> = {
   'whisper-tiny': 'modelTinyAbout',
 };
 
-/** Главные модели карточками: чья, одна строка «для чего», плюсы и минус (владелец 30.12.2026). Замеры: docs/case/metrics.md. */
-const CARD: Partial<Record<ModelId, { by: StringKey; about: StringKey; points: readonly [good: boolean, text: StringKey][] }>> = {
-  gigaam: { by: 'modelBySber', about: 'modelGigaamFor', points: [[true, 'modelGigaamPro1'], [true, 'modelGigaamPro2'], [false, 'modelGigaamCon']] },
-  'whisper-turbo': { by: 'modelByOpenai', about: 'modelTurboFor', points: [[true, 'modelTurboPro1'], [true, 'modelTurboPro2'], [false, 'modelTurboCon']] },
-  tinyasr: { by: 'modelByTelegram', about: 'modelTinyasrFor', points: [[true, 'modelTinyasrPro1'], [true, 'modelTinyasrPro2'], [false, 'modelTinyasrCon']] },
+/** Главные модели карточками: чья, одна строка «для чего», скорость. Числа: `modelFigures` (владелец 30.12.2026). */
+const CARD: Partial<Record<ModelId, { by: StringKey; about: StringKey; speed: StringKey }>> = {
+  gigaam: { by: 'modelBySber', about: 'modelGigaamFor', speed: 'modelSpeedHigh' },
+  'whisper-turbo': { by: 'modelByOpenai', about: 'modelTurboFor', speed: 'modelSpeedThird' },
+  tinyasr: { by: 'modelByTelegram', about: 'modelTinyasrFor', speed: 'modelSpeedHigh' },
 };
+const ERRORS_LABEL = { ru: 'modelErrorsRu', en: 'modelErrorsEn', 'ru-en': 'modelErrorsRuEn' } as const satisfies Record<string, StringKey>;
+
+/** Строки карточки: одни и те же и в том же порядке у всех трёх. */
+function cardRows(id: ModelId, language: string, recommended: ModelId): { label: string; value: string }[] {
+  const figures = modelFigures(id, language, recommended);
+  const info = CARD[id];
+  if (!figures || !info) return [];
+  const { errors, englishWords } = figures;
+  return [
+    ...(errors ? [{ label: t(ERRORS_LABEL[errors.kind]), value: errors.percent === null ? t('modelErrorsNone') : tf('modelPercent', { p: errors.percent }) }] : []),
+    ...(englishWords ? [{ label: t('modelEnglishWords'), value: tf('modelEnglishWordsValue', { n: englishWords }) }] : []),
+    { label: t('modelSpeed'), value: t(info.speed) },
+  ];
+}
 const BEST: Record<BestReason, StringKey> = { ru: 'modelBestRu', 'mostly-ru': 'modelBestMostlyRu', en: 'modelBestEn', 'ru-en': 'modelBestRuEn', any: 'modelBestAny' };
 
 /** Описание модели; не умеет язык встреч - об этом до нажатия: GigaAM язык сменит, остальные нет. */
@@ -407,7 +422,7 @@ export function DeleteModelDialog({ name, mb, onDelete, onClose }: { name: strin
 }
 
 /** Справа одно: размер нескачанной, ход загрузки или «Удалить». */
-function SideView({ side, name, compact, onDelete }: { side: ModelSide; name: string; /** На карточке «Удалить» одним значком: рядом две шкалы. */ compact?: boolean; onDelete: () => void }) {
+function SideView({ side, name, compact, onDelete }: { side: ModelSide; name: string; /** На карточке «Удалить» одним значком: рядом размер. */ compact?: boolean; onDelete: () => void }) {
   if (side.kind === 'size') {
     const size = modelSize(side.mb);
     return (
@@ -424,7 +439,7 @@ function SideView({ side, name, compact, onDelete }: { side: ModelSide; name: st
       <Button
         variant="ghost"
         size="sm"
-        className={cn('hover:bg-input', compact && '-mb-2 -mr-2 size-9 p-0 text-muted-foreground hover:text-foreground')}
+        className={cn('hover:bg-input', compact && '-mr-2 ml-1 size-8 p-0 text-muted-foreground hover:text-foreground')}
         aria-label={tf('modelDeleteLabel', { name })}
         title={compact ? tf('modelDeleteLabel', { name }) : undefined}
         onClick={onDelete}
@@ -500,7 +515,7 @@ function ModelOption({
     if (state.failed) {
       status = failed;
       action = (
-        <Button variant="outline" size="sm" disabled={state.retrying} onClick={retry}>
+        <Button variant="outline" size="sm" className={cn(card && 'ml-3 h-7 px-3 text-[13px]')} disabled={state.retrying} onClick={retry}>
           {state.retrying && <Spinner size={16} tone="inherit" />}
           {t('retry')}
         </Button>
@@ -510,7 +525,7 @@ function ModelOption({
       // Записана, а модели нет (удалили, повреждена): запись идёт на запасной
       status = t('variantMissing');
       action = (
-        <Button variant="outline" size="sm" onClick={() => onDownload(spec)}>
+        <Button variant="outline" size="sm" className={cn(card && 'ml-3 h-7 px-3 text-[13px]')} onClick={() => onDownload(spec)}>
           {t('modelDownload')}
         </Button>
       );
@@ -524,14 +539,26 @@ function ModelOption({
     onSelect,
     icon: <ModelIcon id={id} />,
     title: name,
-    badge: recommended === id ? t('modelBadge') : id === 'tinyasr' ? t('modelLightBadge') : undefined,
+    badge: recommended === id ? t('modelBadge') : undefined,
     about: <StableText value={status ?? about} variants={variants} strong={status !== null} />,
-    facts: <ModelFacts id={id} />,
-    side: action ?? (side.kind === 'none' ? undefined : <SideView side={side} name={name} compact={Boolean(card)} onDelete={() => setConfirming(true)} />),
   };
+  const sideView = action ?? (side.kind === 'none' ? undefined : <SideView side={side} name={name} compact={Boolean(card)} onDelete={() => setConfirming(true)} />);
   return (
     <>
-      {card ? <ChoiceCard {...view} by={info && t(info.by)} points={info?.points.map(([good, text]) => ({ good, mark: t(good ? 'modelPro' : 'modelCon'), text: t(text) }))} /> : <ChoiceRow {...view} />}
+      {card ? (
+        <ChoiceCard
+          {...view}
+          by={info && t(info.by)}
+          rows={cardRows(id, language, recommended)}
+          foot={{
+            label: t(side.kind === 'progress' && !action ? 'modelLoading' : 'modelSizeLabel'),
+            // У нескачанной размер уже внутри SideView, при загрузке его место занимают проценты
+            value: side.kind === 'size' || side.kind === 'progress' ? sideView : <>{modelSize(spec.mb)}{sideView}</>,
+          }}
+        />
+      ) : (
+        <ChoiceRow {...view} facts={<ModelFacts id={id} />} side={sideView} />
+      )}
       {confirming && <DeleteModelDialog name={name} mb={spec.mb} onDelete={() => deleteSpeechModel(spec)} onClose={() => setConfirming(false)} />}
     </>
   );
@@ -603,11 +630,12 @@ export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void
         <div
           className={cn(
             'grid grid-cols-1 gap-2',
-            main.length === 3 ? 'min-[940px]:grid-cols-3' : 'min-[820px]:grid-cols-2',
+            main.length === 3 ? 'min-[1000px]:grid-cols-3' : 'min-[820px]:grid-cols-2',
           )}
         >
           {main.map((id) => option(id, true))}
         </div>
+        {modelFigures('whisper-turbo', language, recommended)?.errors && <p className="mt-2 text-pretty text-[13px] leading-[18px] text-muted-foreground">{typo(t('modelFiguresNote'))}</p>}
         <button
           type="button"
           aria-expanded={open}

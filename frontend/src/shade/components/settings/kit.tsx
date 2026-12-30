@@ -11,7 +11,6 @@
 
 import { useId, type ReactNode, type SelectHTMLAttributes } from 'react';
 import { CaretDown } from '@phosphor-icons/react';
-import { CheckIcon, MinusIcon } from '@/shade/components/icons';
 import { typo } from '@/shade/lib/typograph';
 import { cn } from '@/shade/lib/utils';
 
@@ -284,11 +283,11 @@ export function ChoiceRow({
 }
 
 /**
- * Карточка выбора: знак, название, метка, описание, внизу наглядное (`facts`) и одно действие (`side`).
- * `points`: плюсы и минусы, по строке на каждый; `by`: чья модель, приглушённо рядом с названием.
- * Для двух-трёх главных вариантов рядом; остальные строками (ChoiceRow). Низ одной высоты с действием и
- * без него, описание через StableText: карточка не меняет высоту ни в одном состоянии. Нажимается вся карточка,
- * действие стоит поверх и не вложено в role="radio".
+ * Карточка выбора: знак, название и чья модель, метка совета, одна строка «для чего», ниже строки
+ * «подпись - значение» (`rows`), одинаковые у соседних карточек: их сравнивают взглядом поперёк.
+ * Последняя строка (`foot`) держит действие. Описание через StableText, низ одной высоты: карточка не
+ * меняет высоту ни в одном состоянии. Нажимается вся карточка, действие стоит поверх и не вложено в
+ * role="radio".
  */
 export function ChoiceCard({
   checked,
@@ -298,9 +297,8 @@ export function ChoiceCard({
   by,
   badge,
   about,
-  points,
-  facts,
-  side,
+  rows,
+  foot,
 }: {
   checked: boolean;
   onSelect: () => void;
@@ -309,9 +307,8 @@ export function ChoiceCard({
   by?: string;
   badge?: string;
   about?: ReactNode;
-  points?: readonly { good: boolean; /** «Плюс» или «Минус» для диктора. */ mark: string; text: string }[];
-  facts?: ReactNode;
-  side?: ReactNode;
+  rows?: readonly { label: string; value: string }[];
+  foot: { label: string; value: ReactNode };
 }) {
   const id = useId();
   return (
@@ -327,7 +324,7 @@ export function ChoiceCard({
         role="radio"
         aria-checked={checked}
         aria-labelledby={`${id}-title`}
-        aria-describedby={[about && `${id}-about`, points && `${id}-points`].filter(Boolean).join(' ') || undefined}
+        aria-describedby={[about && `${id}-about`, rows && `${id}-rows`].filter(Boolean).join(' ') || undefined}
         tabIndex={0}
         onClick={() => !checked && onSelect()}
         onKeyDown={(e) => {
@@ -338,37 +335,36 @@ export function ChoiceCard({
         }}
         className={cn('absolute inset-0 rounded-[inherit] outline-none', !checked && 'cursor-pointer')}
       />
-      <div className="pointer-events-none flex items-start justify-between gap-3">
+      <div className="pointer-events-none flex items-center gap-3">
         <IconPlate checked={checked}>{icon}</IconPlate>
-        {badge && <Badge>{badge}</Badge>}
+        <p id={`${id}-title`} className="min-w-0 flex-1">
+          <span className="block truncate text-[17px] font-semibold leading-6">{title}</span>
+          {/* Метка на второй строке: рядом с длинным названием ей тесно */}
+          <span className="flex h-5 items-center justify-between gap-2">
+            {by && <span className="truncate text-[13px] leading-[18px] text-muted-foreground">{by}</span>}
+            {badge && <Badge>{badge}</Badge>}
+          </span>
+        </p>
       </div>
-      <p id={`${id}-title`} className="pointer-events-none mt-3 text-[17px] font-semibold leading-6">
-        {title}
-        {by && <span className="ml-1.5 text-sm font-normal text-muted-foreground">{by}</span>}
-      </p>
       {about && (
-        <p id={`${id}-about`} className="pointer-events-none mt-0.5 text-pretty text-sm leading-5 text-muted-foreground">
+        <p id={`${id}-about`} className="pointer-events-none mt-4 text-pretty text-[15px] leading-5">
           {text(about)}
         </p>
       )}
-      {points && (
-        <ul id={`${id}-points`} className="pointer-events-none mt-3 flex flex-col gap-1.5 text-sm leading-5">
-          {points.map((p) => {
-            const Mark = p.good ? CheckIcon : MinusIcon;
-            return (
-              <li key={p.text} className={cn('flex gap-2', !p.good && 'text-muted-foreground')}>
-                <Mark className={cn('mt-[3px] size-3.5 shrink-0', p.good && 'text-[hsl(var(--primary-ink))]')} aria-hidden />
-                <span className="sr-only">{p.mark}</span>
-                <span className="min-w-0 text-pretty">{typo(p.text)}</span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      <div className="pointer-events-none mt-auto flex h-[52px] items-end justify-between gap-4 pt-4">
-        {facts}
-        {side && <div className="pointer-events-auto relative ml-auto flex items-center">{side}</div>}
-      </div>
+      <dl className="pointer-events-none mt-auto flex flex-col gap-2 pt-4 text-sm leading-5">
+        <div id={`${id}-rows`} className="flex flex-col gap-2">
+          {rows?.map((r) => (
+            <div key={r.label} className="flex items-baseline justify-between gap-3">
+              <dt className="text-muted-foreground">{r.label}</dt>
+              <dd className="shrink-0 whitespace-nowrap text-right font-medium tabular-nums">{r.value}</dd>
+            </div>
+          ))}
+        </div>
+        <div className="flex h-5 items-center justify-between gap-3">
+          <dt className="text-muted-foreground">{foot.label}</dt>
+          <dd className="pointer-events-auto relative flex shrink-0 items-center font-medium tabular-nums">{foot.value}</dd>
+        </div>
+      </dl>
     </div>
   );
 }

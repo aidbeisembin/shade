@@ -473,6 +473,18 @@ describe('модель: справа в строке одно', () => {
     expect(choice.bestReason('auto', 'gigaam')).toBe('ru');
     expect(choice.bestReason('ru-en', 'gigaam')).toBe('mostly-ru');
   });
+  it('числа карточек: по языку встреч, на другом языке их нет', () => {
+    const ids = ['gigaam', 'whisper-turbo', 'tinyasr'] as const;
+    const errors = (l: string, r: 'gigaam' | 'whisper-turbo') => ids.map((id) => choice.modelFigures(id, l, r)?.errors?.percent);
+    expect(errors('ru', 'gigaam')).toEqual([9, 9, 10]);
+    expect(errors('en', 'whisper-turbo')).toEqual([null, 15, 18]);
+    expect(errors('ru-en', 'gigaam')).toEqual([16, 16, 17]);
+    expect(errors('auto', 'gigaam')).toEqual([9, 9, 10]);
+    expect(choice.modelFigures('whisper-turbo', 'de', 'whisper-turbo')).toEqual({ errors: null, englishWords: null });
+    expect(ids.map((id) => choice.modelFigures(id, 'ru', 'gigaam')?.englishWords)).toEqual([4, 2, 2]);
+    expect(choice.modelFigures('gigaam', 'en', 'whisper-turbo')?.englishWords).toBeNull();
+    expect(choice.modelFigures('parakeet', 'ru', 'gigaam')).toBeNull();
+  });
   it('скачана и не нужна: «Удалить»; нужна: ничего', () => {
     expect(modelSide({ ...base, ready: true, canDelete: true })).toEqual({ kind: 'delete' });
     expect(modelSide({ ...base, ready: true })).toEqual({ kind: 'none' });
