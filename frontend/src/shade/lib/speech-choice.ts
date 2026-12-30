@@ -21,11 +21,15 @@ import { GUARD_SPEC } from './english-heard';
 import {
   GIGAAM_PROVIDER,
   GIGAAM_SPEC,
+  isTinyasr,
   isWhisperTurbo,
   modelOf,
   PARAKEET_PROVIDER,
   RU_EN_LANG,
   targetOf,
+  TINYASR_SPEC,
+  wantsDraft,
+  wantsGuard,
   WHISPER_PROVIDER,
   WHISPER_TURBO_FULL_SPEC,
   WHISPER_TURBO_SPEC,
@@ -65,6 +69,7 @@ export function codeOfKind(kind: LangKind, current: string | null | undefined): 
 export type ModelId =
   | 'gigaam'
   | 'whisper-turbo'
+  | 'tinyasr'
   | 'parakeet'
   | 'whisper-large'
   | 'whisper-medium'
@@ -73,9 +78,24 @@ export type ModelId =
   | 'whisper-tiny';
 
 /** Карточки над «Частыми словами». */
-export const MAIN_MODELS: readonly ModelId[] = ['gigaam', 'whisper-turbo'];
+export const MAIN_MODELS: readonly ModelId[] = ['gigaam', 'whisper-turbo', 'tinyasr'];
 /** В свёрнутом «Другие модели». */
 export const OTHER_MODELS: readonly ModelId[] = ['parakeet', 'whisper-large', 'whisper-medium', 'whisper-small', 'whisper-base', 'whisper-tiny'];
+
+/**
+ * TinyASR точнее их обеих на русском и английском и меньше весит (docs/case/metrics.md, «Маленькие
+ * модели»), поэтому на таких встречах их не предлагаем. Выбрана или скачана: остаётся в списке.
+ */
+const OUTDONE_BY_TINYASR: readonly ModelId[] = ['parakeet', 'whisper-tiny'];
+
+/** Что показать в «Модели распознавания». `onDisk`: скачанные, кроме определителя языка. */
+export function shownModels(language: string | null | undefined, selected: ModelId | null, onDisk: readonly ModelId[]): { main: ModelId[]; others: ModelId[] } {
+  const light = unfitReason('tinyasr', language) === null;
+  return {
+    main: MAIN_MODELS.filter((id) => id !== 'tinyasr' || light || selected === id),
+    others: OTHER_MODELS.filter((id) => !light || !OUTDONE_BY_TINYASR.includes(id) || selected === id || onDisk.includes(id)),
+  };
+}
 
 const whisper = (model: string, mb: number): SpeechModelSpec => ({ engine: 'whisper', provider: WHISPER_PROVIDER, model, mb });
 
@@ -84,7 +104,7 @@ const whisper = (model: string, mb: number): SpeechModelSpec => ({ engine: 'whis
  * все имена семейства. Размеры из каталога ядра (`WHISPER_MODEL_CATALOG` в config.rs,
  * `PARAKEET_MODEL_SPECS` в parakeet_engine.rs): сжатые версии оригинала тоже узнаются.
  */
-const FAMILIES: Record<Exclude<ModelId, 'gigaam' | 'whisper-turbo'>, { spec: SpeechModelSpec; names: readonly string[] }> = {
+const FAMILIES: Record<Exclude<ModelId, 'gigaam' | 'whisper-turbo' | 'tinyasr'>, { spec: SpeechModelSpec; names: readonly string[] }> = {
   parakeet: { spec: { engine: 'parakeet', provider: PARAKEET_PROVIDER, model: 'parakeet-tdt-0.6b-v3-int8', mb: 670 }, names: [] },
   'whisper-large': { spec: whisper('large-v3', 2951), names: ['large-v3', 'large-v3-q5_0'] },
   'whisper-medium': { spec: whisper('medium', 1463), names: ['medium', 'medium-q5_0'] },
@@ -95,6 +115,7 @@ const FAMILIES: Record<Exclude<ModelId, 'gigaam' | 'whisper-turbo'>, { spec: Spe
 
 /** Какая это карточка; `null`: модель не из списка (облачный провайдер оригинала, неизвестное имя). */
 export function modelIdOf(provider: string | null | undefined, model: string | null | undefined): ModelId | null {
+  if (isTinyasr(provider, model)) return 'tinyasr';
   if (provider === GIGAAM_PROVIDER) return 'gigaam';
   if (provider === PARAKEET_PROVIDER) return 'parakeet';
   if (provider !== WHISPER_PROVIDER || !model) return null;
@@ -111,6 +132,7 @@ export function modelIdOf(provider: string | null | undefined, model: string | n
  */
 export function specOf(id: ModelId, currentProvider?: string | null, currentModel?: string | null): SpeechModelSpec {
   if (id === 'gigaam') return GIGAAM_SPEC;
+  if (id === 'tinyasr') return TINYASR_SPEC;
   if (id === 'whisper-turbo') return currentModel === WHISPER_TURBO_FULL_SPEC.model ? WHISPER_TURBO_FULL_SPEC : WHISPER_TURBO_SPEC;
   const family = FAMILIES[id];
   if (currentModel && currentModel !== family.spec.model && modelIdOf(currentProvider, currentModel) === id) {
@@ -153,7 +175,7 @@ export function recommendedModelId(language: string | null | undefined, russian:
 }
 
 /** Чего модель не умеет для языка (выбору не мешает, причина в описании); `null`: подходит. */
-export type Unfit = 'noEnglish' | 'onlyRussian' | 'noLanguage';
+export type Unfit = 'noEnglish' | 'onlyRussian' | 'onlyRuEn' | 'noLanguage';
 
 export function unfitReason(id: ModelId, language: string | null | undefined): Unfit | null {
   const kind = langKind(language);
@@ -161,6 +183,7 @@ export function unfitReason(id: ModelId, language: string | null | undefined): U
     if (kind === 'ru') return null;
     return kind === 'other' ? 'onlyRussian' : 'noEnglish';
   }
+  if (id === 'tinyasr') return kind === 'other' ? 'onlyRuEn' : null;
   // Parakeet языка не принимает, на каждом куске решает сам (lib/speech-model.ts): русский и
   // английский он знает, «Определять сам» и есть его способ; держать заданный другой язык не умеет
   if (id === 'parakeet') return kind === 'other' && language !== OTHER_DEFAULT_CODE ? 'noLanguage' : null;
@@ -280,8 +303,8 @@ export function specOfPlan(plan: Plan, current: Speech): SpeechModelSpec | null 
 
 /**
  * Можно ли предложить «Удалить» у скачанной модели (разбор штаба 04.12): она не распознаёт сейчас,
- * не ждёт загрузки (`shown`), не рекомендована. Whisper tiny не удаляется, пока
- * распознаёт GigaAM: это определитель «Услышан английский», SpeechKeeper сразу скачал бы её снова.
+ * не ждёт загрузки (`shown`), не рекомендована. Не удаляются те, что SpeechKeeper сразу скачал бы
+ * снова: Whisper tiny, пока она определитель языка, и TinyASR, пока она пишет черновик.
  * Во время записи не удаляется ничего. Скачана ли модель, проверяет экран.
  */
 export function deletable(id: ModelId, spec: SpeechModelSpec, ctx: { current: Speech; shown: Speech; recording: boolean; recommended: ModelId }): boolean {
@@ -289,8 +312,9 @@ export function deletable(id: ModelId, spec: SpeechModelSpec, ctx: { current: Sp
   const same = (s: Speech) => s.provider === spec.provider && s.model === spec.model;
   if (same(ctx.current) || same(ctx.shown)) return false;
   if (id === ctx.recommended) return false;
-  const onGigaam = ctx.current.provider === GIGAAM_PROVIDER || ctx.shown.provider === GIGAAM_PROVIDER;
-  if (spec.model === GUARD_SPEC.model && spec.provider === GUARD_SPEC.provider && onGigaam) return false;
+  const both = [ctx.current, ctx.shown];
+  if (id === 'tinyasr' && both.some((s) => wantsDraft(s.provider, s.language))) return false;
+  if (spec.model === GUARD_SPEC.model && spec.provider === GUARD_SPEC.provider && both.some((s) => wantsGuard(s.provider, s.model, s.language))) return false;
   return true;
 }
 
@@ -313,7 +337,7 @@ export function planModel(choice: 'auto' | ModelId, shown: Speech): Plan {
 /**
  * Точность и скорость для карточек и строк, 1-3. Не замер, а порядок между моделями, тот же, что в
  * описаниях (model*About): замеры 29.11 дали Turbo 7,6 % ошибок, GigaAM 8,5 %, Parakeet 11,8 %;
- * GigaAM на русском втрое быстрее Turbo.
+ * GigaAM на русском втрое быстрее Turbo. TinyASR (30.12): русский подкаст 10,7 % против 8,4 у GigaAM.
  */
 export interface ModelScale {
   accuracy: 1 | 2 | 3;
@@ -322,6 +346,7 @@ export interface ModelScale {
 export const MODEL_SCALE: Record<ModelId, ModelScale> = {
   gigaam: { accuracy: 3, speed: 3 },
   'whisper-turbo': { accuracy: 3, speed: 2 },
+  tinyasr: { accuracy: 2, speed: 3 },
   parakeet: { accuracy: 2, speed: 3 },
   'whisper-large': { accuracy: 3, speed: 1 },
   'whisper-medium': { accuracy: 2, speed: 1 },
@@ -330,7 +355,7 @@ export const MODEL_SCALE: Record<ModelId, ModelScale> = {
   'whisper-tiny': { accuracy: 1, speed: 3 },
 };
 
-/** Все модели списка: две основные, дальше остальные. */
+/** Все модели списка: основные, дальше остальные. Он же закрытый список статистики (stats.ts). */
 export const ALL_MODELS: readonly ModelId[] = [...MAIN_MODELS, ...OTHER_MODELS];
 
 /**

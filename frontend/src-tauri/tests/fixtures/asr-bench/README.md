@@ -64,6 +64,17 @@ SHADE_ASR_WORDS=words.txt SHADE_ASR_OUT=out/words.tsv $BIN bench_words_on_same_p
 grep -hv "^plan" out/parts.tsv > out/p.tsv && python3 -I <папка этого файла>/score.py manifest.tsv out/p.tsv
 ```
 
+## Маленькие модели
+
+```bash
+# «Лёгкая»: тот же путь без GigaAM
+env -u SHADE_ASR_GIGAAM_DIR SHADE_ASR_GUARD=<ggml-tiny.bin> SHADE_ASR_OUT=out/light.tsv $BIN bench_english_parts --ignored --nocapture
+SHADE_ASR_PARAKEET=<папка модели> SHADE_ASR_OUT=out/parakeet.tsv $BIN bench_parakeet_on_same_pieces --ignored --nocapture
+# Whisper Tiny; SHADE_ASR_WHISPER_LANG=ru или en, без неё ru-en
+SHADE_ASR_WHISPER=<папка models> SHADE_ASR_WHISPER_MODEL=tiny SHADE_ASR_WHISPER_LANG=ru SHADE_ASR_GROUPS=fleurs-ru,podcast \
+  SHADE_ASR_OUT=out/tiny.tsv $BIN bench_whisper_on_same_pieces --ignored --nocapture
+```
+
 ## Время до текста
 
 Идёт в настоящем темпе (около трёх минут), рядом ничего не запускать.

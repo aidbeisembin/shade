@@ -77,7 +77,34 @@ pub struct English {
     models: OnceLock<Result<Arc<tinyasr::Models>, String>>,
 }
 
-/// Текст куска на GigaAM.
+/// Кто пишет русский текст: GigaAM или сама TinyASR (карточка «Лёгкая» и замена, `light.rs`).
+#[derive(Clone)]
+pub enum Main {
+    Gigaam(Arc<GigaamEngine>),
+    Tinyasr(Arc<tinyasr::Models>),
+}
+
+impl Main {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Main::Gigaam(_) => "GigaAM",
+            Main::Tinyasr(_) => "TinyASR",
+        }
+    }
+
+    async fn write(&self, samples: Vec<f32>, lang: &'static str, words: &[String]) -> anyhow::Result<String> {
+        match self {
+            Main::Gigaam(gigaam) => gigaam.transcribe_audio(samples).await,
+            Main::Tinyasr(models) => {
+                let (models, words) = (models.clone(), words.to_vec());
+                let text = tokio::task::spawn_blocking(move || super::transcribe(&models, &samples, lang, &words)).await?;
+                text.map_err(|e| anyhow::anyhow!(e))
+            }
+        }
+    }
+}
+
+/// Текст куска.
 pub struct Heard {
     pub text: String,
     /// В тексте есть английские фразы от TinyASR: чистка по языку встречи их не выбрасывает.
@@ -128,8 +155,13 @@ fn accept(runs: Vec<(Range<usize>, bool)>, mut english: impl FnMut(Range<usize>)
     out
 }
 
-/// Кусок речи на GigaAM. Русский распознаётся ровно как раньше; ошибка самой GigaAM: ошибка куска.
-pub async fn transcribe(gigaam: &GigaamEngine, english: Option<&Arc<English>>, samples: Vec<f32>, words: Vec<String>) -> anyhow::Result<Heard> {
+/// Кусок речи. Русский пишет `main`, на GigaAM ровно как раньше; её ошибка: ошибка куска.
+/// `lang`: язык встреч. Английская встреча на TinyASR идёт сразу по-английски, без определителя.
+pub async fn transcribe(main: &Main, english: Option<&Arc<English>>, lang: Option<&str>, samples: Vec<f32>, words: Vec<String>) -> anyhow::Result<Heard> {
+    if matches!(main, Main::Tinyasr(_)) && lang == Some("en") {
+        return Ok(Heard { text: main.write(samples, "en", &words).await?, english: false, verdict: None });
+    }
+    let spoken = words.clone();
     let samples = Arc::new(samples);
     let (audio, helper) = (samples.clone(), english.cloned());
     // Сбой определителя или TinyASR остаётся в этой задаче: кусок тогда целиком пишет GigaAM
@@ -147,13 +179,13 @@ pub async fn transcribe(gigaam: &GigaamEngine, english: Option<&Arc<English>>, s
     .unwrap_or_default();
     if parts.is_empty() {
         let samples = Arc::try_unwrap(samples).unwrap_or_else(|s| s.to_vec());
-        return Ok(Heard { text: gigaam.transcribe_audio(samples).await?, english: false, verdict });
+        return Ok(Heard { text: main.write(samples, "ru", &spoken).await?, english: false, verdict });
     }
     let mut texts = Vec::new();
     for (range, text) in parts {
         texts.push(match text {
             Some(text) => text,
-            None => gigaam.transcribe_audio(samples[range].to_vec()).await?,
+            None => main.write(samples[range].to_vec(), "ru", &spoken).await?,
         });
     }
     let texts: Vec<_> = texts.iter().map(|t| t.trim()).filter(|t| !t.is_empty()).collect();

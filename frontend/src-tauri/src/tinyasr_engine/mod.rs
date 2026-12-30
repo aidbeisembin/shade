@@ -1,4 +1,5 @@
-//! TinyASR (32 МБ, русский, английский, украинский): черновик живого текста во время записи.
+//! TinyASR (32 МБ, русский, английский, украинский): черновик живого текста во время записи
+//! (`audio/draft.rs`), английские фразы на GigaAM (`english.rs`) и основная модель (`light.rs`).
 //!
 //! Библиотека на чистом Rust лежит в `vendor/tinyasr`. Загрузчик, проверка SHA-256 и обзор файлов
 //! общие с Parakeet и GigaAM (`parakeet_engine::OnnxEngine`), файлы на диске остаются сжатыми, как
@@ -8,6 +9,7 @@
 
 pub mod commands;
 pub mod english;
+pub mod light;
 
 use crate::parakeet_engine::parakeet_engine::{ArtifactSpec, ModelSpec};
 use crate::parakeet_engine::{OnnxAsrModel, OnnxEngine, QuantizationType};

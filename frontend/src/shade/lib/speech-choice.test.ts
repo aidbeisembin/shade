@@ -22,7 +22,7 @@ const choice = await import('./speech-choice');
 const app = await import('./speech-choice-app');
 const sw = await import('./speech-switch');
 const { shouldSwitch } = await import('./english-heard');
-const { variantOf } = await import('./speech-variant');
+const { variantOf, wantsGuard } = await import('./speech-variant');
 
 const { codeOfKind, langKind, modelChoiceOf, planLanguage, planModel, shownSpeech, specOf, unfitReason, autoModelId } = choice;
 
@@ -471,8 +471,66 @@ describe('модель: справа в строке одно', () => {
   it('выбрана: ничего (ход загрузки и ошибки под описанием)', () => {
     expect(modelSide({ ...base, selected: true, active: true, percent: 10 })).toEqual({ kind: 'none' });
   });
-  it('в списке все восемь моделей, основные первыми', () => {
-    expect(choice.ALL_MODELS).toEqual(['gigaam', 'whisper-turbo', 'parakeet', 'whisper-large', 'whisper-medium', 'whisper-small', 'whisper-base', 'whisper-tiny']);
+  it('в списке все девять моделей, основные первыми', () => {
+    expect(choice.ALL_MODELS).toEqual(['gigaam', 'whisper-turbo', 'tinyasr', 'parakeet', 'whisper-large', 'whisper-medium', 'whisper-small', 'whisper-base', 'whisper-tiny']);
+  });
+});
+
+describe('«Лёгкая» (TinyASR, 30.12.2026)', () => {
+  const LIGHT = { provider: 'gigaam', model: 'tinyasr-en-ru-uk' };
+  const { shownModels, deletable } = choice;
+
+  it('записана как GigaAM с другим именем модели, но карточка своя', () => {
+    expect(choice.modelIdOf(LIGHT.provider, LIGHT.model)).toBe('tinyasr');
+    expect(choice.modelIdOf(GIGAAM.provider, GIGAAM.model)).toBe('gigaam');
+    expect(specOf('tinyasr')).toMatchObject({ ...LIGHT, engine: 'tinyasr', mb: 34 });
+    // «Авто» и вариант «Русский» остаются за GigaAM
+    expect(variantOf(LIGHT.provider, LIGHT.model, 'ru')).toBeNull();
+    expect(modelChoiceOf(LIGHT.provider, LIGHT.model, 'ru')).toBe('tinyasr');
+  });
+
+  it('предлагается только для русского, английского и обоих', () => {
+    for (const lang of ['ru', 'en', 'ru-en']) expect(shownModels(lang, 'gigaam', []).main).toEqual(['gigaam', 'whisper-turbo', 'tinyasr']);
+    for (const lang of ['auto', 'de', 'uk', null]) expect(shownModels(lang, 'whisper-turbo', []).main).toEqual(['gigaam', 'whisper-turbo']);
+  });
+
+  it('Parakeet и Whisper Tiny не предлагаются там, где TinyASR точнее', () => {
+    expect(shownModels('ru', 'gigaam', []).others).toEqual(['whisper-large', 'whisper-medium', 'whisper-small', 'whisper-base']);
+    // Немецкая встреча: TinyASR не поможет, выбор прежний
+    expect(shownModels('de', 'whisper-turbo', []).others).toEqual([...choice.OTHER_MODELS]);
+  });
+
+  it('у кого они выбраны или скачаны, у того остаются', () => {
+    expect(shownModels('ru', 'parakeet', []).others).toContain('parakeet');
+    expect(shownModels('ru', 'whisper-tiny', []).others).toContain('whisper-tiny');
+    expect(shownModels('ru', 'gigaam', ['parakeet']).others).toContain('parakeet');
+    // И язык они меняют как раньше
+    expect(planLanguage({ ...PARAKEET, language: 'ru' }, 'en')).toEqual({ kind: 'language', language: 'en' });
+  });
+
+  it('выбор не меняет язык, смена языка внутри русского и английского не меняет модель', () => {
+    expect(planModel('tinyasr', { ...GIGAAM, language: 'ru' })).toMatchObject({ kind: 'manual', spec: LIGHT });
+    expect(planModel('gigaam', { ...LIGHT, language: 'ru' })).toEqual({ kind: 'variant', variant: 'ru' });
+    for (const lang of ['en', 'ru-en']) expect(planLanguage({ ...LIGHT, language: 'ru' }, lang)).toEqual({ kind: 'language', language: lang });
+  });
+
+  it('язык встреч стал немецким: «Авто» и карточка с причиной', () => {
+    expect(planLanguage({ ...LIGHT, language: 'ru' }, 'de')).toMatchObject({ kind: 'reset', from: 'tinyasr', reason: 'onlyRuEn' });
+  });
+
+  it('не удаляется, пока пишет черновик', () => {
+    const ctx = (s: Speech) => ({ current: s, shown: s, recording: false, recommended: 'gigaam' as const });
+    expect(deletable('tinyasr', specOf('tinyasr'), ctx({ ...GIGAAM, language: 'ru' }))).toBe(false);
+    expect(deletable('tinyasr', specOf('tinyasr'), ctx({ ...TURBO, language: 'de' }))).toBe(true);
+  });
+
+  it('английскую встречу «Лёгкая» пишет сама: определитель и перераспознавание не нужны', () => {
+    expect(wantsGuard(LIGHT.provider, LIGHT.model, 'ru')).toBe(true);
+    expect(wantsGuard(LIGHT.provider, LIGHT.model, 'ru-en')).toBe(true);
+    expect(wantsGuard(LIGHT.provider, LIGHT.model, 'en')).toBe(false);
+    expect(wantsGuard(TURBO.provider, TURBO.model, 'ru')).toBe(false);
+    const tally = { en_seconds: 900, ru_seconds: 100, unsure_seconds: 0, en_chunks: 90, judged_chunks: 100, guard_ready: true, heard: true };
+    expect(shouldSwitch(tally, variantOf(LIGHT.provider, LIGHT.model, 'ru'))).toBe(false);
   });
 });
 

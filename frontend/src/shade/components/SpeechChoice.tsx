@@ -3,7 +3,7 @@
 // Язык встреч и модель распознавания (решение владельца 04.12.2026, docs/ui/settings.md):
 //  - MeetingLanguage: один выбор «Русский», «English», «Русский и английский», «Другой…» (Настройки →
 //    Общие). LangOptions: те же три первых пункта на первом запуске и в «Распознать заново».
-//  - ModelChoice: две карточки главных моделей, остальные в свёрнутом списке (Настройки → Распознавание), «Удалить» у скачанной ненужной. Правила: lib/speech-choice.ts,
+//  - ModelChoice: карточки главных моделей, остальные в свёрнутом списке (Настройки → Распознавание), «Удалить» у скачанной ненужной. Правила: lib/speech-choice.ts,
 //    исполнение: lib/speech-choice-app.ts.
 
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
@@ -24,9 +24,7 @@ import { systemLanguageCode } from '@/shade/lib/system-language';
 import { locale, useLang } from '@/shade/lib/lang';
 import { useRecordingControls } from '@/shade/lib/recording-controls';
 import {
-  MAIN_MODELS,
   MODEL_SCALE,
-  OTHER_MODELS,
   LANG_CAPTION,
   LANG_SEGMENT,
   LANG_KINDS,
@@ -40,6 +38,7 @@ import {
   planLanguage,
   prefersRussian,
   recommendedModelId,
+  shownModels,
   shownSpeech,
   specOf,
   specOfPlan,
@@ -54,7 +53,7 @@ import { chooseLanguage, chooseLanguageOnly, chooseModel, pendingView, useManual
 import { cancelSpeechModel, checkSpeechModel, deleteSpeechModel, ensureSpeechModel, isDownloading, saveSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
 import { engineName, MODEL_NAME } from '@/shade/lib/speech-names';
 import { chooseVariant, clearPending, pendingModel, readPending, usePendingVariant } from '@/shade/lib/speech-switch';
-import type { SpeechModelSpec, SpeechTarget } from '@/shade/lib/speech-variant';
+import { wantsGuard, type SpeechModelSpec, type SpeechTarget } from '@/shade/lib/speech-variant';
 import { cn } from '@/shade/lib/utils';
 import { t, tf, type StringKey } from '@/shade/strings';
 import { SHADE_LINK } from '@/shade/lib/link';
@@ -124,11 +123,13 @@ export function useSpeechChoice() {
 const UNFIT: Record<Unfit, StringKey> = {
   noEnglish: 'modelUnfitNoEnglish',
   onlyRussian: 'modelUnfitOnlyRussian',
+  onlyRuEn: 'modelUnfitOnlyRuEn',
   noLanguage: 'modelUnfitNoLanguage',
 };
 const CONFLICT: Record<Unfit, StringKey> = {
   noEnglish: 'conflictNoEnglish',
   onlyRussian: 'conflictOnlyRussian',
+  onlyRuEn: 'conflictOnlyRuEn',
   noLanguage: 'conflictNoLanguage',
 };
 
@@ -264,6 +265,7 @@ export function MeetingLanguage() {
 const ABOUT: Record<ModelId, StringKey> = {
   gigaam: 'modelGigaamAbout',
   'whisper-turbo': 'modelTurboAbout',
+  tinyasr: 'modelTinyasrAbout',
   parakeet: 'modelParakeetAbout',
   'whisper-large': 'modelLargeAbout',
   'whisper-medium': 'modelMediumAbout',
@@ -293,9 +295,10 @@ interface DownloadAsk {
 /** Модель не скачана: спросить до загрузки (владелец 28.12.2026). */
 function DownloadModelDialog({ ask, current, onClose }: { ask: DownloadAsk; current: Speech; onClose: () => void }) {
   useLang();
-  // GigaAM тянет за собой Whisper tiny (определитель английского, SpeechKeeper): размер называем общий
+  // GigaAM и TinyASR тянут за собой Whisper tiny (определитель английского, SpeechKeeper): размер называем общий
   const guard = useSpeechModel(GUARD_SPEC);
-  const withGuard = ask.id === 'gigaam' && guard.checked && !guard.state.ready;
+  const language = ask.id === 'gigaam' ? 'ru' : current.language;
+  const withGuard = wantsGuard(ask.spec.provider, ask.spec.model, language) && guard.checked && !guard.state.ready;
   useEffect(() => {
     void checkSpeechModel(GUARD_SPEC);
   }, []);
@@ -333,6 +336,16 @@ function DownloadModelDialog({ ask, current, onClose }: { ask: DownloadAsk; curr
 function currentName(current: Speech): string {
   const id = modelIdOf(current.provider, current.model);
   return id ? MODEL_NAME[id] : t('modelCurrentFallback');
+}
+
+/** Скачана ли модель: такая остаётся в списке, иначе её было бы не удалить. */
+function useDownloaded(id: ModelId, shown: Speech): boolean {
+  const spec = specOf(id, shown.provider, shown.model);
+  const { state } = useSpeechModel(spec);
+  useEffect(() => {
+    void checkSpeechModel(spec);
+  }, [spec]);
+  return state.ready;
 }
 
 /** Нужна ли загрузка: модель не скачана и ещё не качается. */
@@ -489,7 +502,7 @@ function ModelOption({
     onSelect,
     icon: <ModelIcon id={id} />,
     title: name,
-    badge: recommended === id ? t('modelBadge') : undefined,
+    badge: recommended === id ? t('modelBadge') : id === 'tinyasr' ? t('modelLightBadge') : undefined,
     about: <StableText value={status ?? about} variants={variants} strong={status !== null} />,
     facts: <ModelFacts id={id} />,
     side: action ?? (side.kind === 'none' ? undefined : <SideView side={side} name={name} onDelete={() => setConfirming(true)} />),
@@ -503,7 +516,7 @@ function ModelOption({
 }
 
 /**
- * Модель распознавания: язык встреч строкой, под ним две главные модели карточками, та, что распознаёт,
+ * Модель распознавания: язык встреч строкой, под ним главные модели карточками, та, что распознаёт,
  * выделена; остальные строками в свёрнутом «Другие модели». Нажали - выбрали, ничего не закрыто
  * (владелец 28.12.2026: переключатель «Выбирать модель автоматически» убран).
  */
@@ -517,6 +530,9 @@ export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void
   const waiting = Boolean(pending || manual);
   const [toggled, setToggled] = useState<boolean | null>(null);
   const open = othersOpen(selected, toggled);
+  const parakeet = useDownloaded('parakeet', shown);
+  const tiny = useDownloaded('whisper-tiny', shown) && !wantsGuard(current.provider, current.model, current.language);
+  const { main, others } = shownModels(language, selected, [...(parakeet ? (['parakeet'] as const) : []), ...(tiny ? (['whisper-tiny'] as const) : [])]);
   const othersId = useId();
   const [ask, setAsk] = useState<DownloadAsk | null>(null);
 
@@ -560,7 +576,15 @@ export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void
             <ChoiceRow checked onSelect={() => undefined} title={tf('modelUnknown', { name: engineName(shown.provider, shown.model) })} />
           </div>
         )}
-        <div className="grid grid-cols-1 gap-2 min-[820px]:grid-cols-2">{MAIN_MODELS.map((id) => option(id, true))}</div>
+        {/* Три карточки: в ряд на широком окне, на среднем третья во всю ширину, без пустого места */}
+        <div
+          className={cn(
+            'grid grid-cols-1 gap-2 min-[820px]:grid-cols-2',
+            main.length === 3 && 'min-[1180px]:grid-cols-3 min-[820px]:max-[1179px]:[&>:last-child]:col-span-2',
+          )}
+        >
+          {main.map((id) => option(id, true))}
+        </div>
         <button
           type="button"
           aria-expanded={open}
@@ -572,7 +596,7 @@ export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void
           <CaretDown weight="bold" className={cn('size-4 text-muted-foreground transition-transform', open && 'rotate-180')} aria-hidden />
         </button>
         <div id={othersId} hidden={!open}>
-          {open && <div className="mt-1 flex flex-col gap-1">{OTHER_MODELS.map((id) => option(id))}</div>}
+          {open && <div className="mt-1 flex flex-col gap-1">{others.map((id) => option(id))}</div>}
         </div>
       </div>
       {ask && <DownloadModelDialog ask={ask} current={current} onClose={() => setAsk(null)} />}

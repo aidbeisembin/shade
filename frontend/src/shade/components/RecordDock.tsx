@@ -47,7 +47,7 @@ import { t } from '@/shade/strings';
 import { useConfig } from '@/contexts/ConfigContext';
 import { openSettingsTab } from '@/shade/lib/open-page';
 import { engineName } from '@/shade/lib/speech-names';
-import { GIGAAM_PROVIDER } from '@/shade/lib/speech-variant';
+import { modelIdOf } from '@/shade/lib/speech-choice';
 import { languageName } from '@/shade/components/SpeechChoice';
 import { useLang } from '@/shade/lib/lang';
 import { FeedbackCard } from '@/shade/components/feedback/FeedbackCard';
@@ -130,7 +130,7 @@ function SpeechHint({ heard }: { heard: boolean }) {
   if (heard) {
     // GigaAM понимает только русский: на другом языке она молчит. Запись не пропадёт, после
     // «Остановить» её распознает Whisper Turbo (english-heard.ts, silentForeign)
-    const onlyRussian = (transcriptModelConfig?.provider as string | undefined) === GIGAAM_PROVIDER;
+    const onlyRussian = modelIdOf(transcriptModelConfig?.provider, transcriptModelConfig?.model) === 'gigaam';
     const hint = onlyRussian
       ? t('heardForeignHint')
       : tf('heardNoTextHint', { model: engineName(transcriptModelConfig?.provider, transcriptModelConfig?.model), lang: languageName(selectedLanguage || 'auto') });

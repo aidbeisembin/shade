@@ -178,7 +178,7 @@ fn bench_mixed_on_same_pieces() {
     });
 }
 
-/// Whisper «Русский и английский» на тех же кусках, как во время записи.
+/// Whisper на тех же кусках, как во время записи. Язык `SHADE_ASR_WHISPER_LANG`, без него `ru-en`.
 #[test]
 #[ignore = "tests/fixtures/asr-bench/README.md"]
 fn bench_whisper_on_same_pieces() {
@@ -188,15 +188,30 @@ fn bench_whisper_on_same_pieces() {
         engine.discover_models().await.unwrap();
         engine.load_model(&env("SHADE_ASR_WHISPER_MODEL").unwrap_or_else(|| "large-v3-turbo-q5_0".into())).await.expect("модель");
     });
+    let lang = env("SHADE_ASR_WHISPER_LANG").unwrap_or_else(|| "ru-en".into());
     each_piece(|samples| {
         let t = Instant::now();
-        let text = rt.block_on(engine.transcribe_audio_with_vocabulary(samples.to_vec(), Some("ru-en".into()), Vec::new())).map(|r| r.0).unwrap_or_default();
-        vec![("whisper-ru-en", t.elapsed().as_millis(), text)]
+        let text = rt.block_on(engine.transcribe_audio_with_vocabulary(samples.to_vec(), Some(lang.clone()), Vec::new())).map(|r| r.0).unwrap_or_default();
+        vec![("whisper", t.elapsed().as_millis(), text)]
+    });
+}
+
+/// Parakeet на тех же кусках: язык она выбирает сама.
+#[test]
+#[ignore = "tests/fixtures/asr-bench/README.md"]
+fn bench_parakeet_on_same_pieces() {
+    use crate::parakeet_engine::{OnnxAsrModel, ParakeetModel};
+    let mut model = <ParakeetModel as OnnxAsrModel>::load(std::path::Path::new(&env("SHADE_ASR_PARAKEET").expect("папка модели")), true).expect("Parakeet");
+    each_piece(|samples| {
+        let t = Instant::now();
+        let text = OnnxAsrModel::transcribe(&mut model, samples.to_vec()).unwrap_or_default();
+        vec![("parakeet", t.elapsed().as_millis(), text)]
     });
 }
 
 /// Русский пишет GigaAM, английские части TinyASR, язык называет определитель на Whisper tiny
-/// (`tinyasr_engine/english.rs`). Нарезка `SHADE_ASR_MODES`: `live` или `batch`.
+/// (`tinyasr_engine/english.rs`). Нарезка `SHADE_ASR_MODES`: `live` или `batch`. Без
+/// `SHADE_ASR_GIGAAM_DIR` русский тоже пишет TinyASR: так распознаёт карточка «Лёгкая».
 #[test]
 #[ignore = "tests/fixtures/asr-bench/README.md"]
 fn bench_english_parts_on_same_pieces() {
@@ -205,7 +220,11 @@ fn bench_english_parts_on_same_pieces() {
     let path = |name: &str| std::path::PathBuf::from(env(name).unwrap_or_else(|| panic!("{name}")));
     let tiny = load_models(&path("SHADE_ASR_TINY")).expect("TinyASR");
     let mut guard = LangGuard::load(&path("SHADE_ASR_GUARD"), true).expect("guard");
-    let mut gigaam = GigaamModel::new(&path("SHADE_ASR_GIGAAM_DIR")).expect("GigaAM");
+    let mut gigaam = env("SHADE_ASR_GIGAAM_DIR").map(|dir| GigaamModel::new(std::path::Path::new(&dir)).expect("GigaAM"));
+    let mut russian = |part: &[f32]| match &mut gigaam {
+        Some(gigaam) => gigaam.transcribe(part).unwrap(),
+        None => transcribe(&tiny, part, "ru", &[]).unwrap(),
+    };
     each_piece(|samples| {
         let t = Instant::now();
         let runs = english::runs(samples, |x| guard.verdict(x));
@@ -215,7 +234,7 @@ fn bench_english_parts_on_same_pieces() {
         let text = runs.iter().map(|(r, en)| {
             let part = &samples[r.clone()];
             let text = if *en { transcribe(&tiny, part, "en", &[]).unwrap() } else { String::new() };
-            if *en && english::is_speech(&text, part.len()) { text } else { gigaam.transcribe(part).unwrap() }
+            if *en && english::is_speech(&text, part.len()) { text } else { russian(part) }
         });
         let text = text.collect::<Vec<_>>().join(" ");
         vec![("plan", guard_ms, plan), ("parts", t.elapsed().as_millis(), text)]

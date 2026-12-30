@@ -104,7 +104,7 @@ SOFTWARE.
 
 Источник: https://github.com/dkaraush/tinyasr
 
-Черновик живого текста во время записи (`frontend/src-tauri/src/tinyasr_engine`, `src/audio/draft.rs`). Код библиотеки лежит в `frontend/src-tauri/vendor/tinyasr` (коммит `c2e03f26`, убран только C API). Модель `en-ru-uk` скачивается отдельно, закреплена на том же коммите, запасной адрес https://huggingface.co/TelegramMessenger/TinyASR; в репозиторий и в сборку не входит. Модели обучены в основном на наборе YODAS v3 (https://huggingface.co/datasets/espnet/yodas3, ESPnet), лицензия Creative Commons Attribution 3.0 (https://creativecommons.org/licenses/by/3.0/). Код и модели по лицензии Apache 2.0, текст ниже без изменений.
+Черновик живого текста во время записи и «Лёгкая» модель распознавания (`frontend/src-tauri/src/tinyasr_engine`, `src/audio/draft.rs`). Код библиотеки лежит в `frontend/src-tauri/vendor/tinyasr` (коммит `c2e03f26`, убран только C API). Модель `en-ru-uk` скачивается отдельно, закреплена на том же коммите, запасной адрес https://huggingface.co/TelegramMessenger/TinyASR; в репозиторий и в сборку не входит. Модели обучены в основном на наборе YODAS v3 (https://huggingface.co/datasets/espnet/yodas3, ESPnet), лицензия Creative Commons Attribution 3.0 (https://creativecommons.org/licenses/by/3.0/). Код и модели по лицензии Apache 2.0, текст ниже без изменений.
 
 ```text
                                  Apache License

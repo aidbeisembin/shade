@@ -510,3 +510,31 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 | Английский уже записан | Встреча не распознаётся заново на Whisper | `english-heard.test.ts` |
 | Черновик при смене языка | Сказанные слова не пропадают, время не сдвигается | `switching_the_language_keeps_the_words_said_before`, `a_new_pass_counts_time_from_the_start_of_the_recording` |
 | Прежняя версия Shade | Полей и модели не знает, работает как раньше | настройки не меняются |
+
+## 28. Правки ядра: «Лёгкая», TinyASR основной моделью
+
+Разрешение владельца 2026-12-30. Команды, события, форматы данных, миграции и ключи не меняются. В событии `transcription-engine-fallback` поля прежние, в `from` и `to` теперь бывает `tinyasr`.
+
+Как хранится: в `transcript_settings` лежит `provider = gigaam`, `model = tinyasr-en-ru-uk`. Прежняя версия Shade имя модели у GigaAM не читает и работает на GigaAM. На незнакомый `provider` она ответила бы отказом записи.
+
+- `src-tauri/src/tinyasr_engine/light.rs`: какие языки понимает, загрузка на запись и выгрузка после неё.
+- `src-tauri/src/tinyasr_engine/english.rs`: русские куски пишет GigaAM или TinyASR (`Main`), английские всегда TinyASR с языком `en`.
+- `src-tauri/src/audio/transcription/engine.rs`: `EngineKind::Tinyasr`, порядок замены `fallback_order`, запись на TinyASR, пока качается Whisper.
+- `src-tauri/src/audio/transcription/worker.rs`, `import.rs`, `retranscription.rs`, `common.rs`, `recording_commands.rs`, `draft.rs`: новая модель в записи, импорте и «Распознать заново».
+- `src-tauri/src/gigaam_engine/commands.rs`, `whisper_engine/commands.rs`: «есть ли чем распознавать» учитывает TinyASR, иначе интерфейс не дал бы начать запись.
+
+| Случай | Ожидаемое | Тест |
+|---|---|---|
+| Откат на прежнюю версию Shade с выбранной «Лёгкой» | Запись идёт на GigaAM или её замене | `light_model_is_stored_as_gigaam` |
+| Язык встреч не русский и не английский | «Лёгкая» не предлагается и не заменяет другую модель | `only_russian_and_english_meetings`, `speech-choice.test.ts` («предлагается только для…») |
+| Выбрана «Лёгкая», язык сменили на немецкий | Модель по языку, карточка с причиной и «Вернуть» | `speech-choice.test.ts` («язык встреч стал немецким») |
+| GigaAM ещё качается или повреждена | Whisper, если есть пригодная, потом TinyASR, Parakeet, Whisper Tiny | `gigaam_is_replaced_by_the_most_accurate_ready_model` |
+| Whisper Turbo ещё качается | Пишет TinyASR. Другая пригодная Whisper скачана: она, как раньше | `tinyasr_works_while_whisper_downloads` |
+| Whisper Tiny выбрал человек | Пишет Whisper Tiny | тот же |
+| Файлы «Лёгкой» удалены или повреждены | GigaAM (русский), Whisper, Parakeet; карточка называет причину | `light_model_is_replaced_too` |
+| Не скачано ничего | Запись не начинается, причина выбранной модели | `validate_with_fallback`, как раньше |
+| «Распознать заново» и импорт | На выбранной «Лёгкой», язык из окна; другой язык идёт на Whisper | `rerecognize.test.ts` |
+| Английская встреча на «Лёгкой» | Пишет сама, «Услышан английский» и повторного распознавания нет | `speech-choice.test.ts` («английскую встречу…») |
+| Статистика | `tinyasr` в закрытом списке, имя файла не уходит | `stats.test.ts` |
+| Parakeet или Whisper Tiny выбраны либо скачаны | Остаются в списке и работают | `speech-choice.test.ts` («у кого они выбраны…») |
+| «Удалить» TinyASR | Нельзя, пока она пишет черновик | `speech-choice.test.ts` («не удаляется…») |

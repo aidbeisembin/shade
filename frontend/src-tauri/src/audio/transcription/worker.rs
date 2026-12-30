@@ -5,7 +5,7 @@
 use super::engine::TranscriptionEngine;
 use super::provider::TranscriptionError;
 use crate::audio::AudioChunk;
-use crate::tinyasr_engine::english::English;
+use crate::tinyasr_engine::english::{English, Main};
 use log::{error, info, warn};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -77,8 +77,9 @@ pub fn start_transcription_task<R: Runtime>(
             }
         };
 
-        // Английские куски на GigaAM пишет TinyASR, если скачана (tinyasr_engine/english.rs)
-        if matches!(transcription_engine, TranscriptionEngine::Gigaam(_)) {
+        // Английские куски на GigaAM и «Лёгкой» пишет TinyASR, если скачана (tinyasr_engine/english.rs)
+        let listens = matches!(transcription_engine, TranscriptionEngine::Gigaam(_) | TranscriptionEngine::Tinyasr(_));
+        if listens {
             english = crate::tinyasr_engine::english::English::new().await;
         }
 
@@ -101,6 +102,7 @@ pub fn start_transcription_task<R: Runtime>(
                 TranscriptionEngine::Whisper(e) => TranscriptionEngine::Whisper(e.clone()),
                 TranscriptionEngine::Parakeet(e) => TranscriptionEngine::Parakeet(e.clone()),
                 TranscriptionEngine::Gigaam(e) => TranscriptionEngine::Gigaam(e.clone()),
+                TranscriptionEngine::Tinyasr(e) => TranscriptionEngine::Tinyasr(e.clone()),
                 TranscriptionEngine::Provider(p) => TranscriptionEngine::Provider(p.clone()),
             };
             let app_clone = app.clone();
@@ -415,7 +417,7 @@ pub fn start_transcription_task<R: Runtime>(
 
         // Shade: счёт определителя английского после каждой записи на GigaAM одной строкой, в том числе
         // когда английский не услышан: по нему подбирают пороги на настоящих уроках (lang_guard.rs)
-        if matches!(transcription_engine, TranscriptionEngine::Gigaam(_)) {
+        if listens {
             info!("{}", crate::whisper_engine::lang_guard::tally_line(&crate::whisper_engine::lang_guard::tally()));
             crate::whisper_engine::lang_guard::release();
         }
@@ -552,15 +554,20 @@ async fn transcribe_chunk_raw<R: Runtime>(
                 }
             }
         }
-        // Parakeet и GigaAM: один движок ONNX, язык не принимают; «Частые слова» и чистка по языку
+        // Parakeet, GigaAM и TinyASR; «Частые слова» и чистка по языку
         // встреч применяются к их тексту после распознавания (transcribe_chunk_with_provider)
-        TranscriptionEngine::Parakeet(_) | TranscriptionEngine::Gigaam(_) => {
-            let (label, result) = match engine {
-                TranscriptionEngine::Gigaam(gigaam_engine) => {
+        TranscriptionEngine::Parakeet(_) | TranscriptionEngine::Gigaam(_) | TranscriptionEngine::Tinyasr(_) => {
+            let main = match engine {
+                TranscriptionEngine::Gigaam(e) => Some(Main::Gigaam(e.clone())),
+                TranscriptionEngine::Tinyasr(e) => Some(Main::Tinyasr(e.clone())),
+                _ => None,
+            };
+            let (label, result) = match (engine, main) {
+                (_, Some(main)) => {
                     // Shade: маленькая Whisper слушает, не английский ли кусок (lang_guard.rs);
                     // после записи интерфейс спросит счёт. Нет модели: кусок не считается
                     let seconds = speech_samples.len() as f32 / 16_000.0;
-                    let result = crate::tinyasr_engine::english::transcribe(gigaam_engine, helper, speech_samples, crate::get_vocabulary_internal()).await;
+                    let result = crate::tinyasr_engine::english::transcribe(&main, helper, crate::get_language_preference_internal().as_deref(), speech_samples, crate::get_vocabulary_internal()).await;
                     if guard_listens(&result) {
                         if let Some(verdict) = result.as_ref().ok().and_then(|h| h.verdict) {
                             crate::whisper_engine::lang_guard::count(verdict, seconds);
@@ -570,12 +577,12 @@ async fn transcribe_chunk_raw<R: Runtime>(
                             }
                         }
                     }
-                    ("GigaAM", result.map(|heard| {
+                    (main.label(), result.map(|heard| {
                         *english = heard.english;
                         heard.text
                     }))
                 }
-                TranscriptionEngine::Parakeet(parakeet_engine) => {
+                (TranscriptionEngine::Parakeet(parakeet_engine), _) => {
                     ("Parakeet", parakeet_engine.transcribe_audio(speech_samples).await)
                 }
                 _ => return Err(TranscriptionError::ModelNotLoaded),

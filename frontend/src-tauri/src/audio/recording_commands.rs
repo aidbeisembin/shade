@@ -856,7 +856,7 @@ pub async fn stop_recording<R: Runtime>(
     )
     .await
     {
-        Ok(Ok(Some(config))) => Some(config.provider),
+        Ok(Ok(Some(config))) => Some((config.provider, config.model)),
         Ok(Ok(None)) => None,
         Ok(Err(e)) => {
             warn!("⚠️ Failed to get transcript config: {:?}", e);
@@ -871,7 +871,7 @@ pub async fn stop_recording<R: Runtime>(
     // Выгружается движок, на котором шла запись (Shade): при замене GigaAM это Whisper или
     // Parakeet, а настройку могли сменить во время записи. Без сведений о записи: по настройке.
     let kind = crate::audio::transcription::engine::live_engine_kind()
-        .unwrap_or_else(|| crate::audio::transcription::engine::EngineKind::from_provider(config.as_deref().unwrap_or("localWhisper")));
+        .unwrap_or_else(|| crate::audio::transcription::engine::EngineKind::of(config.as_ref().map_or("localWhisper", |c| &c.0), config.as_ref().map(|c| c.1.as_str())));
     info!("🧠 Unloading {:?} model after recording", kind);
     super::common::unload_engine(kind).await;
     crate::audio::transcription::engine::clear_live_engine_kind();

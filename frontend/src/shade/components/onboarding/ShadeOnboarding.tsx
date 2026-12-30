@@ -38,7 +38,7 @@ import { cancelSpeechModel, checkSpeechModel, ensureSpeechModel, saveSpeechModel
 import { prefersRussian } from '@/shade/lib/speech-choice';
 import { systemLanguageCode } from '@/shade/lib/system-language';
 import { chooseVariant as chooseSpeechVariant, clearPending } from '@/shade/lib/speech-switch';
-import { defaultVariant, modelOf, saveOfferAnswer, targetOf, type SpeechVariant } from '@/shade/lib/speech-variant';
+import { defaultVariant, modelOf, saveOfferAnswer, targetOf, TINYASR_SPEC, type SpeechVariant } from '@/shade/lib/speech-variant';
 /** Уход шага (размытие и сдвиг) перед появлением следующего, мс; как .shade-ob-out в globals.css. */
 const STEP_OUT_MS = 200;
 /** Уход всего экрана в приложение, мс; как .shade-ob-exit. */
@@ -91,6 +91,8 @@ export function ShadeOnboarding({ onComplete }: { onComplete: () => void }) {
     setDownloadsOn(true);
     obLog(`загрузка модели распознавания: ${modelOf(variantRef.current).model}`);
     void ensureSpeechModel(modelOf(variantRef.current));
+    // TinyASR (34 МБ) скачается первой: записывать можно, не дожидаясь основной модели
+    void ensureSpeechModel(TINYASR_SPEC);
   }, []);
 
   const chooseVariant = useCallback(

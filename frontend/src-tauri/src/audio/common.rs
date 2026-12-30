@@ -27,7 +27,7 @@ pub(crate) async fn unload_engine_after_batch(kind: EngineKind) {
     }
     unload_engine(kind).await;
     // Определитель языка поднимали английские куски (tinyasr_engine/english.rs)
-    if kind == EngineKind::Gigaam {
+    if matches!(kind, EngineKind::Gigaam | EngineKind::Tinyasr) {
         crate::whisper_engine::lang_guard::release();
     }
 }
@@ -51,6 +51,7 @@ pub(crate) async fn unload_engine(kind: EngineKind) {
             Some(e) => e.unload_model().await,
             None => false,
         },
+        EngineKind::Tinyasr => crate::tinyasr_engine::light::unload(),
         EngineKind::Whisper => {
             let engine = crate::whisper_engine::commands::WHISPER_ENGINE
                 .lock()
@@ -89,6 +90,16 @@ pub(crate) async fn unload_after_failed_start() {
     let Some(kind) = live_engine_kind() else { return };
     unload_engine(kind).await;
     clear_live_engine_kind();
+}
+
+/// Модель, чей русский текст дополняют английские фразы: GigaAM или «Лёгкая». `None`: другой движок.
+pub(crate) async fn main_for_batch(kind: EngineKind) -> Result<Option<crate::tinyasr_engine::english::Main>> {
+    use crate::tinyasr_engine::english::Main;
+    Ok(match kind {
+        EngineKind::Gigaam => Some(Main::Gigaam(get_or_init_gigaam_for_batch().await?)),
+        EngineKind::Tinyasr => Some(Main::Tinyasr(crate::tinyasr_engine::light::for_batch().await?)),
+        _ => None,
+    })
 }
 
 /// GigaAM для «Распознать заново» и импорта: скачана, цела, загружена. Иначе ошибка с причиной,

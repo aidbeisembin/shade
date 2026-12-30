@@ -221,8 +221,12 @@ pub async fn start_for_recording<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     use super::transcription::engine::{live_engine_kind, EngineKind};
     release();
     let preference = crate::get_language_preference_internal();
-    let gigaam = live_engine_kind() == Some(EngineKind::Gigaam);
-    let Some(lang) = draft_language(gigaam, preference.as_deref()) else {
+    let russian = match live_engine_kind() {
+        Some(EngineKind::Gigaam) => true,
+        Some(EngineKind::Tinyasr) => preference.as_deref() == Some("ru"),
+        _ => false,
+    };
+    let Some(lang) = draft_language(russian, preference.as_deref()) else {
         info!("Draft: off, meeting language {:?}", preference);
         return;
     };
@@ -231,7 +235,7 @@ pub async fn start_for_recording<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
         return;
     };
     let app = app.clone();
-    let follows = language_follows(gigaam, preference.as_deref());
+    let follows = language_follows(russian, preference.as_deref());
     start(dir, lang, follows, move |update| {
         let _ = tauri::Emitter::emit(&app, "transcript-draft", &update);
     });
