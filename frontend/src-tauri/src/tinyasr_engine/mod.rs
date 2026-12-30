@@ -7,11 +7,13 @@
 //! Язык на проход ровно один, модель его не выбирает (`audio/draft.rs`).
 
 pub mod commands;
+pub mod english;
 
 use crate::parakeet_engine::parakeet_engine::{ArtifactSpec, ModelSpec};
 use crate::parakeet_engine::{OnnxAsrModel, OnnxEngine, QuantizationType};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
 
 /// Имя модели в каталоге и папка с её файлами.
 pub const TINYASR_MODEL_NAME: &str = "tinyasr-en-ru-uk";
@@ -68,6 +70,25 @@ pub fn load_models(model_dir: &Path) -> Result<tinyasr::Models, String> {
     tinyasr::Models::load(tinyasr::Files { asr: &asr, vad: &vad }).map_err(str::to_string)
 }
 
+/// Загруженная модель, пока она кому-то нужна: черновик и английские куски берут одну и ту же.
+static LOADED: Mutex<Weak<tinyasr::Models>> = Mutex::new(Weak::new());
+
+pub fn shared_models(model_dir: &Path) -> Result<Arc<tinyasr::Models>, String> {
+    let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(models) = loaded.upgrade() {
+        return Ok(models);
+    }
+    let models = Arc::new(load_models(model_dir)?);
+    *loaded = Arc::downgrade(&models);
+    Ok(models)
+}
+
+/// Папка скачанной и целой модели. `None`: её нет, всё идёт как без TinyASR.
+pub async fn downloaded_dir() -> Option<PathBuf> {
+    let models = commands::tinyasr_get_available_models().await.map_err(|e| log::warn!("TinyASR: {}", e)).ok()?;
+    models.into_iter().find(|m| matches!(m.status, crate::parakeet_engine::ModelStatus::Available)).map(|m| m.path)
+}
+
 impl OnnxAsrModel for TinyasrModel {
     const LABEL: &'static str = "TinyASR";
     const SUBDIR: &'static str = "tinyasr";
@@ -81,13 +102,15 @@ impl OnnxAsrModel for TinyasrModel {
     }
 
     fn transcribe(&mut self, samples: Vec<f32>) -> Result<String, String> {
-        transcribe(&self.0, &samples, "ru")
+        transcribe(&self.0, &samples, "ru", &[])
     }
 }
 
-/// Готовый кусок речи целиком, на одном языке.
-pub fn transcribe(models: &tinyasr::Models, samples: &[f32], lang: &str) -> Result<String, String> {
+/// Готовый кусок речи целиком, на одном языке. `words`: «Частые слова», к ним модель склоняется.
+pub fn transcribe(models: &tinyasr::Models, samples: &[f32], lang: &str, words: &[String]) -> Result<String, String> {
     let mut pass = tinyasr::Transcription::new(models, lang, tinyasr::DEFAULT_BEAM)?;
+    let phrases: Vec<&str> = words.iter().map(String::as_str).collect();
+    pass.set_context_phrases(&phrases, 0.0);
     pass.push(samples);
     pass.finish();
     Ok(join_words(pass.flatten().map(|w| (w.text, w.join))))

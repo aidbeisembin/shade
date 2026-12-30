@@ -46,6 +46,24 @@ SHADE_ASR_MANIFEST=manifest.tsv SHADE_ASR_GUARD=<ggml-tiny.bin> SHADE_ASR_OUT=ou
 python3 -I <папка этого файла>/share.py out/guard.tsv out/int8-*.tsv
 ```
 
+## Смешанная речь
+
+Строки `mixed` в manifest.tsv склеивает `prepare.py`. `SHADE_ASR_GROUPS=mixed,podcast` оставляет часть наборов, `SHADE_ASR_MODES=live` или `batch` одну нарезку, `SHADE_ASR_SHARD=0/2` половину записей.
+
+```bash
+export SHADE_ASR_MANIFEST=manifest.tsv SHADE_ASR_TINY=<папка models/tinyasr/tinyasr-en-ru-uk> SHADE_ASR_GIGAAM_DIR=<папка модели>
+# Рабочий путь: GigaAM, английское пишет TinyASR
+SHADE_ASR_GUARD=<ggml-tiny.bin> SHADE_ASR_OUT=out/parts.tsv $BIN bench_english_parts --ignored --nocapture
+# Язык на каждую фразу определителем tinylid; SHADE_ASR_SURE: порог уверенности
+SHADE_ASR_LID=<tinylid.bin> SHADE_ASR_OUT=out/lid.tsv $BIN bench_mixed_on_same_pieces --ignored --nocapture
+# Whisper Turbo ru-en, медленно: лучше на части записей
+SHADE_ASR_WHISPER=<папка models> SHADE_ASR_WHISPER_MODEL=large-v3-turbo-q5_0 SHADE_ASR_OUT=out/w.tsv \
+  $BIN bench_whisper_on_same_pieces --ignored --nocapture
+# «Частые слова»: файл, по слову на строку
+SHADE_ASR_WORDS=words.txt SHADE_ASR_OUT=out/words.tsv $BIN bench_words_on_same_pieces --ignored --nocapture
+grep -hv "^plan" out/parts.tsv > out/p.tsv && python3 -I <папка этого файла>/score.py manifest.tsv out/p.tsv
+```
+
 ## Время до текста
 
 Идёт в настоящем темпе (около трёх минут), рядом ничего не запускать.

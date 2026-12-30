@@ -110,12 +110,12 @@ fn run(
     let out = seen.clone();
     let draft = spawn(load, move |_, body| {
         let mut n = 0;
-        body(&mut |_: &[f32]| {
+        body(&mut |_: Feed| {
             n += 1;
             reply(n)
         });
         Ok(())
-    }, Limits { behind_for: BEHIND_FOR, heat_every: Duration::ZERO, hot: move || hot }, move |u| out.lock().unwrap().push(u));
+    }, "ru", true, Limits { behind_for: BEHIND_FOR, heat_every: Duration::ZERO, hot: move || hot }, move |u| out.lock().unwrap().push(u));
     (draft, seen)
 }
 
@@ -199,6 +199,56 @@ fn hot_mac_turns_the_draft_off() {
     let (d, _) = run(|| Ok(()), |_| vec![], true);
     d.audio(vec![0.0; 160], None);
     wait("выключен", || is_off(&d));
+}
+
+/// Язык черновика идёт за точным текстом; одно слово и смесь его не дёргают.
+#[test]
+fn language_follows_the_exact_text() {
+    assert_eq!(language_of("We ship it on Friday."), Some("en"));
+    assert_eq!(language_of("Давайте обсудим релиз"), Some("ru"));
+    assert_eq!(language_of("Давайте откроем Figma и посмотрим ещё раз"), Some("ru"));
+    for unclear in ["", "Okay.", "Figma, Slack", "это называется product market fit"] {
+        assert_eq!(language_of(unclear), None, "{unclear}");
+    }
+    assert!(language_follows(true, Some("ru")) && language_follows(false, Some("ru-en")));
+    assert!(!language_follows(false, Some("ru")) && !language_follows(false, Some("en")));
+}
+
+/// Заговорили по-английски: сказанное до этого остаётся на экране, дальше слушает новый проход.
+#[test]
+fn switching_the_language_keeps_the_words_said_before() {
+    let seen: Seen = Default::default();
+    let (out, switched) = (seen.clone(), Arc::new(AtomicUsize::new(0)));
+    let count = switched.clone();
+    let limits = Limits { behind_for: BEHIND_FOR, heat_every: Duration::from_secs(60), hot: || false };
+    let d = spawn(|| Ok(()), move |_, body| {
+        let mut english = false;
+        body(&mut |feed| match feed {
+            Feed::Audio(_) if english => vec![tail(vec![w("hello", 1.2)])],
+            Feed::Audio(_) => vec![tail(vec![w("привет", 0.2)])],
+            Feed::Switch(lang) => {
+                assert_eq!(lang, "en");
+                english = true;
+                count.fetch_add(1, Ordering::Relaxed);
+                vec![]
+            }
+        });
+        Ok(())
+    }, "ru", true, limits, move |u| out.lock().unwrap().push(u));
+    let words = || seen.lock().unwrap().last().map(|u| u.words.iter().map(|w| w.text.clone()).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+    d.audio(vec![0.0; 16_000], Some(0.0));
+    d.exact("We ship it on Friday");
+    d.exact("And we test it on Monday");
+    d.exact("Okay");
+    d.audio(vec![0.0; 16_000], Some(0.0));
+    wait("оба слова", || words() == "привет hello");
+    assert_eq!(switched.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn a_new_pass_counts_time_from_the_start_of_the_recording() {
+    let Event::Commit(words) = later(Event::Commit(vec![w("слово", 1.0)]), 60.0) else { panic!() };
+    assert_eq!((words[0].start, words[0].end), (61.0, 61.4));
 }
 
 /// Модель грузится дольше минуты: звук не копится без предела.

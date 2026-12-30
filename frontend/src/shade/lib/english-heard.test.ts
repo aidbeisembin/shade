@@ -5,6 +5,7 @@ import {
   resetEnglishForTest,
   runAfterMeeting,
   setEnglishEnv,
+  missedShare,
   shouldSwitch,
   silentForeign,
   type EnglishCard,
@@ -377,6 +378,15 @@ describe('русская встреча не уходит на перерасп�
   it('пятая часть и больше: распознаётся', () => {
     expect(shouldSwitch({ ...HEARD, en_seconds: 540, ru_seconds: 2160 }, 'ru')).toBe(true);
     expect(shouldSwitch({ ...HEARD, en_seconds: 0, ru_seconds: 0 }, 'ru')).toBe(false);
+  });
+  it('английский уже записан английскими словами (TinyASR): заново не распознаём', () => {
+    const mixed = { ...HEARD, en_seconds: 540, ru_seconds: 2160 };
+    expect(shouldSwitch({ ...mixed, written_seconds: 520 }, 'ru')).toBe(false);
+    // TinyASR не скачана или не справилась: всё как раньше
+    expect(shouldSwitch({ ...mixed, written_seconds: 0 }, 'ru')).toBe(true);
+    // Записана лишь часть: без слов осталась пятая часть речи
+    expect(shouldSwitch({ ...mixed, en_seconds: 1200, ru_seconds: 1500, written_seconds: 600 }, 'ru')).toBe(true);
+    expect(missedShare({ ...mixed, written_seconds: 9999 })).toBe(0);
   });
 });
 

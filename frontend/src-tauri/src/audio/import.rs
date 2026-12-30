@@ -526,6 +526,7 @@ async fn run_import<R: Runtime>(
     } else {
         None
     };
+    let english = if gigaam_engine.is_some() { crate::tinyasr_engine::english::English::new().await } else { None };
 
     // Split very long segments at silence boundaries for better transcription quality.
     // Hard cuts at arbitrary sample positions lose words at boundaries. Instead, scan
@@ -587,12 +588,14 @@ async fn run_import<R: Runtime>(
         }
 
         // Transcribe
+        let mut has_english = false;
         let (text, conf) = if let Some(engine) = gigaam_engine.as_ref() {
-            let text = engine
-                .transcribe_audio(segment.samples.clone())
+            // Английские фразы на русской модели пишет TinyASR, как и во время записи
+            let heard = crate::tinyasr_engine::english::transcribe(engine, english.as_ref(), segment.samples.clone(), crate::get_vocabulary_setting_now())
                 .await
                 .map_err(|e| anyhow!("GigaAM transcription failed on segment {}: {}", i, e))?;
-            (text, 0.9f32)
+            has_english = heard.english;
+            (heard.text, 0.9f32)
         } else if use_parakeet {
             let engine = parakeet_engine.as_ref().unwrap();
             let text = engine
@@ -610,7 +613,7 @@ async fn run_import<R: Runtime>(
         };
 
         // Чистка (Shade): метки <unk>, язык вне языка встречи, галлюцинации
-        let text = crate::audio::transcript_quality::finalize_batch(&text, language.as_deref(), None).text;
+        let text = crate::audio::transcript_quality::finalize_batch(&text, language.as_deref(), None, has_english).text;
         let trimmed = text.trim();
         if !trimmed.is_empty() {
             debug!(

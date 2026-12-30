@@ -70,6 +70,15 @@ enum Msg {
     Sent(f64, f64),
     /// Основная модель закончила кусок, с текстом или без.
     Done(f64),
+    /// На каком языке был последний точный текст.
+    Speaks(&'static str),
+}
+
+/// Что получает модель черновика.
+enum Feed<'a> {
+    Audio(&'a [f32]),
+    /// Дальше речь на другом языке: сказанное до этого дописать.
+    Switch(&'static str),
 }
 
 #[derive(Default)]
@@ -113,6 +122,13 @@ impl Draft {
         let _ = self.tx.send(Msg::Sent(start, end));
     }
 
+    /// Точный текст куска: по нему черновик узнаёт, что заговорили на другом языке.
+    pub fn exact(&self, text: &str) {
+        if let Some(lang) = language_of(text) {
+            let _ = self.tx.send(Msg::Speaks(lang));
+        }
+    }
+
     pub fn done(&self, start: f64) {
         let _ = self.tx.send(Msg::Done(start));
     }
@@ -129,22 +145,75 @@ pub fn draft_language(gigaam: bool, preference: Option<&str>) -> Option<&'static
     }
 }
 
+/// Может ли язык черновика меняться по ходу записи: встреча на двух языках или GigaAM, на которой
+/// английские куски пишет TinyASR.
+pub fn language_follows(gigaam: bool, preference: Option<&str>) -> bool {
+    gigaam || preference == Some("ru-en")
+}
+
+/// Язык точного текста. `None`: коротко или вперемешку, черновик остаётся на прежнем языке.
+fn language_of(text: &str) -> Option<&'static str> {
+    let words: Vec<bool> = text
+        .split_whitespace()
+        .filter_map(|w| w.chars().find(|c| c.is_alphabetic()))
+        .map(|c| c.is_ascii())
+        .collect();
+    let latin = words.iter().filter(|w| **w).count();
+    match (words.len(), latin * 5) {
+        (0..=2, _) => None,
+        (n, latin) if latin >= n * 4 => Some("en"),
+        (n, latin) if latin <= n => Some("ru"),
+        _ => None,
+    }
+}
+
 /// Поднимает черновик записи. Модели нет: тихо ничего, запись идёт как раньше.
-pub fn start(model_dir: PathBuf, lang: &'static str, emit: impl Fn(DraftUpdate) + Send + 'static) {
+pub fn start(model_dir: PathBuf, lang: &'static str, follows: bool, emit: impl Fn(DraftUpdate) + Send + 'static) {
     let load = move || {
         let started = Instant::now();
-        let models = crate::tinyasr_engine::load_models(&model_dir)?;
+        let models = crate::tinyasr_engine::shared_models(&model_dir)?;
         info!("Draft: model loaded in {} ms, language {}", started.elapsed().as_millis(), lang);
         Ok(models)
     };
     let draft = spawn(load, move |models, body| {
         // Жадный разбор и экономный режим: черновик всё равно заменит основная модель
-        let options = tinyasr::Options { beam: 1, low_cpu: true, ..Default::default() };
-        let mut session = tinyasr::Session::new(models, lang, options)?;
-        body(&mut |samples: &[f32]| session.push(samples));
+        // «Частые слова» сюда не передаём: жадный разбор их не учитывает (замер в docs/case/metrics.md)
+        let open = |lang| {
+            let options = tinyasr::Options { beam: 1, low_cpu: true, ..Default::default() };
+            tinyasr::Session::new(models, lang, options)
+        };
+        let (mut session, mut from, mut fed) = (open(lang)?, 0.0, 0usize);
+        body(&mut |feed| match feed {
+            Feed::Audio(samples) => {
+                fed += samples.len();
+                session.push(samples).into_iter().map(|e| later(e, from)).collect()
+            }
+            Feed::Switch(lang) => {
+                let rest = session.finish().into_iter().map(|e| later(e, from)).collect();
+                match open(lang) {
+                    Ok(next) => (session, from) = (next, fed as f32 / RATE as f32),
+                    Err(e) => warn!("Draft: stays in the old language, {}", e),
+                }
+                rest
+            }
+        });
         Ok(())
-    }, LIMITS, emit);
+    }, lang, follows, LIMITS, emit);
     *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(draft);
+}
+
+/// Время слов нового прохода считается от его начала, а нужно от начала записи.
+fn later(event: tinyasr::Event, from: f32) -> tinyasr::Event {
+    use tinyasr::Event::*;
+    let shift = |mut words: Vec<tinyasr::Word>| {
+        words.iter_mut().for_each(|w| (w.start, w.end) = (w.start + from, w.end + from));
+        words
+    };
+    match event {
+        Commit(words) => Commit(shift(words)),
+        Partial { open, tail } => Partial { open: shift(open), tail: shift(tail) },
+        other => other,
+    }
 }
 
 /// Черновик записи, если для неё он возможен: язык подходит и модель скачана.
@@ -157,26 +226,25 @@ pub async fn start_for_recording<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
         info!("Draft: off, meeting language {:?}", preference);
         return;
     };
-    let models = match crate::tinyasr_engine::commands::tinyasr_get_available_models().await {
-        Ok(models) => models,
-        Err(e) => return warn!("Draft: off, {}", e),
-    };
-    let Some(model) = models.into_iter().find(|m| matches!(m.status, crate::parakeet_engine::ModelStatus::Available)) else {
+    let Some(dir) = crate::tinyasr_engine::downloaded_dir().await else {
         info!("Draft: off, model is not downloaded");
         return;
     };
     let app = app.clone();
-    start(model.path, lang, move |update| {
+    let follows = language_follows(gigaam, preference.as_deref());
+    start(dir, lang, follows, move |update| {
         let _ = tauri::Emitter::emit(&app, "transcript-draft", &update);
     });
 }
 
-type Push<'a> = &'a mut dyn FnMut(&[f32]) -> Vec<tinyasr::Event>;
+type Push<'a> = &'a mut dyn FnMut(Feed) -> Vec<tinyasr::Event>;
 
 /// Поток черновика. `load` и `with_session` подменяются в тестах.
 fn spawn<M: 'static>(
     load: impl FnOnce() -> Result<M, String> + Send + 'static,
     with_session: impl FnOnce(&M, &mut dyn FnMut(Push)) -> Result<(), String> + Send + 'static,
+    lang: &'static str,
+    follows: bool,
     limits: Limits<impl Fn() -> bool + Send + 'static>,
     emit: impl Fn(DraftUpdate) + Send + 'static,
 ) -> Draft {
@@ -187,7 +255,7 @@ fn spawn<M: 'static>(
         let run = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
             let models = load()?;
             let mut end = Ok(());
-            with_session(&models, &mut |push| end = listen(&rx, &shared, push, &limits, &emit))?;
+            with_session(&models, &mut |push| end = listen(&rx, &shared, push, (lang, follows), &limits, &emit))?;
             end
         }));
         shared.off.store(true, Ordering::Relaxed);
@@ -208,6 +276,7 @@ fn listen(
     rx: &Receiver<Msg>,
     shared: &Shared,
     push: Push,
+    (mut lang, follows): (&'static str, bool),
     limits: &Limits<impl Fn() -> bool>,
     emit: &impl Fn(DraftUpdate),
 ) -> Result<(), String> {
@@ -220,13 +289,24 @@ fn listen(
             Msg::Audio(samples, open_from) => {
                 view.now += samples.len() as f64 / RATE;
                 view.open_from = open_from;
-                for event in push(&samples) {
+                for event in push(Feed::Audio(&samples)) {
                     view.apply(event);
                 }
                 shared.waiting.fetch_sub(samples.len(), Ordering::Relaxed);
             }
             Msg::Sent(start, end) => view.queued.push_back((start, end)),
             Msg::Done(start) => view.done(start),
+            Msg::Speaks(next) if follows && next != lang => {
+                info!("Draft: language {} -> {}", lang, next);
+                lang = next;
+                for event in push(Feed::Switch(next)) {
+                    view.apply(event);
+                }
+                // Недописанное прежним проходом новый уже не поправит
+                let rest = std::mem::take(&mut view.partial);
+                view.committed.extend(rest);
+            }
+            Msg::Speaks(_) => {}
         }
         view.forget();
         let words = view.words();

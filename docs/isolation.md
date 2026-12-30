@@ -483,3 +483,30 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 | Оба адреса отказали | Скачанная часть цела, попытка при следующем запуске | `both_sources_refused_keeps_the_partial_file` |
 | Нет места на диске | Ошибка сразу, второй адрес не пробуем | `disk_error_does_not_try_the_mirror` |
 | Прежняя версия Shade | Папку `models/tinyasr` и события не знает, работает как раньше | настройки не меняются |
+
+## 27. Правки ядра: английские фразы на русской модели
+
+Разрешение владельца 2026-12-30. Команды, события, форматы данных, миграции и ключи не меняются. В счёте `lang_guard_take` новое поле `written_seconds`.
+
+Как устроено: GigaAM понимает только русский. Определитель языка (Whisper tiny, раздел 25) и так слушает каждый её кусок. Где он уверен в английском, кусок или его часть переписывает TinyASR с языком `en`. Русские куски идут в GigaAM ровно как раньше.
+
+- `src-tauri/src/tinyasr_engine/english.rs`: деление по языкам, проверка ответа, сборка текста.
+- `src-tauri/src/tinyasr_engine/mod.rs`: одна копия модели на черновик и на английские куски, «Частые слова» передаются в `set_context_phrases`.
+- `src-tauri/src/whisper_engine/lang_guard.rs`: ответ про кусок (`judge`) отделён от счёта (`count`), сколько английского уже записано (`count_written`).
+- `src-tauri/src/audio/transcription/worker.rs`, `import.rs`, `retranscription.rs`: один и тот же путь для записи, импорта и «Распознать заново».
+- `src-tauri/src/audio/transcript_quality.rs`: английская фраза, записанная TinyASR, не выбрасывается как «чужой язык».
+- `src-tauri/src/audio/draft.rs`: язык черновика следует за точным текстом: собеседник перешёл на английский, черновик переходит тоже.
+
+| Случай | Ожидаемое | Тест |
+|---|---|---|
+| Русский кусок | Один вопрос определителю, весь кусок у GigaAM | `russian_piece_is_not_split` |
+| Русская и английская фраза в одном куске | Делится по паузе, каждая часть у своей модели | `languages_are_split_at_pauses` |
+| Определитель не уверен | Часть идёт с соседней; неясно всё - решает кусок целиком | `unclear_part_follows_its_neighbour` |
+| Определитель ошибся на русской речи | TinyASR не слышит связного английского (меньше слова в секунду), текст GigaAM цел | `false_english_leaves_the_piece_to_gigaam` |
+| Пара слов, похожих на английские, внутри русской фразы | Фраза не рвётся | `short_english_part_is_not_trusted` |
+| Кусок импорта до 25 с, внутри английская фраза | Проверяется по частям | `long_piece_is_checked_by_parts` |
+| TinyASR не скачана, повреждена или упала | Текст GigaAM и карточка «Услышан английский», как раньше | `false_english_leaves_the_piece_to_gigaam`, `english-heard.test.ts` |
+| Определителя нет | Всё пишет GigaAM | `verdict` пуст, путь прежний |
+| Английский уже записан | Встреча не распознаётся заново на Whisper | `english-heard.test.ts` |
+| Черновик при смене языка | Сказанные слова не пропадают, время не сдвигается | `switching_the_language_keeps_the_words_said_before`, `a_new_pass_counts_time_from_the_start_of_the_recording` |
+| Прежняя версия Shade | Полей и модели не знает, работает как раньше | настройки не меняются |

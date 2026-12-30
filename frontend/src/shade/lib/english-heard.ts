@@ -40,6 +40,8 @@ export interface EnglishTally {
   unsure_seconds: number;
   en_chunks: number;
   judged_chunks: number;
+  /** Из `en_seconds` уже записано английскими словами: это делает TinyASR прямо во время записи. */
+  written_seconds?: number;
   /** Определитель работал: модель tiny была и загрузилась. */
   guard_ready: boolean;
   /** Порог ядра пройден (EN_MIN_SECONDS, EN_MIN_CHUNKS, EN_MIN_SHARE). */
@@ -66,13 +68,23 @@ export function englishShare(t: Pick<EnglishTally, 'en_seconds' | 'ru_seconds'>)
 }
 
 /**
+ * Доля английского, который остался без английских слов. Записанное TinyASR заново не нужно: на
+ * смешанной речи она вместе с GigaAM ошибается в 16,4 % слов, Whisper Turbo в 15,6 %
+ * (docs/case/metrics.md), а перераспознавание занимает минуты.
+ */
+export function missedShare(t: Pick<EnglishTally, 'en_seconds' | 'ru_seconds' | 'written_seconds'>): number {
+  const decided = t.en_seconds + t.ru_seconds;
+  return decided > 0 ? Math.max(0, t.en_seconds - (t.written_seconds ?? 0)) / decided : 0;
+}
+
+/**
  * Переходить ли. Только встреча на GigaAM (вариант «Русский») с работавшим определителем и порогом.
  * Другой выбор человека (English, «Русский и английский», ручной движок) не трогаем: там
  * определитель не работает или английский уже распознаётся.
  */
 export function shouldSwitch(tally: EnglishTally | null | undefined, variant: SpeechVariant | null): boolean {
   if (!tally || !tally.guard_ready || !tally.heard) return false;
-  if (englishShare(tally) < AUTO_MIN_SHARE) return false;
+  if (missedShare(tally) < AUTO_MIN_SHARE) return false;
   return variant === 'ru';
 }
 

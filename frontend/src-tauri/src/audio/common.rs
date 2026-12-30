@@ -26,6 +26,10 @@ pub(crate) async fn unload_engine_after_batch(kind: EngineKind) {
         return;
     }
     unload_engine(kind).await;
+    // Определитель языка поднимали английские куски (tinyasr_engine/english.rs)
+    if kind == EngineKind::Gigaam {
+        crate::whisper_engine::lang_guard::release();
+    }
 }
 
 /// Выгружает модель движка из памяти (Whisper, Parakeet, GigaAM одинаково): после записи и
