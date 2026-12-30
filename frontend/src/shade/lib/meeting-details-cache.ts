@@ -10,6 +10,7 @@ import type { Transcript } from '@/types';
 import { toSegment } from './meeting';
 import { contentTitle, countWords, isHallucination } from './speech';
 import { pickDuration, recordedSeconds } from './recording-duration';
+import { PROCESSING } from './summary-kind';
 
 export type MeetingStatus = 'summary' | 'summarizing' | 'transcript' | 'silent' | 'unknown';
 
@@ -22,7 +23,6 @@ export interface MeetingDetails {
   contentTitle: string | null;
 }
 
-const SUMMARIZING = ['processing', 'pending', 'started', 'running', 'summarizing', 'regenerating'];
 /** Реплика для поиска: текст как есть и нормализованный (нижний регистр, ё → е). */
 export interface SearchableLine {
   text: string;
@@ -36,6 +36,11 @@ const cache = new Map<string, { total: number; details: MeetingDetails; lines: S
 /** Нижний регистр с кириллицей и «ё» как «е»: «Ёлка» находится по «елка». */
 export function normalizeForSearch(text: string): string {
   return text.toLowerCase().replace(/ё/g, 'е');
+}
+
+/** Итоги готовы и не пусты. */
+export function isSummaryReady(s: { status?: string; data?: unknown } | null | undefined): boolean {
+  return (s?.status ?? '').toLowerCase() === 'completed' && Boolean(s?.data);
 }
 
 async function load(meetingId: string): Promise<MeetingDetails> {
@@ -52,8 +57,8 @@ async function load(meetingId: string): Promise<MeetingDetails> {
   const words = list.reduce((sum, t) => (isHallucination(t.text ?? '') ? sum : sum + countWords(t.text ?? '')), 0);
   const last = list[list.length - 1];
   let status: MeetingStatus = 'unknown';
-  if (SUMMARIZING.includes(st)) status = 'summarizing';
-  else if (st === 'completed' && summary.status === 'fulfilled' && summary.value?.data) status = 'summary';
+  if (PROCESSING.includes(st)) status = 'summarizing';
+  else if (summary.status === 'fulfilled' && isSummaryReady(summary.value)) status = 'summary';
   else if (page.status === 'fulfilled') status = total > 0 ? 'transcript' : 'silent';
   const details: MeetingDetails = {
     status,

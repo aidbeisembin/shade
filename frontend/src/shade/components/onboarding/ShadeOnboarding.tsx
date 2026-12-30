@@ -35,6 +35,8 @@ import { AccessStep } from './AccessStep';
 import { ReadyStep } from './ReadyStep';
 import { getLang, useLang } from '@/shade/lib/lang';
 import { cancelSpeechModel, checkSpeechModel, ensureSpeechModel, saveSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
+import { prefersRussian } from '@/shade/lib/speech-choice';
+import { systemLanguageCode } from '@/shade/lib/system-language';
 import { chooseVariant as chooseSpeechVariant, clearPending } from '@/shade/lib/speech-switch';
 import { defaultVariant, modelOf, saveOfferAnswer, targetOf, type SpeechVariant } from '@/shade/lib/speech-variant';
 /** Уход шага (размытие и сдвиг) перед появлением следующего, мс; как .shade-ob-out в globals.css. */
@@ -67,9 +69,9 @@ export function ShadeOnboarding({ onComplete }: { onComplete: () => void }) {
   }, []);
 
   // ─── Загрузка моделей: с первого экрана ───
-  // Вариант «Авто» по языку встреч: по умолчанию по языку интерфейса (DEFAULT_MEETING_LANGS),
+  // Вариант «Авто» по языку встреч: по умолчанию русский, если русский интерфейс или Mac (prefersRussian),
   // язык меняется на шаге 3
-  const [variant, setVariant] = useState<SpeechVariant>(() => defaultVariant(getLang()));
+  const [variant, setVariant] = useState<SpeechVariant>(() => defaultVariant(prefersRussian(getLang(), systemLanguageCode()) ? 'ru' : getLang()));
   const variantRef = useRef(variant);
   variantRef.current = variant;
   const spec = modelOf(variant);
