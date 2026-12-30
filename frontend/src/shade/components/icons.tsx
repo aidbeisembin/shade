@@ -56,6 +56,11 @@ function lineSvg(children: ReactNode, { line = ICON_LINE, ...props }: LineProps)
   );
 }
 
+/** Минус: слабая сторона в списке плюсов и минусов. Линией ICON_LINE. */
+export function MinusIcon(props: LineProps) {
+  return lineSvg(<path d="M48 128h160" />, props);
+}
+
 /** Галочка «готово». Рисунок Phosphor Check, линией ICON_LINE. */
 export function CheckIcon(props: LineProps) {
   return lineSvg(<polyline points="40 144 96 200 224 72" />, props);

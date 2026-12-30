@@ -11,6 +11,7 @@
 
 import { useId, type ReactNode, type SelectHTMLAttributes } from 'react';
 import { CaretDown } from '@phosphor-icons/react';
+import { CheckIcon, MinusIcon } from '@/shade/components/icons';
 import { typo } from '@/shade/lib/typograph';
 import { cn } from '@/shade/lib/utils';
 
@@ -284,6 +285,7 @@ export function ChoiceRow({
 
 /**
  * Карточка выбора: знак, название, метка, описание, внизу наглядное (`facts`) и одно действие (`side`).
+ * `points`: плюсы и минусы, по строке на каждый; `by`: чья модель, приглушённо рядом с названием.
  * Для двух-трёх главных вариантов рядом; остальные строками (ChoiceRow). Низ одной высоты с действием и
  * без него, описание через StableText: карточка не меняет высоту ни в одном состоянии. Нажимается вся карточка,
  * действие стоит поверх и не вложено в role="radio".
@@ -293,8 +295,10 @@ export function ChoiceCard({
   onSelect,
   icon,
   title,
+  by,
   badge,
   about,
+  points,
   facts,
   side,
 }: {
@@ -302,8 +306,10 @@ export function ChoiceCard({
   onSelect: () => void;
   icon: ReactNode;
   title: string;
+  by?: string;
   badge?: string;
   about?: ReactNode;
+  points?: readonly { good: boolean; /** «Плюс» или «Минус» для диктора. */ mark: string; text: string }[];
   facts?: ReactNode;
   side?: ReactNode;
 }) {
@@ -321,7 +327,7 @@ export function ChoiceCard({
         role="radio"
         aria-checked={checked}
         aria-labelledby={`${id}-title`}
-        aria-describedby={about ? `${id}-about` : undefined}
+        aria-describedby={[about && `${id}-about`, points && `${id}-points`].filter(Boolean).join(' ') || undefined}
         tabIndex={0}
         onClick={() => !checked && onSelect()}
         onKeyDown={(e) => {
@@ -338,11 +344,26 @@ export function ChoiceCard({
       </div>
       <p id={`${id}-title`} className="pointer-events-none mt-3 text-[17px] font-semibold leading-6">
         {title}
+        {by && <span className="ml-1.5 text-sm font-normal text-muted-foreground">{by}</span>}
       </p>
       {about && (
         <p id={`${id}-about`} className="pointer-events-none mt-0.5 text-pretty text-sm leading-5 text-muted-foreground">
           {text(about)}
         </p>
+      )}
+      {points && (
+        <ul id={`${id}-points`} className="pointer-events-none mt-3 flex flex-col gap-1.5 text-sm leading-5">
+          {points.map((p) => {
+            const Mark = p.good ? CheckIcon : MinusIcon;
+            return (
+              <li key={p.text} className={cn('flex gap-2', !p.good && 'text-muted-foreground')}>
+                <Mark className={cn('mt-[3px] size-3.5 shrink-0', p.good && 'text-[hsl(var(--primary-ink))]')} aria-hidden />
+                <span className="sr-only">{p.mark}</span>
+                <span className="min-w-0 text-pretty">{typo(p.text)}</span>
+              </li>
+            );
+          })}
+        </ul>
       )}
       <div className="pointer-events-none mt-auto flex h-[52px] items-end justify-between gap-4 pt-4">
         {facts}

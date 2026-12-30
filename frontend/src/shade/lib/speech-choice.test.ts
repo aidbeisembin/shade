@@ -464,6 +464,15 @@ describe('модель: справа в строке одно', () => {
     expect(modelSide({ ...base, active: true, percent: 41.6 })).toEqual({ kind: 'progress', percent: 42 });
     expect(modelSide({ ...base, active: true, percent: 130 })).toEqual({ kind: 'progress', percent: 100 });
   });
+  it('только что скачалась, признак загрузки ещё стоит: «100 %» не висит', () => {
+    expect(modelSide({ ...base, active: true, ready: true, percent: 100 })).toEqual({ kind: 'none' });
+    expect(modelSide({ ...base, active: true, ready: true, percent: 100, canDelete: true })).toEqual({ kind: 'delete' });
+  });
+  it('строка «что лучше» совпадает с рекомендованной моделью', () => {
+    expect(['ru', 'en', 'ru-en', 'de', 'auto'].map((l) => choice.bestReason(l, choice.recommendedModelId(l, false)))).toEqual(['ru', 'en', 'ru-en', 'any', 'any']);
+    expect(choice.bestReason('auto', 'gigaam')).toBe('ru');
+    expect(choice.bestReason('ru-en', 'gigaam')).toBe('mostly-ru');
+  });
   it('скачана и не нужна: «Удалить»; нужна: ничего', () => {
     expect(modelSide({ ...base, ready: true, canDelete: true })).toEqual({ kind: 'delete' });
     expect(modelSide({ ...base, ready: true })).toEqual({ kind: 'none' });

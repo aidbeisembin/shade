@@ -150,7 +150,8 @@ export function SpeechKeeper() {
         id: 'gigaam-fallback',
         timeout: null,
         view: {
-          icon: 'problem',
+          // Модель ещё качается - это ход дела, а не сбой: красный значок только у настоящей поломки
+          icon: fallbackKind(kind) === 'downloading' ? 'info' : 'problem',
           title: tf('fallbackTitle', { engine: engineName(to ?? '', null) }),
           hint: tf(FALLBACK_HINT[fallbackKind(kind)], { name }),
           action: { label: t('fallbackAction'), onClick: () => router.push(SETTINGS) },

@@ -249,6 +249,16 @@ pub enum CancelDownloadOutcome {
     Pending,
 }
 
+/// Адрес отвечает, но по капле: столько ждём и такой скорости требуем, пока есть запасной адрес.
+/// 30.12.2026 у владельца 34 МБ с первого адреса не пришли за 9 минут, с запасного пришли за 18 с.
+const SLOW_SOURCE_WINDOW: Duration = Duration::from_secs(15);
+const SLOW_SOURCE_BYTES_PER_SEC: u64 = 200 * 1024;
+
+/// Пора ли уходить с адреса: окно прошло, а пришло меньше нужного.
+fn source_too_slow(bytes: u64, elapsed: Duration) -> bool {
+    elapsed >= SLOW_SOURCE_WINDOW && (bytes as f64) < elapsed.as_secs_f64() * SLOW_SOURCE_BYTES_PER_SEC as f64
+}
+
 const CANCEL_DOWNLOAD_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[cfg(test)]
@@ -963,6 +973,7 @@ impl<M: OnnxAsrModel> OnnxEngine<M> {
                     base_url,
                     artifacts,
                     &active_download,
+                    attempt + 1 < base_urls.len(),
                     Some(Box::new(move |progress| {
                         if let Some(callback) = callback.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
                             callback(progress);
@@ -999,6 +1010,8 @@ impl<M: OnnxAsrModel> OnnxEngine<M> {
         base_url: &str,
         artifacts: &[ArtifactSpec],
         active_download: &ActiveDownload,
+        // Есть запасной адрес: с медленного уходим, скачанное остаётся и продолжится там
+        leave_if_slow: bool,
         progress_callback: Option<Box<dyn Fn(DownloadProgress) + Send>>,
     ) -> Result<(DownloadProgress, Option<Box<dyn Fn(DownloadProgress) + Send>>)> {
         if active_download.cancellation.is_cancelled() {
@@ -1022,6 +1035,8 @@ impl<M: OnnxAsrModel> OnnxEngine<M> {
         let mut bytes_since_report = 0u64;
         let mut last_report = Instant::now();
         let mut last_percent = 0u8;
+        let mut window_started = Instant::now();
+        let mut window_bytes = 0u64;
 
         // Индекс, а не for: файл с неверной суммой удаляется и скачивается заново (один раз)
         let mut index = 0;
@@ -1225,6 +1240,22 @@ impl<M: OnnxAsrModel> OnnxEngine<M> {
                 bytes_since_report = bytes_since_report
                     .checked_add(chunk_bytes)
                     .ok_or_else(|| anyhow!("Progress byte count overflow"))?;
+
+                window_bytes = window_bytes.saturating_add(chunk_bytes);
+                let window = window_started.elapsed();
+                if leave_if_slow && artifact_bytes < artifact.exact_bytes && source_too_slow(window_bytes, window) {
+                    writer.flush().await.map_err(|error| local_error("flush", artifact.filename, error))?;
+                    return Err(anyhow!(
+                        "{} is too slow: {} KB in {} s",
+                        artifact.filename,
+                        window_bytes / 1024,
+                        window.as_secs()
+                    ));
+                }
+                if window >= SLOW_SOURCE_WINDOW {
+                    window_started = Instant::now();
+                    window_bytes = 0;
+                }
 
                 let progress = Self::in_flight_progress(confirmed_bytes, total_bytes, 0.0);
                 let elapsed = last_report.elapsed();
@@ -2431,6 +2462,13 @@ mod tests {
         mirror_server.await.expect("join mirror server");
         assert_eq!(fs::read(model_dir.join("encoder.bin")).await.unwrap(), b"ABCD");
         assert!(matches!(test_model_status(&engine).await, ModelStatus::Available));
+    }
+
+    #[test]
+    fn slow_source_is_left_only_after_the_window() {
+        assert!(!source_too_slow(0, Duration::from_secs(14)));
+        assert!(source_too_slow(60 * 1024 * 15, Duration::from_secs(15)));
+        assert!(!source_too_slow(1024 * 1024 * 15, Duration::from_secs(15)));
     }
 
     #[tokio::test]

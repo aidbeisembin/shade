@@ -366,6 +366,14 @@ export function othersOpen(selected: ModelId | null, toggled: boolean | null): b
   return toggled ?? (selected !== null && OTHER_MODELS.includes(selected));
 }
 
+/** Строка «что лучше и почему» над карточками: по рекомендованной модели и языку встреч. */
+export type BestReason = 'ru' | 'mostly-ru' | 'en' | 'ru-en' | 'any';
+export function bestReason(language: string, recommended: ModelId): BestReason {
+  const kind = langKind(language);
+  if (recommended === 'gigaam') return kind === 'ru-en' ? 'mostly-ru' : 'ru';
+  return kind === 'en' || kind === 'ru-en' ? kind : 'any';
+}
+
 /** Справа в строке модели одно: размер нескачанной, ход загрузки, «Удалить» ненужной или ничего. */
 export type ModelSide = { kind: 'none' } | { kind: 'size'; mb: number } | { kind: 'progress'; percent: number } | { kind: 'delete' };
 
@@ -383,8 +391,9 @@ export function modelSide(o: {
   mb: number;
 }): ModelSide {
   if (o.selected) return { kind: 'none' };
-  if (o.active) return { kind: 'progress', percent: Math.max(0, Math.min(100, Math.round(o.percent))) };
+  // Скачана главнее «качается»: признак загрузки остаётся до перезапуска, и на карточке висело «100 %» (владелец 30.12.2026)
   if (o.ready) return o.canDelete ? { kind: 'delete' } : { kind: 'none' };
+  if (o.active) return { kind: 'progress', percent: Math.max(0, Math.min(100, Math.round(o.percent))) };
   if (!o.checked) return { kind: 'none' };
   return { kind: 'size', mb: o.mb };
 }

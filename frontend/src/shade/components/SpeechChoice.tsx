@@ -25,6 +25,7 @@ import { locale, useLang } from '@/shade/lib/lang';
 import { useRecordingControls } from '@/shade/lib/recording-controls';
 import {
   MODEL_SCALE,
+  bestReason,
   LANG_CAPTION,
   LANG_SEGMENT,
   LANG_KINDS,
@@ -43,6 +44,7 @@ import {
   specOf,
   specOfPlan,
   unfitReason,
+  type BestReason,
   type LangKind,
   type ModelId,
   type ModelSide,
@@ -274,6 +276,14 @@ const ABOUT: Record<ModelId, StringKey> = {
   'whisper-tiny': 'modelTinyAbout',
 };
 
+/** Главные модели карточками: чья, одна строка «для чего», плюсы и минус (владелец 30.12.2026). Замеры: docs/case/metrics.md. */
+const CARD: Partial<Record<ModelId, { by: StringKey; about: StringKey; points: readonly [good: boolean, text: StringKey][] }>> = {
+  gigaam: { by: 'modelBySber', about: 'modelGigaamFor', points: [[true, 'modelGigaamPro1'], [true, 'modelGigaamPro2'], [false, 'modelGigaamCon']] },
+  'whisper-turbo': { by: 'modelByOpenai', about: 'modelTurboFor', points: [[true, 'modelTurboPro1'], [true, 'modelTurboPro2'], [false, 'modelTurboCon']] },
+  tinyasr: { by: 'modelByTelegram', about: 'modelTinyasrFor', points: [[true, 'modelTinyasrPro1'], [true, 'modelTinyasrPro2'], [false, 'modelTinyasrCon']] },
+};
+const BEST: Record<BestReason, StringKey> = { ru: 'modelBestRu', 'mostly-ru': 'modelBestMostlyRu', en: 'modelBestEn', 'ru-en': 'modelBestRuEn', any: 'modelBestAny' };
+
 /** Описание модели; не умеет язык встреч - об этом до нажатия: GigaAM язык сменит, остальные нет. */
 function aboutOf(id: ModelId, language: string, selected: boolean): StringKey {
   const reason = unfitReason(id, language);
@@ -397,7 +407,7 @@ export function DeleteModelDialog({ name, mb, onDelete, onClose }: { name: strin
 }
 
 /** Справа одно: размер нескачанной, ход загрузки или «Удалить». */
-function SideView({ side, name, onDelete }: { side: ModelSide; name: string; onDelete: () => void }) {
+function SideView({ side, name, compact, onDelete }: { side: ModelSide; name: string; /** На карточке «Удалить» одним значком: рядом две шкалы. */ compact?: boolean; onDelete: () => void }) {
   if (side.kind === 'size') {
     const size = modelSize(side.mb);
     return (
@@ -411,9 +421,16 @@ function SideView({ side, name, onDelete }: { side: ModelSide; name: string; onD
   if (side.kind === 'progress') return <span className={cn(SIDE_TEXT, 'font-medium text-foreground')}>{tf('modelPercent', { p: side.percent })}</span>;
   if (side.kind === 'delete') {
     return (
-      <Button variant="ghost" size="sm" className="hover:bg-input" aria-label={tf('modelDeleteLabel', { name })} onClick={onDelete}>
+      <Button
+        variant="ghost"
+        size="sm"
+        className={cn('hover:bg-input', compact && '-mb-2 -mr-2 size-9 p-0 text-muted-foreground hover:text-foreground')}
+        aria-label={tf('modelDeleteLabel', { name })}
+        title={compact ? tf('modelDeleteLabel', { name }) : undefined}
+        onClick={onDelete}
+      >
         <Trash />
-        {t('delete')}
+        {!compact && t('delete')}
       </Button>
     );
   }
@@ -470,7 +487,11 @@ function ModelOption({
   const side = modelSide({ selected, checked, ready: state.ready, active, percent: state.percent, canDelete, mb: spec.mb });
 
   // Ход загрузки выбранной встаёт на место описания, а кнопка справа внизу: высота не меняется
-  const about = t(aboutOf(id, language, selected));
+  // На карточке про модель говорят плюсы и минусы, в описании одна строка или предупреждение о языке
+  const info = card ? CARD[id] : undefined;
+  const key = aboutOf(id, language, selected);
+  const own = t(info?.about ?? ABOUT[id]);
+  const about = key === ABOUT[id] ? own : t(info && key === 'modelGigaamSwitches' ? 'modelGigaamSwitchesShort' : key);
   const downloading = (p: number) => tf('variantDownloading', { p });
   const failed = waiting ? t('variantFailed') : t('rerecDownloadFailed');
   let status: string | null = null;
@@ -495,7 +516,8 @@ function ModelOption({
       );
     }
   }
-  const variants = [about, t(ABOUT[id]), downloading(100), failed, t('variantMissing'), ...(id === 'gigaam' ? [t('modelGigaamSwitches')] : [])];
+  // Карточка держит место под текст, который бывает при этом языке; ход загрузки длиннее, но виден редко
+  const variants = info ? [about, own] : [about, own, downloading(100), failed, t('variantMissing'), ...(id === 'gigaam' ? [t('modelGigaamSwitches')] : [])];
 
   const view = {
     checked: selected,
@@ -505,11 +527,11 @@ function ModelOption({
     badge: recommended === id ? t('modelBadge') : id === 'tinyasr' ? t('modelLightBadge') : undefined,
     about: <StableText value={status ?? about} variants={variants} strong={status !== null} />,
     facts: <ModelFacts id={id} />,
-    side: action ?? (side.kind === 'none' ? undefined : <SideView side={side} name={name} onDelete={() => setConfirming(true)} />),
+    side: action ?? (side.kind === 'none' ? undefined : <SideView side={side} name={name} compact={Boolean(card)} onDelete={() => setConfirming(true)} />),
   };
   return (
     <>
-      {card ? <ChoiceCard {...view} /> : <ChoiceRow {...view} />}
+      {card ? <ChoiceCard {...view} by={info && t(info.by)} points={info?.points.map(([good, text]) => ({ good, mark: t(good ? 'modelPro' : 'modelCon'), text: t(text) }))} /> : <ChoiceRow {...view} />}
       {confirming && <DeleteModelDialog name={name} mb={spec.mb} onDelete={() => deleteSpeechModel(spec)} onClose={() => setConfirming(false)} />}
     </>
   );
@@ -570,17 +592,18 @@ export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void
           {t('modelChangeLang')}
         </button>
       </p>
+      <p className="mb-3 text-pretty text-[15px] leading-6">{typo(t(BEST[bestReason(language, recommended)]))}</p>
       <div role="radiogroup" aria-label={t('modelSection')}>
         {selected === null && (
           <div className="-mx-3 mb-2">
             <ChoiceRow checked onSelect={() => undefined} title={tf('modelUnknown', { name: engineName(shown.provider, shown.model) })} />
           </div>
         )}
-        {/* Три карточки: в ряд на широком окне, на среднем третья во всю ширину, без пустого места */}
+        {/* Все в один ряд (владелец 30.12.2026); окно узкое - столбиком, без одинокой карточки во всю ширину */}
         <div
           className={cn(
-            'grid grid-cols-1 gap-2 min-[820px]:grid-cols-2',
-            main.length === 3 && 'min-[1180px]:grid-cols-3 min-[820px]:max-[1179px]:[&>:last-child]:col-span-2',
+            'grid grid-cols-1 gap-2',
+            main.length === 3 ? 'min-[940px]:grid-cols-3' : 'min-[820px]:grid-cols-2',
           )}
         >
           {main.map((id) => option(id, true))}
