@@ -1,8 +1,11 @@
 #!/bin/bash
 # Прогон записи целиком: аудиофайл вместо микрофона, дальше настоящий конвейер
-# (frontend/src-tauri/src/audio/recording_bench.rs). Вручную, на Mac, в CI не идёт.
+# (frontend/src-tauri/src/audio/recording_bench.rs). Вручную на Mac; на раннере 30 минут на GigaAM:
+# .github/workflows/long-recording.yml, итог сверяет scripts/check-recording.sh.
 #
 #   scripts/bench-recording.sh <тестовый бинарник> <метка> [минут] [скорость]
+#
+#   scripts/bench-recording.sh <тестовый бинарник> <метка> first-text   от начала речи до текста
 #
 # Бинарник: cargo test -p shade --lib --no-run (путь печатает cargo). Сборку держать отдельно
 # от прогона: вместе они не влезают в память. Итог: $SHADE_BENCH_DIR/out/<метка>/summary.txt
@@ -19,7 +22,7 @@ MODEL=${SHADE_BENCH_MODEL:-large-v3-turbo}
 AUDIO=${SHADE_BENCH_AUDIO:-speech-60}
 
 mkdir -p "$DIR/audio" "$DIR/bin"
-[ -f "$DIR/audio/$AUDIO.wav" ] || python3 "$ROOT/frontend/src-tauri/tests/fixtures/recording/make.py" "$DIR/audio" 60
+[ "$MINUTES" = first-text ] || [ -f "$DIR/audio/$AUDIO.wav" ] || python3 "$ROOT/frontend/src-tauri/tests/fixtures/recording/make.py" "$DIR/audio" 60
 ln -sf "$ROOT/frontend/src-tauri/binaries/ffmpeg-aarch64-apple-darwin" "$DIR/bin/ffmpeg"
 
 RUN=$(mktemp -d "$DIR/home.XXXXXX")
@@ -30,6 +33,18 @@ for f in "ggml-$MODEL.bin" ggml-tiny.bin gigaam; do
   [ -e "$MODELS/$f" ] && cp -cR "$MODELS/$f" "$DATA/"
 done
 
+# Черновик живого текста (TinyASR): папка tinyasr с моделью. Нет: прогон без черновика
+DRAFT=${SHADE_BENCH_DRAFT:-$MODELS/tinyasr}
+[ -d "$DRAFT" ] && cp -cR "$DRAFT" "$DATA/tinyasr"
+
+TEST=bench_recording_session
+if [ "$MINUTES" = first-text ]; then
+  TEST=bench_first_text
+  export SHADE_BENCH_PROVIDER=${SHADE_BENCH_PROVIDER:-gigaam}
+  [ -n "${SHADE_BENCH_MODEL:-}" ] || MODEL=gigaam-v3-e2e-rnnt
+  AUDIO=${SHADE_BENCH_AUDIO:-lat-pauses,lat-solid}
+fi
+
 HOME="$RUN" PATH="$DIR/bin:$PATH" SHADE_BENCH_DIR="$DIR" SHADE_BENCH_TAG="$TAG" \
   SHADE_BENCH_MINUTES="$MINUTES" SHADE_BENCH_SPEED="$SPEED" SHADE_BENCH_MODEL="$MODEL" SHADE_BENCH_AUDIO="$AUDIO" \
-  "$BIN" bench_recording_session --ignored --nocapture --test-threads=1
+  "$BIN" "$TEST" --ignored --nocapture --test-threads=1

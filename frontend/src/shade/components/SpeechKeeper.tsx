@@ -15,6 +15,8 @@
 //     модель по языку интерфейса качается в фоне, потом одна карточка «Распознавание обновлено».
 //  6. Ручная модель из «Другие модели», которая качается (lib/speech-choice-app.ts): когда скачана,
 //     записывает её. До этого распознаёт прежняя.
+//  7. Модель черновика живого текста (TinyASR, 34 МБ, lib/live-draft.ts): молча качается, если язык
+//     встреч русский или английский. Не скачалась: живой текст идёт кусками, как раньше.
 
 import { useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -39,7 +41,9 @@ import {
   readOfferAnswer,
   saveOfferAnswer,
   shouldOfferGigaam,
+  TINYASR_SPEC,
   variantOf,
+  wantsDraft,
   WHISPER_TURBO_SPEC,
   type FallbackKind,
   type SpeechTarget,
@@ -239,6 +243,12 @@ export function SpeechKeeper() {
   useEffect(() => {
     if (onGigaam && !isRecording) void ensureSpeechModel(GUARD_SPEC);
   }, [onGigaam, isRecording]);
+
+  // 7. Черновик живого текста
+  const draftWanted = Boolean(transcriptModelConfig) && wantsDraft(transcriptModelConfig?.provider, selectedLanguage);
+  useEffect(() => {
+    if (draftWanted && !isRecording) void ensureSpeechModel(TINYASR_SPEC);
+  }, [draftWanted, isRecording]);
 
   // Запись началась, а предложение висит: убрать, вернётся при следующем запуске
   useEffect(() => {

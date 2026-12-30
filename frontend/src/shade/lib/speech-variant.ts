@@ -35,12 +35,13 @@ export const WHISPER_TURBO = 'large-v3-turbo-q5_0';
 export const WHISPER_TURBO_FULL = 'large-v3-turbo';
 export const GIGAAM_PROVIDER = 'gigaam';
 export const PARAKEET_PROVIDER = 'parakeet';
+export const TINYASR_PROVIDER = 'tinyasr';
 export const GIGAAM_MODEL = 'gigaam-v3-e2e-rnnt';
 
 /** Модель, которую надо скачать для варианта: движок, имя, размер для подписи (каталог ядра). */
 export interface SpeechModelSpec {
-  engine: 'whisper' | 'gigaam' | 'parakeet';
-  provider: typeof WHISPER_PROVIDER | typeof GIGAAM_PROVIDER | typeof PARAKEET_PROVIDER;
+  engine: 'whisper' | 'gigaam' | 'parakeet' | 'tinyasr';
+  provider: typeof WHISPER_PROVIDER | typeof GIGAAM_PROVIDER | typeof PARAKEET_PROVIDER | typeof TINYASR_PROVIDER;
   model: string;
   mb: number;
 }
@@ -48,6 +49,18 @@ export interface SpeechModelSpec {
 export const WHISPER_TURBO_SPEC: SpeechModelSpec = { engine: 'whisper', provider: WHISPER_PROVIDER, model: WHISPER_TURBO, mb: 547 };
 export const WHISPER_TURBO_FULL_SPEC: SpeechModelSpec = { engine: 'whisper', provider: WHISPER_PROVIDER, model: WHISPER_TURBO_FULL, mb: 1549 };
 export const GIGAAM_SPEC: SpeechModelSpec = { engine: 'gigaam', provider: GIGAAM_PROVIDER, model: GIGAAM_MODEL, mb: 225 };
+
+/** TinyASR: черновик живого текста (src-tauri/src/audio/draft.rs). */
+export const TINYASR_SPEC: SpeechModelSpec = { engine: 'tinyasr', provider: TINYASR_PROVIDER, model: 'tinyasr-en-ru-uk', mb: 34 };
+
+/**
+ * Бывает ли у записи черновик: только русский и английский. То же правило в ядре
+ * (`draft_language`); здесь оно решает, качать ли модель.
+ */
+export function wantsDraft(provider: string | null | undefined, language: string | null | undefined): boolean {
+  if (provider === GIGAAM_PROVIDER) return true;
+  return language === 'ru' || language === 'en' || language === RU_EN_LANG;
+}
 
 /** Модель Whisper Turbo: сжатая (по умолчанию) или полная. */
 export function isWhisperTurbo(model: string | null | undefined): boolean {

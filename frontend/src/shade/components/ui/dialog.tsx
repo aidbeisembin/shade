@@ -46,7 +46,7 @@ const DialogContent = React.forwardRef<
       {...props}
     >
       {children}
-      {/* Общий круглый крестик (ui/close-button.tsx): в правом верхнем углу, правый край вровень с кнопками окна (24 px) */}
+      {/* Общий круглый крестик (ui/close-button.tsx): в правом верхнем углу, по 12 px сверху и справа */}
       <DialogPrimitive.Close className={cn(CLOSE_BUTTON, CLOSE_CORNER)}>
         <CloseGlyph />
         <span className="sr-only">{t('close')}</span>
