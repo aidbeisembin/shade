@@ -25,8 +25,11 @@ const {
   DEFAULT_MEETING_LANGS,
   RU_EN_LANG,
   SPEECH_VARIANTS,
+  GIGAAM_PROVIDER,
   GIGAAM_SPEC,
+  WHISPER_PROVIDER,
   WHISPER_TURBO_SPEC,
+  wantsDraft,
   defaultVariant,
   fallbackKind,
   langsOfLanguage,
@@ -354,5 +357,15 @@ describe('«Языки встреч»: отметки вместо вариан�
     sw.resetPendingForTest();
     store.set(sw.PENDING_KEY, JSON.stringify({ variant: 'en', from: 'gigaam/x', language: 5 }));
     expect(sw.readPending()).toEqual({ variant: 'en', from: 'gigaam/x' });
+  });
+});
+
+describe('черновик живого текста', () => {
+  it('только русский и английский; GigaAM пишет по-русски при любом языке', () => {
+    for (const lang of ['ru', 'en', RU_EN_LANG]) expect(wantsDraft(WHISPER_PROVIDER, lang)).toBe(true);
+    for (const lang of ['kk', 'de', 'auto', '', null, undefined]) {
+      expect(wantsDraft(WHISPER_PROVIDER, lang)).toBe(false);
+      expect(wantsDraft(GIGAAM_PROVIDER, lang)).toBe(true);
+    }
   });
 });

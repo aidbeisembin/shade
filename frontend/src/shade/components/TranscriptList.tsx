@@ -11,12 +11,17 @@
 // чтобы текст не отставал от разговора. Реплики, которые уже были на экране при
 // открытии, не перепечатываются. prefers-reduced-motion показывает текст сразу.
 // Диктор получает реплику целиком один раз (скрытый текст, пока она печатается), а не по буквам.
+// draft: черновик живого текста (lib/live-draft.ts), приглушённые строки под точными. Точный текст
+// встаёт на место черновика сразу, без печати по буквам: человек эти слова уже прочитал. Диктору
+// черновик не читается, он меняется на ходу.
 // hearingLabel: голос уже слышен, а текста по нему ещё нет (lib/hearing.ts): под последней
 // репликой три точки, чтобы было видно, что запись идёт.
 
 import { memo, useEffect, useRef, useState } from 'react';
+import type { DraftLine } from '@/shade/lib/live-draft';
 import type { Segment } from '@/shade/lib/meeting';
 import { segmentTime } from '@/shade/lib/meeting';
+import { formatOffset } from '@/shade/lib/format';
 import { cn } from '@/shade/lib/utils';
 
 /** Скорость печати: букв в секунду для коротких реплик; длинные укладываются в MAX_TYPE_MS. */
@@ -79,7 +84,11 @@ interface TranscriptListProps {
   settledIds?: ReadonlySet<string>;
   /** Голос уже слышен, текста по нему ещё нет: под лентой три точки, подпись для диктора (только при live). */
   hearingLabel?: string;
+  /** Черновик: куски речи, которые ещё ждут точный текст (только при live). */
+  draft?: DraftLine[];
 }
+
+const NO_DRAFT: DraftLine[] = [];
 
 interface RowProps {
   text: string;
@@ -119,11 +128,22 @@ const Row = memo(function Row({ text, time, timeCh, speaker, newSpeaker, first, 
   );
 });
 
-export const TranscriptList = memo(function TranscriptList({ segments, live = false, onTyped, settledIds, hearingLabel }: TranscriptListProps) {
+export const TranscriptList = memo(function TranscriptList({ segments, live = false, onTyped, settledIds, hearingLabel, draft = NO_DRAFT }: TranscriptListProps) {
   // Реплики, которые были при первом показе, не перепечатываются
-  const initial = useRef<ReadonlySet<string> | null>(null);
-  if (initial.current === null) initial.current = settledIds ?? new Set(segments.map((s) => s.id));
-  const timeCh = segments.reduce((w, s) => Math.max(w, segmentTime(s).length), 4);
+  const initial = useRef<Set<string> | null>(null);
+  const seen = useRef<Set<string>>(new Set());
+  if (initial.current === null) initial.current = new Set(settledIds ?? segments.map((s) => s.id));
+  // Реплика сменила черновик: появляется сразу целиком
+  const wasDraft = useRef(false);
+  for (const s of segments) {
+    if (seen.current.has(s.id)) continue;
+    seen.current.add(s.id);
+    if (wasDraft.current) initial.current.add(s.id);
+  }
+  useEffect(() => {
+    wasDraft.current = draft.length > 0;
+  }, [draft]);
+  const timeCh = [...segments.map(segmentTime), ...draft.map((d) => formatOffset(d.start))].reduce((w, time) => Math.max(w, time.length), 4);
   return (
     <ol className="text-[15px]" aria-live={live ? 'polite' : undefined}>
       {segments.map((s, i) => {
@@ -140,12 +160,27 @@ export const TranscriptList = memo(function TranscriptList({ segments, live = fa
             first={i === 0}
             live={live}
             animate={!initial.current!.has(s.id)}
-            last={i === segments.length - 1}
+            last={i === segments.length - 1 && draft.length === 0}
             onTyped={onTyped}
           />
         );
       })}
-      {live && hearingLabel && (
+      {live &&
+        draft.map((d, i) => (
+          <li
+            key={`draft-${d.start}`}
+            aria-hidden
+            style={{ gridTemplateColumns: `${timeCh}ch 1fr` }}
+            className={cn('grid items-baseline gap-x-4', segments.length === 0 && i === 0 ? '' : 'pt-2.5')}
+          >
+            <span className="tabular select-none text-[13px] leading-7 text-muted-foreground">{formatOffset(d.start)}</span>
+            <p className="min-w-0 text-pretty leading-7 text-muted-foreground">
+              {d.text}
+              {i === draft.length - 1 && <span className="shade-caret" />}
+            </p>
+          </li>
+        ))}
+      {live && hearingLabel && draft.length === 0 && (
         <li style={{ gridTemplateColumns: `${timeCh}ch 1fr` }} className="grid items-baseline gap-x-4 pt-2.5" role="status">
           <span />
           <p className="leading-7 text-muted-foreground">

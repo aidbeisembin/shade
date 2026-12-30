@@ -6,7 +6,7 @@
 //
 // Сообщения ядра английские и не меняются (контракт событий оригинала), коды ищем в тексте.
 
-import { defaultVariant, langsOfLanguage, targetOf, variantOf, variantOfLangs, type SpeechTarget, type SpeechVariant } from '@/shade/lib/speech-variant';
+import { defaultVariant, langsOfLanguage, modelOf, targetOf, TINYASR_MODEL, TINYASR_SPEC, variantOf, variantOfLangs, type SpeechModelSpec, type SpeechTarget, type SpeechVariant } from '@/shade/lib/speech-variant';
 
 /** Начало ошибки ядра, когда нужная модель (Whisper или GigaAM) не скачана: `model-missing:<имя>`. */
 export const MODEL_MISSING_PREFIX = 'model-missing:';
@@ -92,8 +92,15 @@ export function initialVariant(
 
 /**
  * Что отдать ядру: движок, модель и язык варианта (для «Английского и других» язык из настроек;
- * полная Turbo, если выбрана она, сохраняется).
+ * полная Turbo, если выбрана она, сохраняется). Выбрана «Лёгкая»: заново распознаёт тоже она.
  */
 export function rerecTarget(variant: SpeechVariant, language: string | null | undefined, model?: string | null): SpeechTarget {
-  return targetOf(variant, language, model);
+  const target = targetOf(variant, language, model);
+  const spec = rerecSpec(variant, model);
+  return { ...target, provider: spec.provider, model: spec.model };
+}
+
+/** Модель, которая нужна окну. */
+export function rerecSpec(variant: SpeechVariant, model?: string | null): SpeechModelSpec {
+  return model === TINYASR_MODEL && variant !== 'other' ? TINYASR_SPEC : modelOf(variant, model);
 }

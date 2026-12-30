@@ -119,7 +119,7 @@ pub async fn start_retranscription<R: Runtime>(
     // Reset cancellation flag
     RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
 
-    let engine_kind = crate::audio::transcription::engine::EngineKind::from_provider(provider.as_deref().unwrap_or(""));
+    let engine_kind = crate::audio::transcription::engine::EngineKind::of(provider.as_deref().unwrap_or(""), model.as_deref());
     let result = run_retranscription(app.clone(), meeting_id.clone(), meeting_folder_path, language, model, provider).await;
 
     // Unload the engine after the batch job (success, failure, or cancellation)
@@ -199,9 +199,9 @@ async fn run_retranscription<R: Runtime>(
     let audio_path = find_audio_file(&folder_path)?;
 
     // Determine which provider to use (default to whisper)
-    let engine_kind = crate::audio::transcription::engine::EngineKind::from_provider(provider.as_deref().unwrap_or(""));
+    let engine_kind = crate::audio::transcription::engine::EngineKind::of(provider.as_deref().unwrap_or(""), model.as_deref());
     let use_parakeet = engine_kind == crate::audio::transcription::engine::EngineKind::Parakeet;
-    let use_gigaam = engine_kind == crate::audio::transcription::engine::EngineKind::Gigaam;
+    let use_whisper = engine_kind == crate::audio::transcription::engine::EngineKind::Whisper;
 
     info!(
         "Starting retranscription for meeting {} with language {:?}, model {:?}, provider {:?}",
@@ -333,16 +333,13 @@ async fn run_retranscription<R: Runtime>(
     emit_progress(&app, &meeting_id, "transcribing", 25, "Loading transcription engine...");
 
     // Initialize the appropriate engine once (not per-segment)
-    let whisper_engine = if !use_parakeet && !use_gigaam {
+    let whisper_engine = if use_whisper {
         Some(get_or_init_whisper(&app, model.as_deref()).await?)
     } else {
         None
     };
-    let gigaam_engine = if use_gigaam {
-        Some(super::common::get_or_init_gigaam_for_batch().await?)
-    } else {
-        None
-    };
+    let main_engine = super::common::main_for_batch(engine_kind).await?;
+    let english = if main_engine.is_some() { crate::tinyasr_engine::english::English::new().await } else { None };
     let parakeet_engine = if use_parakeet {
         Some(get_or_init_parakeet(&app, model.as_deref()).await?)
     } else {
@@ -408,12 +405,14 @@ async fn run_retranscription<R: Runtime>(
         }
 
         // Transcribe this segment
-        let (text, conf) = if let Some(engine) = gigaam_engine.as_ref() {
-            let text = engine
-                .transcribe_audio(segment.samples.clone())
+        let mut has_english = false;
+        let (text, conf) = if let Some(main) = main_engine.as_ref() {
+            // Английские фразы на русской модели пишет TinyASR, как и во время записи
+            let heard = crate::tinyasr_engine::english::transcribe(main, english.as_ref(), language_pref.as_deref(), segment.samples.clone(), vocabulary.clone())
                 .await
-                .map_err(|e| anyhow!("GigaAM transcription failed on segment {}: {}", i, e))?;
-            (text, 0.9f32)
+                .map_err(|e| anyhow!("{} transcription failed on segment {}: {}", main.label(), i, e))?;
+            has_english = heard.english;
+            (heard.text, 0.9f32)
         } else if use_parakeet {
             let engine = parakeet_engine.as_ref().unwrap();
             let text = engine
@@ -433,7 +432,7 @@ async fn run_retranscription<R: Runtime>(
         // Чистка (Shade): метки <unk>, язык вне языка встречи, галлюцинации, слова словаря.
         // Отброшенное в текст встречи не попадает, в журнал идёт причина без текста.
         let text = {
-            let fin = finalize_text(&text, &meeting_lang, &vocabulary, None);
+            let fin = finalize_text(&text, &meeting_lang.clone().hearing(has_english), &vocabulary, None);
             if fin.dropped {
                 dropped_by_filter += 1;
             }
