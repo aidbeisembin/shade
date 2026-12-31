@@ -58,7 +58,7 @@ function NavLink({ item, pathname }: { item: NavItem; pathname: string }) {
 
 /** «Настройки»: открываются на главной по ?view=settings (in-place-router.tsx), выбранность по параметру. */
 function SettingsNav({ pathname }: { pathname: string }) {
-  const params = useSearchParams();
+  const params = useSearchParams()!;
   return <NavLink item={SETTINGS} pathname={params.get('view') === 'settings' ? '/settings' : pathname} />;
 }
 
@@ -133,7 +133,7 @@ export function ShadeSidebar() {
 
       <div className="mt-3 flex flex-col items-center gap-3">
         {/* Пока провайдеры не прочитаны, не «Неизвестно», а скелетон знака */}
-        {privacyLoading ? <Skeleton className="size-12 rounded-full" /> : <PrivacyChip privacy={privacy} compact />}
+        {privacyLoading ? <Skeleton className="size-12 rounded-full" /> : <PrivacyChip privacy={privacy} />}
         <ThemeSwitcher />
       </div>
     </aside>

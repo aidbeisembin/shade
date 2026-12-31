@@ -48,16 +48,17 @@ pub async fn gigaam_get_available_models() -> Result<Vec<ModelInfo>, String> {
 
 /// Можно ли начинать запись при выбранной GigaAM (таблица команд интерфейса,
 /// `lib/transcription-model-readiness.ts`). Да, если GigaAM скачана, и да, если её нет, но
-/// скачан Whisper или Parakeet: запись тогда идёт на нём, о замене говорит событие
+/// скачана TinyASR (язык встреч русский или английский), Whisper или Parakeet: запись тогда идёт на нём, о замене говорит событие
 /// `transcription-engine-fallback` (audio/transcription/engine.rs). Нет: ни одной модели,
 /// интерфейс ведёт к загрузке.
 #[command]
 pub async fn gigaam_has_available_models() -> Result<bool, String> {
     let models = gigaam_get_available_models().await?;
-    let gigaam = models.iter().any(|m| matches!(m.status, ModelStatus::Available));
+    let language = crate::get_language_preference_internal();
+    let gigaam = crate::tinyasr_engine::light::can_replace(language.as_deref()).await || models.iter().any(|m| matches!(m.status, ModelStatus::Available));
     Ok(recording_possible(gigaam, || async {
         let _ = crate::whisper_engine::commands::whisper_init().await;
-        crate::whisper_engine::commands::whisper_has_available_models().await.unwrap_or(false)
+        crate::whisper_engine::commands::whisper_is_downloaded().await.unwrap_or(false)
     }, || async {
         let _ = crate::parakeet_engine::commands::parakeet_init().await;
         crate::parakeet_engine::commands::parakeet_has_available_models().await.unwrap_or(false)

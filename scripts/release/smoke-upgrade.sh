@@ -43,6 +43,9 @@ titles() { sqlite3 "$1" "SELECT group_concat(title, '|') FROM (SELECT title FROM
 lines() { sqlite3 "$1" "SELECT count(*) FROM transcripts"; }
 
 [ ! -e "$data" ] || fail "Папка данных уже есть: $data"
+# Запуски проверки не должны считаться людьми: вышедшей версии настройку не передать, поэтому адрес
+# статистики (stats.ts) на раннере никуда не ведёт
+echo "127.0.0.1 aidbeisembin.com" | sudo tee -a /etc/hosts >/dev/null
 mkdir -p "$work/old" "$data"
 curl -fsSL --retry 3 "https://github.com/$repo/releases/latest/download/Shade_aarch64.app.tar.gz" | tar -xz -C "$work/old"
 old="$work/old/Shade.app"

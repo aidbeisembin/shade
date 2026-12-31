@@ -21,7 +21,8 @@ import { DeleteMeetingDialog } from '@/shade/components/DeleteMeetingDialog';
 import { MeetingRow, PendingRow, type MeetingListItem } from '@/shade/components/MeetingRow';
 import { activeFilter, emptyHint, nothingYet } from '@/shade/lib/home-start';
 import { daysLeft, deleteForever, emptyTrash, isTrashed, loadTrash, onTrashChange, restoreMeeting, trashedMeetings, type TrashedMeeting } from '@/shade/lib/meeting-trash';
-import { cachedDetails, cachedLines, loadDetails, normalizeForSearch } from '@/shade/lib/meeting-details-cache';
+import { cachedDetails, cachedLines, loadDetails, normalizeForSearch, isSummaryReady, type MeetingDetails as RowDetails } from '@/shade/lib/meeting-details-cache';
+import { finishedSummaries, SUMMARY_WATCH_MS } from '@/shade/lib/summary-watch';
 import { findInTranscript, type TranscriptMatch } from '@/shade/lib/transcript-search';
 import { deleteMeeting, toastTrashed, openMeetingFolder, renameMeeting } from '@/shade/lib/meeting-actions';
 import { warmUpRoutes } from '@/shade/lib/open-meeting';
@@ -43,12 +44,18 @@ import { useImportDialog } from '@/contexts/ImportDialogContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useLang } from '@/shade/lib/lang';
 import { onTitleSet } from '@/shade/lib/title-service';
+import { TRANSCRIPT_REPLACED_EVENT } from '@/shade/lib/english-heard-app';
 import { ArrowClockwise, ArrowCounterClockwise, XIcon } from '@/shade/components/icons';
 
 type ListState =
   | { kind: 'loading' }
   | { kind: 'error'; error: FriendlyError }
   | { kind: 'ready'; meetings: MeetingListItem[] };
+
+/** Подробности пришли: итоги могли появиться или исчезнуть; не прочитались - прежний ответ. */
+function withDetails(m: MeetingListItem, details: RowDetails): MeetingListItem {
+  return { ...m, details, hasSummary: details.status === 'unknown' ? m.hasSummary : details.status === 'summary' };
+}
 
 function useMeetingsList(refreshKey: unknown) {
   useLang();
@@ -67,21 +74,26 @@ function useMeetingsList(refreshKey: unknown) {
       const [all] = await Promise.all([invoke<Array<{ id: string; title: string }>>('api_get_meetings'), loadTrash()]);
       // Дату и папку записи ядро отдаёт только в метаданных; число реплик берём одним
       // коротким запросом (limit 1), чтобы пустые записи не мелькнули в списке до подробностей
-      const [metas, counts] = await Promise.all([
+      // Готовы ли итоги, тоже сразу: иначе число «С итогами» растёт от нуля, пока читаются подробности
+      const [metas, counts, summaries] = await Promise.all([
+
         Promise.allSettled(all.map((m) => invoke<{ created_at?: string; folder_path?: string | null }>('api_get_meeting_metadata', { meetingId: m.id }))),
         Promise.allSettled(
           all.map((m) => invoke<{ total_count?: number }>('api_get_meeting_transcripts', { meetingId: m.id, limit: 1, offset: 0 })),
         ),
+        Promise.allSettled(all.map((m) => invoke<{ status?: string; data?: unknown } | null>('api_get_summary', { meetingId: m.id }))),
       ]);
       if (signal.cancelled) return;
       const meetings: MeetingListItem[] = all.map((m, i) => {
         const meta = metas[i];
         const count = counts[i];
+        const summary = summaries[i];
         return {
           ...m,
           created_at: meta.status === 'fulfilled' ? meta.value?.created_at : undefined,
           folder_path: meta.status === 'fulfilled' ? (meta.value?.folder_path ?? null) : null,
           transcriptCount: count.status === 'fulfilled' && typeof count.value?.total_count === 'number' ? count.value.total_count : null,
+          hasSummary: summary.status === 'fulfilled' && isSummaryReady(summary.value),
           details: cachedDetails(m.id),
         };
       });
@@ -95,7 +107,7 @@ function useMeetingsList(refreshKey: unknown) {
         list.map((m) => m.id),
         (id, details) =>
           setState((prev) =>
-            prev.kind === 'ready' ? { kind: 'ready', meetings: prev.meetings.map((x) => (x.id === id ? { ...x, details } : x)) } : prev,
+            prev.kind === 'ready' ? { kind: 'ready', meetings: prev.meetings.map((x) => (x.id === id ? withDetails(x, details) : x)) } : prev,
           ),
         signal,
       );
@@ -115,10 +127,60 @@ function useMeetingsList(refreshKey: unknown) {
     [],
   );
 
+  // Пока у встречи спиннер «Готовим итоги», спрашиваем ядро, готовы ли они, и перечитываем строку
+  const busy = state.kind === 'ready' ? state.meetings.filter((m) => m.details?.status === 'summarizing').map((m) => m.id).join('\n') : '';
+  useEffect(() => {
+    if (!busy) return;
+    const signal = { cancelled: false };
+    let timer: ReturnType<typeof setTimeout>;
+    const ask = async () => {
+      const done = await finishedSummaries(busy.split('\n'), async (meetingId) => {
+        const res = await invoke<{ status?: string } | null>('api_get_summary', { meetingId });
+        return res?.status ?? '';
+      });
+      if (signal.cancelled) return;
+      if (done.length) {
+        await loadDetails(
+          done,
+          (id, details) =>
+            setState((prev) =>
+              prev.kind === 'ready' ? { kind: 'ready', meetings: prev.meetings.map((x) => (x.id === id ? withDetails(x, details) : x)) } : prev,
+            ),
+          signal,
+        );
+      }
+      if (!signal.cancelled) timer = setTimeout(() => void ask(), SUMMARY_WATCH_MS);
+    };
+    timer = setTimeout(() => void ask(), SUMMARY_WATCH_MS);
+    return () => {
+      signal.cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [busy]);
+
   // «Вернуть» и решение после стопа меняют пометки: перечитать список
   useEffect(() => onMarksChange(() => void load()), [load]);
   // Удалили или вернули из корзины: перечитать список
   useEffect(() => onTrashChange(() => void load()), [load]);
+
+  // Текст встречи заменили (распознали заново или «Вернуть»): слова и поиск по новому тексту
+  useEffect(() => {
+    const signal = { cancelled: false };
+    const onReplaced = (e: Event) => {
+      const id = (e as CustomEvent<{ meetingId?: string }>).detail?.meetingId;
+      if (!id) return;
+      void loadDetails(
+        [id],
+        (_, details) => setState((prev) => (prev.kind === 'ready' ? { kind: 'ready', meetings: prev.meetings.map((x) => (x.id === id ? withDetails(x, details) : x)) } : prev)),
+        signal,
+      );
+    };
+    window.addEventListener(TRANSCRIPT_REPLACED_EVENT, onReplaced);
+    return () => {
+      signal.cancelled = true;
+      window.removeEventListener(TRANSCRIPT_REPLACED_EVENT, onReplaced);
+    };
+  }, []);
 
   // Разработка: заранее скомпилировать страницу встречи, иначе первый клик ждёт 5–7 с
   useEffect(() => warmUpRoutes(), []);
@@ -342,6 +404,8 @@ function TrashPanel({ items, onRestored }: { items: TrashedMeeting[]; onRestored
 }
 
 type Filter = 'all' | 'summary' | 'trash';
+/** Числа с прошлого показа списка: вернулись со страницы встречи - чипы сразу с ними, без пустого кадра. */
+let lastCounts: Partial<Record<Filter, number>> = {};
 
 /** Чипы-фильтры таблетками: выбранный Mikado (роль «выделение»), счётчик серым. */
 function FilterChips({ value, onChange, counts }: { value: Filter; onChange: (f: Filter) => void; counts: Partial<Record<Filter, number>> }) {
@@ -529,14 +593,14 @@ function HomeView({ finish, onStart, blocker, onDismissBlocker, startError, reco
     const pending = groups.main.filter((m) => !m.details).length;
     return { found, matches, pending, total: groups.main.length };
   }, [groups, query]);
-  const withSummary = (m: MeetingListItem) => m.details?.status === 'summary';
+  const withSummary = (m: MeetingListItem) => m.hasSummary === true;
   const filtered = (search ? search.found : groups.main).filter((m) => filter !== 'summary' || withSummary(m));
 
   // Без поиска список по группам дат: сегодня, вчера, на этой неделе, раньше
   const dated = useMemo(() => {
     const order: DateGroup[] = ['today', 'yesterday', 'week', 'earlier'];
     const time = (m: MeetingListItem) => (m.created_at ? new Date(m.created_at).getTime() || 0 : 0);
-    const sorted = [...groups.main].filter((m) => filter !== 'summary' || m.details?.status === 'summary').sort((a, b) => time(b) - time(a));
+    const sorted = [...groups.main].filter((m) => filter !== 'summary' || m.hasSummary).sort((a, b) => time(b) - time(a));
     return order
       .map((g) => ({ group: g, items: sorted.filter((m) => dateGroup(m.created_at) === g) }))
       .filter((x) => x.items.length > 0);
@@ -556,10 +620,13 @@ function HomeView({ finish, onStart, blocker, onDismissBlocker, startError, reco
     state.kind === 'ready'
       ? {
           all: groups.main.length,
-          summary: groups.main.filter((m) => m.details?.status === 'summary').length,
+          summary: groups.main.filter((m) => m.hasSummary).length,
           trash: trashed.length,
         }
-      : {};
+      : lastCounts;
+  useEffect(() => {
+    if (state.kind === 'ready') lastCounts = counts;
+  });
 
   // Шапка в плитке списка (как в Я.Музыке): заголовок 36/40 с подписью, справа поиск и импорт круглыми
   // кнопками, ниже чипы-фильтры. Поле поиска выезжает влево, лупа становится крестиком, чипы на месте;
@@ -784,7 +851,7 @@ function HomeView({ finish, onStart, blocker, onDismissBlocker, startError, reco
 
 function HomeContent() {
   const rec = useRecordingControls();
-  const params = useSearchParams();
+  const params = useSearchParams()!;
   // Встреча открывается здесь же, по ?id= (open-meeting.ts, in-place-router.tsx)
   const meetingId = params.get('id');
   // Во время записи главная показывает транскрипт; «Назад» переключает на список, запись идёт дальше.

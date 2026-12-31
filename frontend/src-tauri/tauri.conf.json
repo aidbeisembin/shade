@@ -105,6 +105,16 @@
                             ]
                         }
                     ]
+                },
+                {
+                    "identifier": "call",
+                    "description": "Call offer window: events only, no files and no other windows",
+                    "windows": [
+                        "call"
+                    ],
+                    "permissions": [
+                        "core:event:default"
+                    ]
                 }
             ]
         }

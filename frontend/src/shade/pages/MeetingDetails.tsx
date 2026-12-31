@@ -477,7 +477,7 @@ function InTrash({ id, title }: { id: string; title: string }) {
 
 function MeetingDetailsContent() {
   useLang();
-  const params = useSearchParams();
+  const params = useSearchParams()!;
   const meetingId = params.get('id');
   const router = useRouter();
   const m = useMeeting(meetingId);

@@ -311,7 +311,7 @@ describe('Настройки: подпись не длиннее двух стр
   const ROW = [
     'interfaceLanguageHint', 'langOptRuHint', 'langCapEn', 'langOptRuEnHint', 'langCapOther', 'notificationsHint', 'notificationsNoPermission',
     'micRowHint', 'systemAudioRowHint', 'devicesLoadFailed', 'autoSaveOffHint', 'settingsDevicesLocked',
-    'speechWordsHint', 'modelNowName',
+    'speechWordsHint', 'modelForLang',
     'summaryHintBuiltin', 'summaryHintOllama', 'summaryHintOllamaRemote', 'summaryHintCloud', 'summaryHintServer', 'summaryHintPending', 'summaryHintUnset',
     'summaryKeyHint', 'summaryOllamaHint', 'summaryOllamaMissing', 'summaryServerHint', 'summaryServerKeyHint', 'summaryLangHint',
     'feedbackRowHint', 'feedbackAskHint', 'statsHint', 'licensesHint',

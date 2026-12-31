@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { classifyFailure, initialVariant, isBusy, missingModelName, nextPhase, rerecTarget, type RerecPhase } from './rerecognize';
+import { classifyFailure, initialVariant, isBusy, missingModelName, nextPhase, rerecSpec, rerecTarget, type RerecPhase } from './rerecognize';
 
 describe('«Распознать заново»: отказы и их слова', () => {
   it('модель Whisper или GigaAM не скачана: понятная фаза и имя модели', () => {
@@ -77,5 +77,18 @@ describe('«Распознать заново»: вариант языка', () 
   it('полная Turbo в настройках: распознаёт ею же, q5_0 не нужна', () => {
     expect(initialVariant('localWhisper', 'large-v3-turbo', 'auto')).toBe('other');
     expect(rerecTarget('ru-terms', 'auto', 'large-v3-turbo')).toEqual({ provider: 'localWhisper', model: 'large-v3-turbo', language: 'ru' });
+  });
+});
+
+describe('«Распознать заново» на «Лёгкой»', () => {
+  it('выбрана TinyASR: заново распознаёт она, язык из окна', () => {
+    for (const [variant, language] of [['ru', 'ru'], ['en', 'en'], ['ru-en', 'ru-en']] as const) {
+      expect(rerecTarget(variant, 'ru', 'tinyasr-en-ru-uk')).toEqual({ provider: 'gigaam', model: 'tinyasr-en-ru-uk', language });
+      expect(rerecSpec(variant, 'tinyasr-en-ru-uk').engine).toBe('tinyasr');
+    }
+  });
+  it('другой язык и другие модели как раньше', () => {
+    expect(rerecTarget('other', 'de', 'tinyasr-en-ru-uk').provider).toBe('localWhisper');
+    expect(rerecTarget('ru', 'ru', 'large-v3-turbo-q5_0').model).toBe('gigaam-v3-e2e-rnnt');
   });
 });
