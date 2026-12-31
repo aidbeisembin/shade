@@ -335,6 +335,9 @@ describe('Настройки: подпись не длиннее двух стр
   };
   test('подпись строки: до 150 знаков', () => check(ROW, 150));
   test('описание в строке списка: до 120 знаков', () => check(LIST, 120));
+  // Карточка у трети окна 1000 px: длиннее 32 знаков станет двумя строками, и низ карточек уйдёт за край окна
+  test('описание и статус на карточке модели в одну строку', () =>
+    check(['modelGigaamFor', 'modelTurboFor', 'modelTinyasrFor', 'modelGigaamSwitches', 'cardDownloading', 'cardFailed', 'cardMissing', 'rerecDownloadFailed'], 32));
   test('метка у модели одним словом', () => {
     for (const d of [ruD, enD]) expect((d.modelBadge as string).trim().split(/\s+/)).toHaveLength(1);
   });
