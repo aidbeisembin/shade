@@ -24,7 +24,7 @@ import { shadeToast } from '@/shade/lib/toasts';
 import { t, type StringKey } from '@/shade/strings';
 import { useConfig, type NotificationSettings } from '@/contexts/ConfigContext';
 import { LANGS, setLang, useLang, type Lang } from '@/shade/lib/lang';
-import { MEETING_LANGUAGE_ID, MeetingLanguage, ModelChoice } from '@/shade/components/SpeechChoice';
+import { MEETING_LANGUAGE_ID, MeetingLanguage, MeetingLanguageNote, ModelChoice } from '@/shade/components/SpeechChoice';
 import { Row, Section, Segmented } from '@/shade/components/settings/kit';
 import { RecordingTab } from '@/shade/components/settings/RecordingTab';
 import { SummaryTab } from '@/shade/components/settings/SummaryTab';
@@ -170,8 +170,8 @@ function SpeechTab({ onChangeLanguage }: { onChangeLanguage: () => void }) {
   useLang();
   return (
     <>
-      <Section title={t('modelSection')}>
-        <ModelChoice onChangeLanguage={onChangeLanguage} />
+      <Section title={t('modelSection')} aside={<MeetingLanguageNote onChange={onChangeLanguage} />}>
+        <ModelChoice />
       </Section>
       <Section title={t('speechWordsTitle')}>
         <SpeechWords />

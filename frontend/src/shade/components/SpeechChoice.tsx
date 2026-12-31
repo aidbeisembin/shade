@@ -563,14 +563,18 @@ function ModelOption({
   }, [spec]);
   const [confirming, setConfirming] = useState(false);
   const name = MODEL_NAME[id];
-  const side = modelSide({ selected, checked, ready: state.ready, active, percent: state.percent, canDelete, mb: useDownloadMb(id, spec, language) });
+  // Фоновая загрузка сорвалась: не «Скачивается 0 %», а размер, нажатие спросит заново
+  const mb = useDownloadMb(id, spec, language);
+  const side = modelSide({ selected, checked, ready: state.ready, active: active && !state.failed, percent: state.percent, canDelete, mb });
 
   // Ход загрузки выбранной встаёт на место описания, а кнопка справа внизу: высота не меняется
   // На карточке про модель говорят числа, в описании одна строка или предупреждение о языке
   const own = t(ABOUT[id]);
   const about = t(aboutOf(id, language, selected));
-  const downloading = (p: number) => tf('variantDownloading', { p });
-  const failed = waiting ? t('variantFailed') : t('rerecDownloadFailed');
+  // На карточке статус в одну строку, проценты внизу: карточки целиком в окне и при загрузке, и при сбое
+  const downloading = (p: number) => (card ? t('cardDownloading') : tf('variantDownloading', { p }));
+  const failed = waiting ? t(card ? 'cardFailed' : 'variantFailed') : t('rerecDownloadFailed');
+  let loading = side.kind === 'progress' ? side.percent : undefined;
   let status: string | null = null;
   let action: ReactNode = null;
   if (selected && !state.ready) {
@@ -582,10 +586,12 @@ function ModelOption({
           {t('retry')}
         </Button>
       );
-    } else if (waiting || active) status = downloading(Math.round(state.percent));
-    else if (checked) {
+    } else if (waiting || active) {
+      loading = Math.round(state.percent);
+      status = downloading(loading);
+    } else if (checked) {
       // Записана, а модели нет (удалили, повреждена): запись идёт на запасной
-      status = t('variantMissing');
+      status = t(card ? 'cardMissing' : 'variantMissing');
       action = (
         <Button variant="outline" size="sm" className={cn(card && 'ml-3 h-7 px-3 text-[13px]')} onClick={() => onDownload(spec)}>
           {t('modelDownload')}
@@ -593,7 +599,6 @@ function ModelOption({
       );
     }
   }
-  // Карточка держит место под текст, который бывает при этом языке; ход загрузки длиннее, но виден редко
   const variants = card ? [about, own] : [about, own, downloading(100), failed, t('variantMissing'), ...(id === 'gigaam' ? [t('modelGigaamSwitches')] : [])];
 
   const view = {
@@ -614,10 +619,10 @@ function ModelOption({
           figures={cardFigures(id, language, recommended)}
           sharesTitle={t('modelRight')}
           foot={{
-            label: t(side.kind === 'progress' && !action ? 'modelLoading' : 'modelSizeLabel'),
+            label: t(loading !== undefined ? 'modelLoading' : 'modelSizeLabel'),
             // У нескачанной размер уже внутри SideView, при загрузке его место занимают проценты
-            value: side.kind === 'size' || side.kind === 'progress' ? sideView : <>{modelSize(spec.mb)}{sideView}</>,
-            progress: side.kind === 'progress' ? side.percent : undefined,
+            value: loading !== undefined ? tf('modelPercent', { p: loading }) : side.kind === 'size' ? sideView : <>{modelSize(state.ready ? spec.mb : mb)}{sideView}</>,
+            progress: loading,
           }}
         />
       ) : (
@@ -628,12 +633,27 @@ function ModelOption({
   );
 }
 
+/** «Язык встреч: Русский · Сменить» справа от заголовка раздела: карточкам нужна высота (владелец 31.12.2026). */
+export function MeetingLanguageNote({ onChange }: { onChange: () => void }) {
+  useLang();
+  const { shown } = useSpeechChoice();
+  return (
+    <p className="text-sm leading-5 text-muted-foreground">
+      {tf('modelForLang', { lang: languageName(shown.language ?? 'auto') })}
+      {' · '}
+      <button type="button" className={SHADE_LINK} onClick={onChange}>
+        {t('modelChangeLang')}
+      </button>
+    </p>
+  );
+}
+
 /**
- * Модель распознавания: язык встреч строкой, под ним главные модели карточками, та, что распознаёт,
+ * Модель распознавания: строка совета, под ней главные модели карточками, та, что распознаёт,
  * выделена; остальные строками в свёрнутом «Другие модели». Нажали - выбрали, ничего не закрыто
  * (владелец 28.12.2026: переключатель «Выбирать модель автоматически» убран).
  */
-export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void }) {
+export function ModelChoice() {
   const ui = useLang();
   const { isRecording } = useRecordingControls();
   const { current, shown, pending, manual, deps } = useSpeechChoice();
@@ -676,13 +696,6 @@ export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void
 
   return (
     <>
-      <p className="mb-3 text-sm leading-5 text-muted-foreground">
-        {tf('modelForLang', { lang: languageName(language) })}
-        {' · '}
-        <button type="button" className={SHADE_LINK} onClick={onChangeLanguage}>
-          {t('modelChangeLang')}
-        </button>
-      </p>
       <p className="mb-3 text-pretty text-[15px] leading-6">{typo(t(BEST[bestReason(language, recommended)]))}</p>
       <div role="radiogroup" aria-label={t('modelSection')}>
         {selected === null && (

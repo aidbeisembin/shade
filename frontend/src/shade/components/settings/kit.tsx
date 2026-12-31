@@ -39,10 +39,15 @@ export const SIDE_TEXT = 'text-sm';
 const text = (v: ReactNode) => (typeof v === 'string' ? typo(v) : v);
 
 /** Раздел: заголовок и строки под ним. */
-export function Section({ title, children, className }: { title?: string; children: ReactNode; className?: string }) {
+export function Section({ title, aside, children, className }: { title?: string; /** Справа в строке заголовка: своя строка не занимает высоту окна. */ aside?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <section className={className} aria-label={title}>
-      {title && <h2 className="text-[22px] font-bold leading-7 tracking-tight">{typo(title)}</h2>}
+      {title && (
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+          <h2 className="text-[22px] font-bold leading-7 tracking-tight">{typo(title)}</h2>
+          {aside}
+        </div>
+      )}
       <div className={cn('flex flex-col', title && 'mt-2')}>{children}</div>
     </section>
   );
@@ -312,7 +317,7 @@ function FigureTile({ label, value, share, best }: { label: string; value: strin
       {/* Число выше подписи на экране, а для диктора после неё */}
       <dd className={cn('order-first flex h-8 items-center whitespace-nowrap font-semibold tabular-nums', share === null ? 'text-[15px]' : 'text-[28px] tracking-[-0.02em]')}>{value}</dd>
       {/* Шкала одна у всех карточек, от 0 до 100 %: длину сравнивают и внутри карточки, и между ними */}
-      <dd aria-hidden className="mt-auto pt-2.5">
+      <dd aria-hidden className="mt-auto pt-2">
         <span className="block h-1.5 overflow-hidden rounded-full bg-foreground/[0.12]">
           <span className={cn('block h-full rounded-full', best ? 'bg-[hsl(var(--primary-edge))]' : 'bg-foreground/40')} style={{ width: `${share ?? 0}%` }} />
         </span>
@@ -384,18 +389,21 @@ export function ChoiceCard({
           <IconPlate checked={checked}>{icon}</IconPlate>
           {badge && <Badge>{badge}</Badge>}
         </span>
-        <span className="mt-3 block truncate text-[17px] font-semibold leading-6">{title}</span>
-        {by && <span className="block truncate text-[13px] leading-[18px] text-muted-foreground">{by}</span>}
+        {/* Чья модель в одной строке с названием: три карточки целиком входят в окно по высоте */}
+        <span className="mt-2 flex min-w-0 items-baseline gap-2 leading-6">
+          <span className="truncate text-[17px] font-semibold">{title}</span>
+          {by && <span className="shrink-0 text-[13px] text-muted-foreground">{by}</span>}
+        </span>
       </div>
       {about && (
-        <p id={`${id}-about`} className="pointer-events-none mt-3 text-pretty text-[15px] leading-5">
+        <p id={`${id}-about`} className="pointer-events-none mt-2 text-pretty text-[15px] leading-5">
           {text(about)}
         </p>
       )}
-      <div className="pointer-events-none mt-auto pt-4 text-sm leading-5">
+      <div className="pointer-events-none mt-auto pt-3 text-sm leading-5">
         {figures.length > 0 && (
-          <div id={`${id}-figures`} className="mb-3">
-            {shares.length > 0 && sharesTitle && <p className="mb-2 text-muted-foreground">{sharesTitle}</p>}
+          <div id={`${id}-figures`} className="mb-2.5">
+            {shares.length > 0 && sharesTitle && <p className="mb-1.5 text-muted-foreground">{sharesTitle}</p>}
             <dl>
             <div className={cn('grid gap-2', shares.length > 1 && 'grid-cols-2')}>
               {shares.map((f) => (
@@ -405,7 +413,7 @@ export function ChoiceCard({
             {figures.map(
               (f) =>
                 f.kind === 'minutes' && (
-                  <div key={f.label} className="mt-3 flex items-center justify-between gap-3">
+                  <div key={f.label} className="mt-2.5 flex items-center justify-between gap-3">
                     <dt className="flex min-w-0 items-center gap-2 text-muted-foreground">
                       <HourDial minutes={f.minutes} />
                       {f.label}
@@ -420,7 +428,7 @@ export function ChoiceCard({
         <span aria-hidden className="block h-0.5 overflow-hidden rounded-full bg-foreground/[0.08]">
           {foot.progress !== undefined && <span className="block h-full rounded-full bg-[hsl(var(--primary-edge))]" style={{ width: `${foot.progress}%` }} />}
         </span>
-        <div className="mt-3 flex h-5 items-center justify-between gap-3">
+        <div className="mt-2.5 flex h-5 items-center justify-between gap-3">
           <span className="text-muted-foreground">{foot.label}</span>
           <span className="pointer-events-auto relative flex shrink-0 items-center font-medium tabular-nums">{foot.value}</span>
         </div>
