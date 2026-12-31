@@ -266,7 +266,7 @@ pub async fn start_import<R: Runtime>(
     // Reset cancellation flag
     IMPORT_CANCELLED.store(false, Ordering::SeqCst);
 
-    let engine_kind = crate::audio::transcription::engine::EngineKind::from_provider(provider.as_deref().unwrap_or(""));
+    let engine_kind = crate::audio::transcription::engine::EngineKind::of(provider.as_deref().unwrap_or(""), model.as_deref());
     let result = run_import(
         app.clone(),
         source_path,
@@ -330,9 +330,9 @@ async fn run_import<R: Runtime>(
     );
 
     // Determine which provider to use (default to whisper)
-    let engine_kind = crate::audio::transcription::engine::EngineKind::from_provider(provider.as_deref().unwrap_or(""));
+    let engine_kind = crate::audio::transcription::engine::EngineKind::of(provider.as_deref().unwrap_or(""), model.as_deref());
     let use_parakeet = engine_kind == crate::audio::transcription::engine::EngineKind::Parakeet;
-    let use_gigaam = engine_kind == crate::audio::transcription::engine::EngineKind::Gigaam;
+    let use_whisper = engine_kind == crate::audio::transcription::engine::EngineKind::Whisper;
 
     emit_progress(&app, "copying", 5, "Creating meeting folder...");
 
@@ -511,7 +511,7 @@ async fn run_import<R: Runtime>(
     emit_progress(&app, "transcribing", 30, "Loading transcription engine...");
 
     // Initialize the appropriate engine
-    let whisper_engine = if !use_parakeet && !use_gigaam && total_segments > 0 {
+    let whisper_engine = if use_whisper && total_segments > 0 {
         Some(get_or_init_whisper(&app, model.as_deref()).await?)
     } else {
         None
@@ -521,11 +521,8 @@ async fn run_import<R: Runtime>(
     } else {
         None
     };
-    let gigaam_engine = if use_gigaam && total_segments > 0 {
-        Some(super::common::get_or_init_gigaam_for_batch().await?)
-    } else {
-        None
-    };
+    let main_engine = if total_segments > 0 { super::common::main_for_batch(engine_kind).await? } else { None };
+    let english = if main_engine.is_some() { crate::tinyasr_engine::english::English::new().await } else { None };
 
     // Split very long segments at silence boundaries for better transcription quality.
     // Hard cuts at arbitrary sample positions lose words at boundaries. Instead, scan
@@ -587,12 +584,14 @@ async fn run_import<R: Runtime>(
         }
 
         // Transcribe
-        let (text, conf) = if let Some(engine) = gigaam_engine.as_ref() {
-            let text = engine
-                .transcribe_audio(segment.samples.clone())
+        let mut has_english = false;
+        let (text, conf) = if let Some(main) = main_engine.as_ref() {
+            // Английские фразы на русской модели пишет TinyASR, как и во время записи
+            let heard = crate::tinyasr_engine::english::transcribe(main, english.as_ref(), language.as_deref(), segment.samples.clone(), crate::get_vocabulary_setting_now())
                 .await
-                .map_err(|e| anyhow!("GigaAM transcription failed on segment {}: {}", i, e))?;
-            (text, 0.9f32)
+                .map_err(|e| anyhow!("{} transcription failed on segment {}: {}", main.label(), i, e))?;
+            has_english = heard.english;
+            (heard.text, 0.9f32)
         } else if use_parakeet {
             let engine = parakeet_engine.as_ref().unwrap();
             let text = engine
@@ -610,7 +609,7 @@ async fn run_import<R: Runtime>(
         };
 
         // Чистка (Shade): метки <unk>, язык вне языка встречи, галлюцинации
-        let text = crate::audio::transcript_quality::finalize_batch(&text, language.as_deref(), None).text;
+        let text = crate::audio::transcript_quality::finalize_batch(&text, language.as_deref(), None, has_english).text;
         let trimmed = text.trim();
         if !trimmed.is_empty() {
             debug!(

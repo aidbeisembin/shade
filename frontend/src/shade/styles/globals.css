@@ -144,7 +144,9 @@
     --background: 0 0% 0%;
     --foreground: 0 0% 100%;
 
-    --card: 0 0% 7%;
+    /* #121212 ровно (18 из 255), а не 7 % (17,85): иначе полупрозрачный тон плитки поверх плитки
+       округляется то в 17, то в 18, и на пустом месте видны полосы */
+    --card: 0 0% 7.0588%;
     --card-foreground: 0 0% 100%;
     --popover: 0 0% 13%;
     --popover-foreground: 0 0% 100%;
@@ -496,9 +498,9 @@ body {
 }
 
 /* Фокус (клавиатура, кнопка исправления в сообщении об ошибке) докручивает элемент выше кнопки
-   записи и растворения над ней, а не под них: 184 px растворения и 8 px воздуха */
+   записи и затемнения, а не под них: выше 164 px от низа затемнения нет */
 :root:not([data-dock-off]) main[data-layout] .shade-scroll-under-head:not([data-fits]) {
-  scroll-padding-bottom: 192px;
+  scroll-padding-bottom: 164px;
 }
 
 /* Плитка (главная, настройки): полоса живёт в правом поле, до контента те же 20 px, что слева */
@@ -564,8 +566,8 @@ main[data-layout='tile'] .shade-sticky-head {
 /* Запас под капсулу записи (Page layout="bento"): полный, только если контент до неё
    доходит; иначе обычный отступ плитки, и прокрутки нет (data-fits ставит Page) */
 .shade-scroll {
-  /* 188 px: на 4 px больше растворения над кнопкой (.shade-edge-fade-bottom, 184 px), иначе в самом
-     низу прокрутки последняя строка оставалась полупрозрачной */
+  /* 188 px: последняя строка встаёт над кнопкой (132 px) с запасом 56. Затемнение (156 px)
+     до неё не доходит, а в самом низу прокрутки его нет (data-end) */
   --dock-pad: calc(var(--dock-space) + 36px);
 }
 
@@ -1080,13 +1082,19 @@ html body[data-scroll-locked] {
 
 :root {
   --live-alpha: 0.55;
+  /* Кромка капсулы: в светлой теме тёмная, в тёмной белая */
+  --live-edge: 0 0% 0%;
+}
+
+.dark {
+  --live-edge: 0 0% 100%;
 }
 
 .shade-glass-live {
   --glass-alpha: var(--live-alpha);
+  /* Кромка одна, волосяная (::before): второе кольцо снаружи и белая линия сверху складывались с ней в
+     толстую контрастную обводку (владелец 28.12.2026) */
   box-shadow:
-    inset 0 1px 0 0 hsl(0 0% 100% / var(--glass-rim)),
-    0 0 0 1px hsl(var(--glass-edge)),
     inset 0 10px 14px -12px hsl(0 0% 100% / var(--glass-rim)),
     inset 0 -12px 16px -12px hsl(0 0% 0% / 0.1),
     0 12px 32px -12px hsl(var(--glass-shadow));
@@ -1095,14 +1103,10 @@ html body[data-scroll-locked] {
 
 .shade-glass-live::before {
   --glint: 140deg;
-  padding: 1.5px;
+  padding: 1px;
   opacity: 1;
-  background: linear-gradient(var(--glint), hsl(0 0% 100%), hsl(0 0% 100% / 0.12) 34%, hsl(0 0% 100% / 0.12) 66%, hsl(0 0% 100% / 0.75));
+  background: linear-gradient(var(--glint), hsl(var(--live-edge) / 0.2), hsl(var(--live-edge) / 0.09) 34%, hsl(var(--live-edge) / 0.09) 66%, hsl(var(--live-edge) / 0.15));
   transition: --glint 0.5s ease;
-}
-
-.dark .shade-glass-live::before {
-  opacity: 0.45;
 }
 
 .shade-glass-live:hover::before {
@@ -1268,29 +1272,91 @@ main[data-layout='bento'] .shade-hero .hover\:bg-muted:hover {
   background-color: hsl(var(--foreground) / var(--glass-btn));
 }
 
-/* Низ под кнопкой записи: контент растворяется в тон поверхности. Сплошной тон начинается у
-   верха кнопки (28 + 104 = 132 px от низа, с запасом 8), переход 44 px над ней: ни одна строка не проходит
-   за кнопкой наполовину видимой (до 23.12.2026 у верха кнопки было 13 % тона, строки и
-   «Подробности» ошибки оказывались под ней). Без размытия: под сплошным тоном оно не видно, а
-   считается каждый кадр прокрутки. Лежит поверх области прокрутки в main. Только когда контент
-   длиннее экрана: при data-fits запаса нет и прятать нечего; без кнопки и капсулы (data-dock-off)
-   тоже нет. */
+/* Низ под кнопкой записи: плавное затемнение в тон поверхности, без размытия (владелец 28.12.2026:
+   размытые буквы читались грязью, а зона в 260 px съедала треть списка). Начинается чуть выше кнопки
+   (её верх в 132 px от низа), сплошной тон только у самого края: строки над кнопкой чёткие, по бокам
+   от неё гаснут.
+   На пустом фоне цвет меняться не должен, иначе видны горизонтальные полосы (владелец 28.12.2026):
+   округление давало то 17, то 18 из 255 через строку. Поэтому тон плитки целый (--card), а
+   затемнение сложено из 18 сплошных полос, по числу уровней тона: на каждой смешение даёт ровно тон
+   плитки. Обычный градиент не годится: движок подмешивает в него шум. На буквах ступень не видна. Сменится тон тёмной плитки - пересчитать (edge-fade.test.ts).
+   Лежит поверх области прокрутки в main. Только когда контент длиннее экрана (не data-fits) и есть
+   кнопка или капсула (не data-dock-off). Прокрутили до конца (data-end): уходит, последняя строка
+   чёткая. */
 .shade-edge-fade-bottom {
   position: absolute;
   z-index: 19;
   left: 0;
   right: 0;
   bottom: 0;
-  height: 184px;
+  height: 156px;
   pointer-events: none;
-  background: linear-gradient(hsl(var(--head-surface) / 0), hsl(var(--head-surface) / 0.78) 24px, hsl(var(--head-surface)) 44px);
+  transition: opacity 0.25s ease;
+}
+
+.shade-edge-fade-bottom::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(hsl(var(--head-surface) / 0.0549) 0 0) 0 16px / 100% 12px,
+    linear-gradient(hsl(var(--head-surface) / 0.1098) 0 0) 0 28px / 100% 9px,
+    linear-gradient(hsl(var(--head-surface) / 0.1647) 0 0) 0 37px / 100% 7px,
+    linear-gradient(hsl(var(--head-surface) / 0.2235) 0 0) 0 44px / 100% 7px,
+    linear-gradient(hsl(var(--head-surface) / 0.2784) 0 0) 0 51px / 100% 6px,
+    linear-gradient(hsl(var(--head-surface) / 0.3333) 0 0) 0 57px / 100% 6px,
+    linear-gradient(hsl(var(--head-surface) / 0.3882) 0 0) 0 63px / 100% 6px,
+    linear-gradient(hsl(var(--head-surface) / 0.4431) 0 0) 0 69px / 100% 6px,
+    linear-gradient(hsl(var(--head-surface) / 0.5020) 0 0) 0 75px / 100% 6px,
+    linear-gradient(hsl(var(--head-surface) / 0.5569) 0 0) 0 81px / 100% 6px,
+    linear-gradient(hsl(var(--head-surface) / 0.6118) 0 0) 0 87px / 100% 6px,
+    linear-gradient(hsl(var(--head-surface) / 0.6667) 0 0) 0 93px / 100% 6px,
+    linear-gradient(hsl(var(--head-surface) / 0.7216) 0 0) 0 99px / 100% 6px,
+    linear-gradient(hsl(var(--head-surface) / 0.7765) 0 0) 0 105px / 100% 7px,
+    linear-gradient(hsl(var(--head-surface) / 0.8314) 0 0) 0 112px / 100% 7px,
+    linear-gradient(hsl(var(--head-surface) / 0.8902) 0 0) 0 119px / 100% 9px,
+    linear-gradient(hsl(var(--head-surface) / 0.9451) 0 0) 0 128px / 100% 12px,
+    linear-gradient(hsl(var(--head-surface)) 0 0) 0 140px / 100% 16px;
+  background-repeat: no-repeat;
+}
+
+main:not(:has(.shade-glow)):has(.shade-scroll[data-end]) > .shade-edge-fade-bottom {
+  opacity: 0;
+}
+
+/* Нижние углы страницы встречи и записи: плитка длиннее окна, её низ режет обёртка, а она шире плитки
+   на полосу прокрутки, и поверх лежит размытие. Углы оставались прямыми (владелец 28.12.2026).
+   Закрывают их две накладки тоном окна с вырезом по радиусу каркаса. Маска на саму область прокрутки
+   не годится: отрезает размытию шапки всё, что под ней. */
+main[data-layout='bento']::before,
+main[data-layout='bento']::after {
+  content: '';
+  position: absolute;
+  z-index: 20;
+  bottom: 0;
+  width: var(--frame-radius);
+  height: var(--frame-radius);
+  pointer-events: none;
+}
+
+main[data-layout='bento']::before {
+  left: 0;
+  background: radial-gradient(circle at 100% 0, transparent calc(var(--frame-radius) - 0.5px), hsl(var(--background)) calc(var(--frame-radius) + 0.5px));
+}
+
+main[data-layout='bento']::after {
+  right: 0;
+  background: radial-gradient(circle at 0 0, transparent calc(var(--frame-radius) - 0.5px), hsl(var(--background)) calc(var(--frame-radius) + 0.5px));
 }
 
 /* Со свечением голоса (VoiceGlow) низ только размывается, без тона поверхности:
    тон на 72 % гасил бы свечение у капсулы, когда транскрипт длиннее экрана */
+main:has(.shade-glow) > .shade-edge-fade-bottom::after {
+  display: none;
+}
+
 main:has(.shade-glow) > .shade-edge-fade-bottom {
   height: var(--dock-space);
-  background: none;
   -webkit-backdrop-filter: blur(24px) saturate(160%);
   backdrop-filter: blur(24px) saturate(160%);
   -webkit-mask: linear-gradient(transparent, #000);
@@ -1326,6 +1392,26 @@ main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
 .dark .shade-glass-pop {
   --glass-tint: 0 0% 13%;
   --glass-alpha: 1;
+  /* Подложка окна того же тона, что --muted: плитки, поля и дорожки внутри сливались с ней (окно
+     импорта, владелец 28.12.2026). Внутри всплывающего вложенное на ступень светлее */
+  --muted: 0 0% 19%;
+  --secondary: 0 0% 19%;
+  --input: 0 0% 25%;
+}
+
+/* Место для файла: пунктир говорит, что сюда можно и перетащить */
+.shade-drop {
+  border: 1.5px dashed hsl(var(--foreground) / 0.2);
+  background: hsl(var(--muted));
+}
+
+.shade-drop:hover:not(:disabled) {
+  background: hsl(var(--input));
+}
+
+.shade-drop[data-over] {
+  border-color: hsl(var(--primary-edge));
+  background: hsl(var(--primary) / 0.12);
 }
 
 @keyframes shade-blur-in {

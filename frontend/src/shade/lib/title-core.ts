@@ -5,14 +5,16 @@
 // src-tauri/src/summary/title.rs. Здесь связка: createTitler(deps) с подставляемыми
 // зависимостями (тесты title-core.test.ts идут на подставных), titler на настоящих.
 //
-// Название приходит только вместе с готовыми итогами (задача 10.12.2026): итогов нет - дата.
+// Название приходит после записи, если модель итогов локальная (владелец 29.12.2026), иначе вместе
+// с готовыми итогами (задача 10.12.2026).
 // Режимы запуска (mode):
 // - after-summary: человек нажал «Подвести итоги» (или «Обновить итоги»), текст уже уходит этому
 //   провайдеру, название создаётся, когда итоги готовы (watchSummary). Тот же провайдер, облако тоже.
 // - backfill: один проход по старым встречам с названием-датой и готовыми итогами
 //   (title-backfill.ts). Только локальная модель (privacy.ts: builtin-ai, Ollama на этом
 //   компьютере): человек ничего не нажимал, облаку ничего не уходит.
-// Прежний режим auto (сама после «Остановить», локальной моделью) убран той же задачей.
+// - after-recording: запись остановлена (или добор при запуске, title-recent.ts): название по одной
+//   расшифровке. Только локальная модель: человек ничего не нажимал.
 // Любая неудача: название остаётся прежним (датой), без уведомлений, причина в журнале.
 
 import {
@@ -25,11 +27,12 @@ import {
   type TitleCheck,
   type TitleLang,
 } from './meeting-title';
+import { countWords } from './speech';
 
 /** Где обрабатывается модель итогов: как в privacy.ts. */
 export type PrivacyLevel = 'local' | 'cloud' | 'unknown';
 
-export type TitleMode = 'after-summary' | 'backfill';
+export type TitleMode = 'after-summary' | 'after-recording' | 'backfill';
 
 export type SkipReason =
   | 'no-model'
@@ -37,6 +40,7 @@ export type SkipReason =
   | 'manual'
   | 'not-default'
   | 'no-summary'
+  | 'little-text'
   | 'bad-answer'
   | 'error'
   | 'missing'
@@ -130,7 +134,8 @@ export function createTitler(deps: TitleDeps) {
 
       const meeting = await deps.load(id).catch(() => null);
       if (!meeting) return skip(id, 'missing');
-      const why = ineligibleReason({ title: meeting.title, summary: meeting.summary });
+      const words = opts.mode === 'after-recording' ? countWords(meeting.texts.join(' ')) : undefined;
+      const why = ineligibleReason({ title: meeting.title, summary: meeting.summary, words });
       if (why) return skip(id, why);
 
       // Язык названия - язык итогов (по ним человек и ищет встречу); итоги без букв: язык разговора

@@ -16,7 +16,7 @@ const POST_SPEECH_PAD_MS: usize = 400;
 const RESAMPLE_CHUNK: usize = 1024;
 
 /// Streaming downsampler from the capture rate to `VAD_SAMPLE_RATE` (live path, pipeline.rs
-/// sends 48 kHz). Its state runs across calls, so the 600 ms mixing windows join without
+/// sends 48 kHz). Its state runs across calls, so the mixing windows (`MIX_WINDOW_MS`) join without
 /// seams, and its own delay is dropped from the start, so every timestamp stays where the
 /// audio is. The earlier per-call resampler (moving average + linear interpolation) let the
 /// band above 8 kHz fold back into speech: on the owner's 36-minute recording Silero found
@@ -114,6 +114,9 @@ const LIVE_QUIET_RATIO: f32 = 0.6;
 /// holds less speech than this, it is only the tail silence and the post-speech pad, and is
 /// dropped instead of being sent to the model (Whisper invents text on silence).
 const LIVE_MIN_TAIL_SPEECH_MS: usize = 90;
+
+/// A piece of speech longer than this (62.5 s) is written to the log, once per piece.
+const LONG_PIECE_SAMPLES: usize = 1_000_000;
 
 /// Limits on live pieces of continuous speech. `DEFAULT` is what the app uses; the other
 /// values exist for tests and the measurement in `vad_bench.rs`.
@@ -236,11 +239,18 @@ pub struct ContinuousVadProcessor {
     piece_start_ms: usize,
     cut_in_utterance: bool,
     piece_frames: VecDeque<FrameLevel>,
+    /// The open piece is already in the log as a long one
+    long_piece_logged: bool,
+    /// Long pieces so far
+    long_pieces: usize,
     // The zero-padded last frame of `flush()` is not real audio: no cut may land in it
     flushing: bool,
     // Input not at 16 kHz (live path). None if it could not be built: then the old
     // per-call resampler is used, worse but the recording goes on
     resampler: Option<StreamResampler>,
+    /// The 16 kHz audio the VAD has seen since the last `take_16k` (None: nobody asked).
+    /// Live draft text (draft.rs) listens to the same samples, so its times are ours
+    tap: Option<Vec<f32>>,
 }
 
 impl ContinuousVadProcessor {
@@ -299,7 +309,10 @@ impl ContinuousVadProcessor {
             piece_start_ms: 0,
             cut_in_utterance: false,
             piece_frames: VecDeque::new(),
+            long_piece_logged: false,
+            long_pieces: 0,
             flushing: false,
+            tap: None,
             resampler: if input_sample_rate == VAD_SAMPLE_RATE || Self::simple_resampler_forced() {
                 None
             } else {
@@ -372,7 +385,34 @@ impl ContinuousVadProcessor {
         while self.piece_frames.front().is_some_and(|f| f.start_ms < cut_ms) {
             self.piece_frames.pop_front();
         }
+        self.clear_current_speech();
+    }
+
+    /// Keep a copy of the 16 kHz audio for `take_16k`.
+    pub fn with_tap(mut self) -> Self {
+        self.tap = Some(Vec::new());
+        self
+    }
+
+    /// The 16 kHz audio since the last call, from the start of the recording without gaps.
+    pub fn take_16k(&mut self) -> Vec<f32> {
+        self.tap.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// Where the speech not sent for recognition yet begins, in ms; None while there is no speech.
+    pub fn open_piece_start_ms(&self) -> Option<f64> {
+        self.in_speech.then(|| {
+            if self.cut_in_utterance {
+                self.piece_start_ms as f64
+            } else {
+                self.speech_start_sample as f64 * 1000.0 / VAD_SAMPLE_RATE as f64
+            }
+        })
+    }
+
+    fn clear_current_speech(&mut self) {
         self.current_speech.clear();
+        self.long_piece_logged = false;
     }
 
     fn reset_piece(&mut self, start_ms: usize) {
@@ -412,6 +452,9 @@ impl ContinuousVadProcessor {
             self.resample_to_16k(samples)?
         };
 
+        if let Some(tap) = self.tap.as_mut() {
+            tap.extend_from_slice(&resampled_audio);
+        }
         self.buffer.extend_from_slice(&resampled_audio);
         let mut completed_segments = Vec::new();
 
@@ -488,7 +531,12 @@ impl ContinuousVadProcessor {
         // The downsampler still holds the last few milliseconds of input
         if let Some(r) = self.resampler.as_mut() {
             match r.finish() {
-                Ok(tail) => self.buffer.extend_from_slice(&tail),
+                Ok(tail) => {
+                    if let Some(tap) = self.tap.as_mut() {
+                        tap.extend_from_slice(&tail);
+                    }
+                    self.buffer.extend_from_slice(&tail);
+                }
                 Err(e) => warn!("{e}; the last {} ms of input are not checked for speech", RESAMPLE_CHUNK * 1000 / self.sample_rate as usize),
             }
         }
@@ -524,7 +572,7 @@ impl ContinuousVadProcessor {
 
         // Force end any ongoing speech
         if self.in_speech && nothing_after_cut {
-            self.current_speech.clear();
+            self.clear_current_speech();
             self.in_speech = false;
             self.reset_piece(0);
         } else if self.in_speech && (self.cut_in_utterance || !self.current_speech.is_empty()) {
@@ -565,7 +613,7 @@ impl ContinuousVadProcessor {
             };
 
             self.speech_segments.push_back(segment);
-            self.current_speech.clear();
+            self.clear_current_speech();
             self.in_speech = false;
             self.reset_piece(0);
         }
@@ -579,12 +627,18 @@ impl ContinuousVadProcessor {
     }
 
     fn process_chunk(&mut self, chunk: &[f32]) -> Result<()> {
-        // Track accumulated speech buffer size to detect memory issues
-        let current_speech_size = self.current_speech.len();
-        if current_speech_size > 1_000_000 {
-            // More than ~62 seconds of accumulated speech at 16kHz
-            warn!("VAD: Accumulated speech buffer is large: {} samples ({:.1}s) - possible memory issue",
-                  current_speech_size, current_speech_size as f64 / 16000.0);
+        // A piece this long is normal only on the batch paths (import, re-recognition): they wait
+        // for a 2 s pause, and a podcast may have none for minutes. The live path cuts at 8 s, so
+        // there it means that forced cuts stopped working. One line per piece, not per frame
+        if self.current_speech.len() > LONG_PIECE_SAMPLES && !self.long_piece_logged {
+            self.long_piece_logged = true;
+            self.long_pieces += 1;
+            let seconds = LONG_PIECE_SAMPLES as f64 / VAD_SAMPLE_RATE as f64;
+            if self.live_limits.is_some() {
+                warn!("VAD: live piece is over {seconds:.0} s, forced cuts do not work");
+            } else {
+                info!("VAD: speech without a pause for over {seconds:.0} s, the piece stays open");
+            }
         }
 
         let transitions = self.session.process(chunk)
@@ -615,7 +669,7 @@ impl ContinuousVadProcessor {
                     // surfaced once per recording, on the final segment — which landed at
                     // ~2x the file duration and sorted to the end of the transcript.
                     self.speech_start_sample = timestamp_ms * VAD_SAMPLE_RATE as usize / 1000;
-                    self.current_speech.clear();
+                    self.clear_current_speech();
                     self.reset_piece(timestamp_ms);
                 }
                 VadTransition::SpeechEnd { start_timestamp_ms, end_timestamp_ms, samples } => {
@@ -631,7 +685,7 @@ impl ContinuousVadProcessor {
                     if self.cut_in_utterance {
                         let piece_start_ms = self.piece_start_ms;
                         self.reset_piece(0);
-                        self.current_speech.clear();
+                        self.clear_current_speech();
                         let offset = piece_start_ms.saturating_sub(start_timestamp_ms)
                             * VAD_SAMPLE_RATE as usize
                             / 1000;
@@ -676,7 +730,7 @@ impl ContinuousVadProcessor {
                         self.speech_segments.push_back(segment);
                     }
 
-                    self.current_speech.clear();
+                    self.clear_current_speech();
                 }
             }
         }
@@ -1469,6 +1523,67 @@ mod tests {
     fn batch_path_has_no_live_limits() {
         let processor = ContinuousVadProcessor::new(16000, 2000).expect("processor");
         assert!(processor.live_limits.is_none());
+    }
+
+    /// 150 s of speech without a pause. Batch: the piece is over 62.5 s and is in the log once
+    /// (it used to be one line per 30 ms frame, thousands of them). Live: cut every 6-8 s, never long.
+    #[test]
+    fn long_piece_is_logged_once_and_never_happens_live() {
+        let audio = babble(150.0, 20.0, |_| 1.0);
+        for (limits, long) in [(None, 1), (Some(LiveLimits::DEFAULT), 0)] {
+            let mut p = ContinuousVadProcessor::new(16000, 2000).expect("processor");
+            if let Some(l) = limits {
+                p = p.with_live_limits(l);
+            }
+            let mut longest = 0.0f64;
+            for window in audio.chunks(800) {
+                longest = p.process_audio(window).unwrap().iter().map(duration_ms).fold(longest, f64::max);
+            }
+            longest = p.flush().unwrap().iter().map(duration_ms).fold(longest, f64::max);
+            assert_eq!(p.long_pieces, long, "limits {limits:?}, longest piece {longest} ms");
+            assert_eq!(longest > 62_500.0, long == 1, "limits {limits:?}, longest piece {longest} ms");
+        }
+        // The next long piece is a new line
+        let mut p = ContinuousVadProcessor::new(16000, 2000).expect("processor");
+        let twice = [audio.clone(), vec![0.0; 48_000], audio].concat();
+        for window in twice.chunks(800) {
+            p.process_audio(window).unwrap();
+        }
+        assert_eq!(p.long_pieces, 2);
+    }
+
+    /// Pause, Mac sleep, microphone change: windows of any size arrive with any break between
+    /// them. The draft counts time by the audio it was given, the pieces by the same audio, so a
+    /// piece is exactly the draft's audio at the piece's own time, and its start was known early.
+    #[test]
+    fn pause_and_gap_do_not_shift_the_draft() {
+        let audio = [babble(9.0, 20.0, |_| 1.0), vec![0.0; 24_000], babble(4.0, 20.0, |_| 1.0), vec![0.0; 24_000]].concat();
+        let mut p = ContinuousVadProcessor::new(16000, 500).expect("processor").with_live_limits(LiveLimits::DEFAULT).with_tap();
+        let (mut heard, mut pieces, mut opened) = (Vec::new(), Vec::new(), Vec::new());
+        let mut at = 0;
+        for size in [3_200usize, 700, 9_600, 160, 5_000].into_iter().cycle() {
+            if at >= audio.len() {
+                break;
+            }
+            let end = (at + size).min(audio.len());
+            pieces.extend(p.process_audio(&audio[at..end]).unwrap());
+            heard.extend(p.take_16k());
+            opened.extend(p.open_piece_start_ms());
+            if pieces.len() == 1 && size == 160 {
+                std::thread::sleep(std::time::Duration::from_millis(150)); // the clock went on, the audio did not
+            }
+            at = end;
+        }
+        pieces.extend(p.flush().unwrap());
+        heard.extend(p.take_16k());
+        assert!(heard.len() <= audio.len() && audio.len() - heard.len() < 1_000, "{} of {}", heard.len(), audio.len());
+        assert!(pieces.len() >= 3, "{} pieces", pieces.len());
+        for piece in &pieces {
+            let from = (piece.start_timestamp_ms * 16.0).round() as usize;
+            let n = piece.samples.len().min(heard.len() - from);
+            assert_eq!(piece.samples[..n], heard[from..from + n], "piece at {} ms", piece.start_timestamp_ms);
+            assert!(opened.iter().any(|ms| (ms - piece.start_timestamp_ms).abs() < 1.0), "start {} ms was not announced", piece.start_timestamp_ms);
+        }
     }
 
     fn tone(freq: f32, rate: u32, seconds: f32) -> Vec<f32> {

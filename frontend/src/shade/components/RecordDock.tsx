@@ -45,8 +45,10 @@ import { onRecordingLevel, voiceAmount } from '@/shade/lib/recording-level';
 import { cn } from '@/shade/lib/utils';
 import { t } from '@/shade/strings';
 import { useConfig } from '@/contexts/ConfigContext';
-import { LANGUAGES } from '@/constants/languages';
-import { RU_EN_LANG } from '@/shade/lib/speech-variant';
+import { openSettingsTab } from '@/shade/lib/open-page';
+import { engineName } from '@/shade/lib/speech-names';
+import { modelIdOf } from '@/shade/lib/speech-choice';
+import { languageName } from '@/shade/components/SpeechChoice';
 import { useLang } from '@/shade/lib/lang';
 import { FeedbackCard } from '@/shade/components/feedback/FeedbackCard';
 import { DockLeave, LEAVE_MS } from '@/shade/components/DockLeave';
@@ -119,37 +121,27 @@ function LevelBars({ paused }: { paused: boolean }) {
   );
 }
 
-/** Настройки Shade на месте (in-place-router.tsx). */
-function openSettingsTab(tab: string) {
-  window.history.pushState(null, '', `/?view=settings&tab=${tab}`);
-  window.scrollTo({ top: 0 });
-}
-
-/** «Не слышу речи» над капсулой: детектор речь слышит или речь не доходит. */
+/** «Не слышу речи» над капсулой: детектор речь слышит, а текста нет, или речь не доходит. */
 function SpeechHint({ heard }: { heard: boolean }) {
   useLang();
   const [open, setOpen] = useState(false);
   const sound = useSoundState(true);
   const { transcriptModelConfig, selectedLanguage } = useConfig();
   if (heard) {
-    const model = [transcriptModelConfig?.provider, transcriptModelConfig?.model].filter(Boolean).join(' · ') || t('unknownModel');
-    const code = selectedLanguage || 'auto';
-    const language =
-      code === 'auto'
-        ? t('languageAuto')
-        : code === 'auto-translate'
-          ? t('languageAutoTranslate')
-          : code === RU_EN_LANG
-            ? t('variantRuEn')
-            : (LANGUAGES.find((l) => l.code === code)?.name ?? code);
+    // GigaAM понимает только русский: на другом языке она молчит. Запись не пропадёт, после
+    // «Остановить» её распознает Whisper Turbo (english-heard.ts, silentForeign)
+    const onlyRussian = modelIdOf(transcriptModelConfig?.provider, transcriptModelConfig?.model) === 'gigaam';
+    const hint = onlyRussian
+      ? t('heardForeignHint')
+      : tf('heardNoTextHint', { model: engineName(transcriptModelConfig?.provider, transcriptModelConfig?.model), lang: languageName(selectedLanguage || 'auto') });
     return (
       <Notice
         role="status"
         className={DOCK_CARD}
         icon="info"
-        title={t('heardNoTextTitle')}
-        hint={`${t('recognitionModel')}: ${model} · ${t('recognitionLanguage')}: ${language}`}
-        actions={<NoticeButton action={{ label: t('openTranscriptionSettings'), onClick: () => openSettingsTab('transcription') }} />}
+        title={t(onlyRussian ? 'heardForeignTitle' : 'heardNoTextTitle')}
+        hint={hint}
+        actions={<NoticeButton action={{ label: t(onlyRussian ? 'heardChangeModel' : 'heardChangeLang'), onClick: () => openSettingsTab(onlyRussian ? 'transcription' : 'general') }} />}
       />
     );
   }
@@ -478,6 +470,7 @@ export function RecordDock() {
 
       <LevelBars paused={c.isPaused} />
 
+      <span className="flex shrink-0 items-center gap-2">
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
@@ -504,6 +497,7 @@ export function RecordDock() {
           {t('stopRecording')} · {c.hotkey} {c.hotkeyScope}
         </TooltipContent>
       </Tooltip>
+      </span>
     </div>
   );
 

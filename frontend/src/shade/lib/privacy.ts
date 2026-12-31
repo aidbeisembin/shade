@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { subscribe } from './tauri-events';
-import { t } from '@/shade/strings';
+import { t, tf } from '@/shade/strings';
 
 export type PrivacyLevel = 'local' | 'cloud' | 'unknown';
 
@@ -51,12 +51,27 @@ function isLocalHost(endpoint: string): boolean {
   }
 }
 
-/** Подпись провайдера на текущем языке. Считается при показе, а не при загрузке настроек: язык может смениться. */
-export function providerLabel(p: ProviderPrivacy): string {
-  if (!p.provider) return t('privacyNotSet');
-  if (p.provider === 'builtin-ai') return t('privacyBuiltIn');
-  if (p.provider === 'custom-openai') return t('privacyOwnServer');
-  return LABELS[p.provider] ?? p.provider;
+/** Подсказка у щита в сайдбаре: что уходит с компьютера и куда. */
+export interface PrivacyNote {
+  title: string;
+  text: string;
+  note?: string;
+}
+
+/** Считается при показе, а не при загрузке настроек: язык может смениться. */
+export function privacyNote({ level, transcript, summary }: PrivacyInfo): PrivacyNote {
+  // Уходит звук: это важнее текста, говорим первым
+  if (transcript.level === 'cloud') {
+    return { title: tf('privacyAudioTitle', { name: LABELS[transcript.provider ?? ''] ?? transcript.provider ?? '' }), text: t('privacyAudioText'), note: t('privacyAudioNote') };
+  }
+  if (level === 'cloud') {
+    // Свой сервер и Ollama по чужому адресу: названия сервиса нет, адрес задал человек
+    const own = summary.provider === 'custom-openai' || summary.provider === 'ollama';
+    const title = own ? t('privacyServerTitle') : tf('privacyCloudTitle', { name: LABELS[summary.provider ?? ''] ?? summary.provider ?? '' });
+    return { title, text: t('privacyCloudText'), note: t('privacyCloudNote') };
+  }
+  if (level === 'local') return { title: t('privacyLocalTitle'), text: t('privacyLocalText'), note: t('privacyLocalNote') };
+  return { title: t('privacyUnknownTitle'), text: t('privacyUnknownText') };
 }
 
 export function transcriptPrivacy(provider: string | null | undefined): ProviderPrivacy {
@@ -66,7 +81,8 @@ export function transcriptPrivacy(provider: string | null | undefined): Provider
   return { provider, level: 'unknown' };
 }
 
-export function summaryPrivacy(provider: string | null | undefined, ollamaEndpoint?: string | null): ProviderPrivacy {
+/** `customEndpoint`: адрес своего сервера (`api_get_custom_openai_config`); не прочитан - честно «неизвестно». */
+export function summaryPrivacy(provider: string | null | undefined, ollamaEndpoint?: string | null, customEndpoint?: string | null): ProviderPrivacy {
   if (!provider) return { provider: null, level: 'unknown' };
   if (LOCAL_SUMMARY.includes(provider)) return { provider, level: 'local' };
   if (CLOUD_SUMMARY.includes(provider)) return { provider, level: 'cloud' };
@@ -75,7 +91,8 @@ export function summaryPrivacy(provider: string | null | undefined, ollamaEndpoi
     if (!ollamaEndpoint || isLocalHost(ollamaEndpoint)) return { provider, level: 'local' };
     return { provider, level: 'cloud' };
   }
-  // custom-openai и незнакомые провайдеры: адрес сервера не проверяем, честно «неизвестно»
+  if (provider === 'custom-openai' && customEndpoint) return { provider, level: isLocalHost(customEndpoint) ? 'local' : 'cloud' };
+  // Незнакомый провайдер или адрес не прочитан
   return { provider, level: 'unknown' };
 }
 
@@ -112,7 +129,9 @@ export function usePrivacy(): { privacy: PrivacyInfo; loading: boolean } {
     const summaryCfg = summaryRes.status === 'fulfilled' ? summaryRes.value : null;
     const transcriptCfg = transcriptRes.status === 'fulfilled' ? transcriptRes.value : null;
     const transcript = transcriptPrivacy(transcriptCfg?.provider);
-    const summary = summaryPrivacy(summaryCfg?.provider, summaryCfg?.ollamaEndpoint);
+    const custom =
+      summaryCfg?.provider === 'custom-openai' ? await invoke<{ endpoint?: string | null } | null>('api_get_custom_openai_config').catch(() => null) : null;
+    const summary = summaryPrivacy(summaryCfg?.provider, summaryCfg?.ollamaEndpoint, custom?.endpoint);
     setPrivacy({ level: combinePrivacy(transcript.level, summary.level), transcript, summary });
     setLoading(false);
   }, []);
