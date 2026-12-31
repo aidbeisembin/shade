@@ -20,6 +20,14 @@ pub struct App {
     pub bundles: &'static [&'static str],
 }
 
+impl App {
+    /// Конец звонка виден надёжно: выключенный микрофон на него не похож. Включаем только там,
+    /// где это показал замер (`docs/case/metrics.md`): у Chromium пометка держится весь звонок.
+    pub fn end_is_known(&self) -> bool {
+        self.kind == Kind::Chromium
+    }
+}
+
 const fn calls(id: &'static str, bundles: &'static [&'static str]) -> App {
     App { id, kind: Kind::Calls, bundles }
 }

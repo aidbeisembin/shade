@@ -9,6 +9,7 @@ export type CallView =
   | { kind: 'offer'; app: string }
   | { kind: 'starting'; app: string }
   | { kind: 'timer'; app: string }
+  | { kind: 'ending'; left: number }
   | { kind: 'failed'; reason: string };
 
 export type LoginItem = 'off' | 'on' | 'needs-approval' | 'unavailable';

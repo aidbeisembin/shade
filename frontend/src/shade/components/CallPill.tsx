@@ -4,7 +4,7 @@
 // src-tauri/src/call_detect/panel.rs). Что показать, решает ядро и присылает событием call-view;
 // страница рисует, сообщает свой размер (call_size) и нажатие (call_answer). Подложка тянется за
 // окном, поэтому сжатие до таймера рисует само окно.
-// Предпросмотр в браузере, только в разработке: /call?state=offer|starting|timer|paused|failed&app=zoom
+// Предпросмотр в браузере, только в разработке: /call?state=offer|starting|timer|paused|ending|failed&app=zoom
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -18,9 +18,9 @@ import { formatTimer } from '@/shade/lib/format';
 import { initLang, onStorage, useLang } from '@/shade/lib/lang';
 import { subscribe } from '@/shade/lib/tauri-events';
 import { cn } from '@/shade/lib/utils';
-import { t } from '@/shade/strings';
+import { t, tf } from '@/shade/strings';
 
-type Answer = 'record' | 'close' | 'open';
+type Answer = 'record' | 'close' | 'open' | 'keep';
 
 interface Clock {
   seconds: number;
@@ -35,6 +35,7 @@ function preview(): { view: CallView; clock: Clock } | null {
   const clock = { seconds: 754, paused: state === 'paused' };
   if (state === 'offer' || state === 'starting' || state === 'timer') return { view: { kind: state, app }, clock };
   if (state === 'paused') return { view: { kind: 'timer', app }, clock };
+  if (state === 'ending') return { view: { kind: 'ending', left: 10 }, clock };
   if (state === 'failed') return { view: { kind: 'failed', reason: query.get('reason') ?? 'no-model' }, clock };
   return null;
 }
@@ -43,6 +44,17 @@ const send = (command: string, args?: Record<string, unknown>) =>
   void invoke(command, args).catch((error) => console.warn(`[shade] плашка, ${command}:`, error));
 
 const answer = (value: Answer) => send('call_answer', { answer: value });
+
+function title(view: CallView): string {
+  if (view.kind === 'failed') return t('callFailedTitle');
+  if (view.kind === 'ending') return t('callEndedTitle');
+  return view.kind === 'offer' ? offerTitle(view.app) : t('callStarting');
+}
+
+function hint(view: CallView): string {
+  if (view.kind === 'failed') return failedHint(view.reason);
+  return view.kind === 'ending' ? tf('callEndedHint', { n: String(view.left) }) : t('callOfferHint');
+}
 
 export function CallPill() {
   useLang();
@@ -127,7 +139,7 @@ export function CallPill() {
             {close(t('callHide'))}
           </div>
         ) : (
-          <div className="flex items-center gap-3 p-3.5" role="group" aria-label={view.kind === 'failed' ? t('callFailedTitle') : offerTitle(view.app)}>
+          <div className="flex items-center gap-3 p-3.5" role="group" aria-label={title(view)}>
             {view.kind === 'failed' ? (
               <NoticeMark tone="error">
                 <NoticeGlyph kind="problem" />
@@ -141,8 +153,8 @@ export function CallPill() {
               <img src={BRAND_MARK_SRC} alt="" width={36} height={36} className="size-9 shrink-0" draggable={false} />
             )}
             <div className="min-w-0 pr-3">
-              <p className={NOTICE_TITLE}>{view.kind === 'failed' ? t('callFailedTitle') : view.kind === 'starting' ? t('callStarting') : offerTitle(view.app)}</p>
-              {view.kind !== 'starting' && <p className={cn('mt-0.5', NOTICE_HINT)}>{view.kind === 'failed' ? failedHint(view.reason) : t('callOfferHint')}</p>}
+              <p className={NOTICE_TITLE}>{title(view)}</p>
+              {view.kind !== 'starting' && <p className={cn('mt-0.5 tabular-nums', NOTICE_HINT)}>{hint(view)}</p>}
             </div>
             {view.kind === 'offer' && (
               <div className="flex items-center gap-2">
@@ -164,6 +176,11 @@ export function CallPill() {
                 </Button>
                 {close(t('close'))}
               </div>
+            )}
+            {view.kind === 'ending' && (
+              <Button variant="secondary" className={NOTICE_SECONDARY} onClick={() => answer('keep')}>
+                {t('callKeep')}
+              </Button>
             )}
             {view.kind === 'failed' && (
               <div className="flex items-center gap-2">

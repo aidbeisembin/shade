@@ -592,6 +592,21 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 | Сбой чтения | Молчим; это не звонок и не конец звонка | `broken_reading_*` |
 | Сон Mac | Время стоит, звонок тот же | `sleep_is_the_same_call` |
 
+Конец созвона (`engine.rs`, `watch_end`):
+
+| Случай | Ожидаемое | Тест |
+|---|---|---|
+| Ни микрофона, ни пометки 20 с | Вопрос, через 10 с остановка с сохранением | `finished_call_asks_after_twenty_seconds_*`, живой прогон |
+| Микрофон выключен, все молчат хоть час | Не конец, пока стоит пометка | `muted_mic_is_not_the_end_while_the_mark_is_there` |
+| Обрыв связи до 20 с | Не конец | `reconnect_within_twenty_seconds_*` |
+| Созвон вернулся во время вопроса | Вопрос снят, запись идёт | `call_that_returns_during_the_countdown_*` |
+| «Продолжить» | До конца записи не спрашиваем | `keep_recording_is_asked_once` |
+| Запись начата из окна | Не трогаем | `recording_started_from_the_window_is_never_stopped` |
+| Программа без замеренного конца (Zoom, Telegram, Safari) | Не трогаем | `apps_without_a_measured_end_are_never_stopped` |
+| Сбой чтения | Не конец, 20 с заново | `broken_reading_is_not_the_end_*` |
+| Вопрос не удалось показать | Не останавливаем | `runtime.rs`, `step` |
+| Mac уснул во время вопроса | Отсчёт стоит до пробуждения | живой прогон, крышка закрыта на 31 с |
+
 Плашка (`panel.rs`, `runtime.rs`; проверено в отдельной сборке на macOS 27, 31.12.2026):
 
 | Случай | Ожидаемое | Тест или проверка |

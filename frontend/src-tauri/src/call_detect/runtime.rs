@@ -36,6 +36,8 @@ enum View {
     Starting { app: &'static str },
     /// Запись идёт.
     Timer { app: &'static str },
+    /// «Созвон закончился», «Остановлю через N с».
+    Ending { left: u64 },
     /// Запись не началась: причина из закрытого списка (`strings.ts`).
     Failed { reason: String },
 }
@@ -51,6 +53,8 @@ struct Inner {
     frame: Option<Rect>,
     opened: Instant,
     failed_left: u64,
+    /// Программа, созвон которой записываем.
+    timer_app: &'static str,
     menu_open: bool,
     /// Последнее чтение не удалось: пишем в журнал один раз, а не каждые две секунды.
     broken: bool,
@@ -90,6 +94,7 @@ fn calls(app: &AppHandle) -> Result<&'static Calls, String> {
             frame: None,
             opened: Instant::now(),
             failed_left: 0,
+            timer_app: "",
             menu_open: false,
             broken: false,
         }),
@@ -147,6 +152,19 @@ impl Inner {
                     crate::tray::set_call_offer(app, label);
                 }
                 Action::SaveRules => self.save(),
+                Action::AskEnd => {
+                    log::info!("[calls] созвон закончился, спрашиваем");
+                    self.open(app, View::Ending { left: self.engine.end_left().unwrap_or_default() });
+                }
+                Action::EndCancelled => {
+                    log::info!("[calls] созвон вернулся");
+                    self.timer(app);
+                }
+                Action::Stop => {
+                    log::info!("[calls] созвон закончился, останавливаем запись");
+                    self.timer(app);
+                    let _ = app.emit_to("main", "call-stop", ());
+                }
             }
         }
     }
@@ -227,14 +245,20 @@ fn step(app: &AppHandle, i: &mut Inner, now: u64, reading: Option<&[AppSignal]>,
     };
     let actions = i.engine.tick(now, reading, recording);
     i.apply(app, actions);
+    if let (Some(View::Ending { left }), Some(now)) = (&i.view, i.engine.end_left()) {
+        if *left != now {
+            i.open(app, View::Ending { left: now });
+        }
+    }
 
     match i.view {
         Some(View::Starting { .. }) if recording => {
             stat(app, "recorded");
-            i.open(app, View::Timer { app: starting.unwrap_or_default() });
+            i.timer_app = starting.unwrap_or_default();
+            i.timer(app);
         }
         Some(View::Starting { .. }) if !i.engine.is_starting() => i.fail(app, "timeout"),
-        Some(View::Timer { .. }) if !recording => {
+        Some(View::Timer { .. } | View::Ending { .. }) if !recording => {
             i.close(app);
             offer_login_item(app, i);
         }
@@ -253,11 +277,17 @@ fn step(app: &AppHandle, i: &mut Inner, now: u64, reading: Option<&[AppSignal]>,
         // Плашку никто не видел: отказом это не считаем
         log::error!("[calls] страница плашки не открылась за {PAGE_LIMIT:?}");
         i.engine.drop_pill();
+        // Вопрос о конце не увидели: молча не останавливаем
+        i.engine.keep_recording();
         i.close(app);
     }
 }
 
 impl Inner {
+    fn timer(&mut self, app: &AppHandle) {
+        self.open(app, View::Timer { app: self.timer_app });
+    }
+
     fn fail(&mut self, app: &AppHandle, reason: &str) {
         self.engine.start_failed();
         self.failed_left = FAILED_MS;
@@ -399,6 +429,7 @@ pub fn call_size(app: AppHandle, width: f64, height: f64) -> Result<(), String> 
             None => {
                 let app = match view {
                     View::Offer { app } | View::Starting { app } | View::Timer { app } => apps::by_id(app),
+                    View::Ending { .. } => apps::by_id(i.timer_app),
                     View::Failed { .. } => None,
                 };
                 let frame = panel::present(app, width, height);
@@ -424,6 +455,13 @@ pub fn call_answer(app: AppHandle, answer: String) -> Result<(), String> {
                 i.apply(&app, actions);
             } else {
                 i.close(&app);
+            }
+        }
+        "keep" => {
+            let mut i = calls(&app)?.lock();
+            i.engine.keep_recording();
+            if matches!(i.view, Some(View::Ending { .. })) {
+                i.timer(&app);
             }
         }
         "open" => {

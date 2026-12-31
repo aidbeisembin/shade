@@ -1,11 +1,12 @@
 'use client';
 
 // Без разметки: созвоны в главном окне (app/layout.tsx). Плашку показывает и убирает ядро
-// (src-tauri/src/call_detect), здесь три дела:
+// (src-tauri/src/call_detect), здесь четыре дела:
 //  1. «Записать» на плашке или в строке меню: обычный старт записи, окно не открывается. Не
 //     началась - причина уходит плашке, карточка с ней стоит и в окне, как всегда.
 //  2. Статистика: показана, записали, закрыли.
-//  3. «Открывать Shade при входе?» один раз, после первой записи из плашки.
+//  3. Созвон закончился, ответа не было: обычная остановка с сохранением.
+//  4. «Открывать Shade при входе?» один раз, после первой записи из плашки.
 
 import { useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -50,6 +51,8 @@ export function CallKeeper() {
   const controls = useRecordingControls();
   const start = useRef(controls.start);
   start.current = controls.start;
+  const stop = useRef(controls.stop);
+  stop.current = controls.stop;
 
   // Окно готово начинать запись, подпись пункта в строке меню на языке интерфейса. На заглушках
   // и на других системах команды нет
@@ -67,6 +70,7 @@ export function CallKeeper() {
           if (!on) await invoke('calls_start_failed', { reason: problem?.kind ?? 'other' }).catch(() => undefined);
         })();
       }),
+      subscribe('call-stop', () => void stop.current()),
       subscribe<CallAnswer>('call-stat', (e) => {
         if (CALL_ANSWERS.includes(e.payload)) track('app_call_offer', { answer: e.payload });
       }),

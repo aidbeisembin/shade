@@ -27,6 +27,11 @@ pub const QUIET_AFTER: u32 = 2;
 /// Предел старта у ядра 30 с.
 pub const START_LIMIT_MS: u64 = 45_000;
 
+/// Ни микрофона, ни пометки столько: созвон закончился. Обрыв связи обычно короче.
+pub const END_MS: u64 = 20_000;
+/// После вопроса «Созвон закончился» запись ждёт ответа столько.
+pub const END_ASK_MS: u64 = 10_000;
+
 /// Что человек решил про плашку. Лежит на диске (`prefs.rs`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -66,6 +71,12 @@ pub enum Action {
     Menu(Option<&'static str>),
     /// Правила изменились, их надо сохранить.
     SaveRules,
+    /// «Созвон закончился», «Остановлю через 10 с».
+    AskEnd,
+    /// Созвон вернулся: вопрос снят, запись идёт.
+    EndCancelled,
+    /// Ответа не было: остановить запись обычным путём, с сохранением.
+    Stop,
 }
 
 #[derive(Debug, Default)]
@@ -79,6 +90,23 @@ struct Call {
     confirmed: bool,
     /// Про этот звонок уже спросили (или записали его).
     asked: bool,
+}
+
+/// Запись, начатая из плашки или из меню: только её Shade предлагает остановить.
+#[derive(Debug)]
+struct Follow {
+    app: &'static App,
+    gone_since: Option<u64>,
+    /// Микрофон занят или стоит пометка, по последнему чтению. Берётся прямо из сигналов: память о
+    /// звонке (`calls`) короче долгого молчания с выключенным микрофоном.
+    held: bool,
+    /// Пометка у этого звонка была.
+    marked: bool,
+    /// Сколько осталось до остановки; `None`, пока не спросили.
+    left_ms: Option<u64>,
+    hover: bool,
+    /// Ответили «Продолжить» или уже остановили: больше не спрашиваем.
+    done: bool,
 }
 
 #[derive(Debug)]
@@ -97,6 +125,7 @@ pub struct Engine {
     /// Нажали «Записать», запись ещё не началась.
     starting: Option<(&'static str, u64)>,
     menu: Option<&'static str>,
+    follow: Option<Follow>,
     last_tick: Option<u64>,
 }
 
@@ -109,6 +138,7 @@ impl Engine {
             recording: false,
             starting: None,
             menu: None,
+            follow: None,
             last_tick: None,
         }
     }
@@ -139,6 +169,7 @@ impl Engine {
         }
         self.watch_recording(now, recording, &mut out);
         self.watch_pill(now, passed, &mut out);
+        self.watch_end(now, passed, reading.is_some(), &mut out);
         self.calls.retain(|_, c| c.alive || now.saturating_sub(c.alive_at) < SAME_CALL_MS);
         self.offer(&mut out);
         self.refresh_menu(&mut out);
@@ -154,6 +185,11 @@ impl Engine {
             e.1 |= s.mic;
             e.2 |= s.output;
             e.3 |= s.mark.is_some();
+        }
+        if let Some(f) = self.follow.as_mut() {
+            let (mic, mark) = seen.get(f.app.id).map_or((false, false), |(_, mic, _, mark)| (*mic, *mark));
+            f.held = mic || mark;
+            f.marked |= mark;
         }
         for (id, (app, mic, output, mark)) in &seen {
             let ready = match app.kind {
@@ -199,6 +235,15 @@ impl Engine {
                 self.calls.iter().filter(|(_, c)| c.confirmed && c.alive).map(|(id, _)| *id).collect();
             if let Some((app, _)) = self.starting.take() {
                 heard = BTreeSet::from([app]);
+                self.follow = apps::by_id(app).map(|app| Follow {
+                    app,
+                    gone_since: None,
+                    held: true,
+                    marked: false,
+                    left_ms: None,
+                    hover: false,
+                    done: false,
+                });
             }
             let before = self.rules.misses.len();
             self.rules.misses.retain(|id, _| !heard.contains(id.as_str()));
@@ -210,7 +255,62 @@ impl Engine {
         if self.starting.is_some_and(|(_, at)| now.saturating_sub(at) >= START_LIMIT_MS) {
             self.starting = None;
         }
+        if !recording {
+            self.follow = None;
+        }
         self.recording = recording;
+    }
+
+    /// Конец созвона. Сбой чтения не конец: срок начинается заново, отсчёт стоит.
+    fn watch_end(&mut self, now: u64, passed: u64, read: bool, out: &mut Vec<Action>) {
+        let Some(f) = self.follow.as_mut().filter(|f| !f.done && f.app.end_is_known()) else { return };
+        if !read {
+            f.gone_since = None;
+            return;
+        }
+        if f.held {
+            f.gone_since = None;
+            if f.left_ms.take().is_some() {
+                out.push(Action::EndCancelled);
+            }
+            return;
+        }
+        // Пометки не было ни разу: по чему судить о конце, неизвестно
+        if !f.marked {
+            return;
+        }
+        let since = *f.gone_since.get_or_insert(now);
+        match f.left_ms {
+            None if now.saturating_sub(since) >= END_MS => {
+                f.left_ms = Some(END_ASK_MS);
+                out.push(Action::AskEnd);
+            }
+            Some(_) if f.hover => {}
+            Some(left) => {
+                let left = left.saturating_sub(passed);
+                f.left_ms = Some(left);
+                if left == 0 {
+                    f.left_ms = None;
+                    f.done = true;
+                    out.push(Action::Stop);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Секунд до остановки, пока вопрос на экране.
+    pub fn end_left(&self) -> Option<u64> {
+        self.follow.as_ref()?.left_ms.map(|ms| ms.div_ceil(1_000))
+    }
+
+    /// «Продолжить»: в этой записи больше не спрашиваем. Прежнее правило про 10 минут тишины живёт
+    /// отдельно и остаётся.
+    pub fn keep_recording(&mut self) {
+        if let Some(f) = self.follow.as_mut() {
+            f.left_ms = None;
+            f.done = true;
+        }
     }
 
     fn watch_pill(&mut self, now: u64, passed: u64, out: &mut Vec<Action>) {
@@ -284,6 +384,9 @@ impl Engine {
     pub fn hover(&mut self, on: bool) {
         if let Some(pill) = self.pill.as_mut() {
             pill.hover = on;
+        }
+        if let Some(f) = self.follow.as_mut() {
+            f.hover = on;
         }
     }
 
@@ -800,5 +903,126 @@ mod tests {
         let json = serde_json::to_string(&rules).unwrap();
         assert_eq!(serde_json::from_str::<Rules>(&json).unwrap(), rules);
         assert_eq!(serde_json::from_str::<Rules>("{}").unwrap(), Rules::default());
+    }
+
+    // ---- Конец созвона ----
+
+    /// Запись созвона, начатая с плашки, идёт `secs` секунд.
+    fn recorded(id: &str, secs: u64) -> Sim {
+        let mut s = Sim::new();
+        s.on(&[call(id)]).run(10);
+        assert!(s.e.record(s.now).is_some());
+        s.recording = true;
+        s.run(secs);
+        s.log.clear();
+        s
+    }
+    fn end_log(s: &Sim) -> Vec<Action> {
+        s.log.iter().map(|(_, a)| *a).filter(|a| matches!(a, Action::AskEnd | Action::EndCancelled | Action::Stop)).collect()
+    }
+
+    #[test]
+    fn finished_call_asks_after_twenty_seconds_and_stops_after_ten_more() {
+        let mut s = recorded(CHROME, 30);
+        let end = s.now / 1_000;
+        s.on(&[]).run(60);
+        let at: Vec<_> = s.log.iter().map(|(t, a)| (t - end, *a)).collect();
+        assert_eq!(at, vec![(21, Action::AskEnd), (31, Action::Stop)]);
+    }
+
+    #[test]
+    fn muted_mic_is_not_the_end_while_the_mark_is_there() {
+        let mut s = recorded(CHROME, 30);
+        s.on(&[app(CHROME, false, true, true)]).run(1_800);
+        s.on(&[app(CHROME, false, false, true)]).run(1_800);
+        assert_eq!(end_log(&s), vec![]);
+    }
+
+    #[test]
+    fn reconnect_within_twenty_seconds_is_not_the_end() {
+        let mut s = recorded(CHROME, 30);
+        s.on(&[]).run(19);
+        s.on(&[call(CHROME)]).run(5);
+        s.on(&[]).run(19);
+        assert_eq!(end_log(&s), vec![]);
+    }
+
+    #[test]
+    fn call_that_returns_during_the_countdown_cancels_it() {
+        let mut s = recorded(CHROME, 30);
+        s.on(&[]).run(25);
+        assert_eq!(s.e.end_left(), Some(6));
+        s.on(&[call(CHROME)]).run(60);
+        assert_eq!(end_log(&s), vec![Action::AskEnd, Action::EndCancelled]);
+        // Второй конец снова спрашивает с полным сроком
+        s.on(&[]).run(21);
+        assert_eq!(s.e.end_left(), Some(10));
+    }
+
+    #[test]
+    fn keep_recording_is_asked_once() {
+        let mut s = recorded(CHROME, 30);
+        s.on(&[]).run(24);
+        s.e.keep_recording();
+        s.run(3_600);
+        s.on(&[call(CHROME)]).run(60);
+        s.on(&[]).run(600);
+        assert_eq!(end_log(&s), vec![Action::AskEnd]);
+    }
+
+    #[test]
+    fn pointer_over_the_question_stops_the_countdown() {
+        let mut s = recorded(CHROME, 30);
+        s.on(&[]).run(23);
+        s.e.hover(true);
+        s.run(120);
+        assert_eq!(end_log(&s), vec![Action::AskEnd]);
+        s.e.hover(false);
+        s.run(10);
+        assert_eq!(end_log(&s), vec![Action::AskEnd, Action::Stop]);
+    }
+
+    #[test]
+    fn recording_started_from_the_window_is_never_stopped() {
+        let mut s = Sim::new();
+        s.on(&[call(CHROME)]).run(3);
+        s.recording = true;
+        s.run(60);
+        s.on(&[]).run(600);
+        assert_eq!(end_log(&s), vec![]);
+    }
+
+    #[test]
+    fn apps_without_a_measured_end_are_never_stopped() {
+        for id in [ZOOM, TELEGRAM, SAFARI] {
+            let mut s = recorded(id, 30);
+            s.on(&[]).run(600);
+            assert_eq!(end_log(&s), vec![], "{id}");
+        }
+    }
+
+    #[test]
+    fn broken_reading_is_not_the_end_of_the_recorded_call() {
+        let mut s = recorded(CHROME, 30);
+        s.on(&[]).run(15);
+        s.broken = true;
+        s.run(600);
+        assert_eq!(end_log(&s), vec![]);
+        // Чтение вернулось: 20 с считаются заново
+        s.broken = false;
+        s.run(20);
+        assert_eq!(end_log(&s), vec![]);
+        s.run(1);
+        assert_eq!(end_log(&s), vec![Action::AskEnd]);
+    }
+
+    #[test]
+    fn stopping_by_hand_ends_the_question() {
+        let mut s = recorded(CHROME, 30);
+        s.on(&[]).run(24);
+        s.recording = false;
+        s.run(60);
+        assert_eq!(end_log(&s), vec![Action::AskEnd]);
+        assert_eq!(s.e.end_left(), None);
     }
 }
