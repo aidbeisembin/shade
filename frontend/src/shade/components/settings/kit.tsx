@@ -282,12 +282,51 @@ export function ChoiceRow({
   );
 }
 
+/** Число на карточке: доля крупной плиткой со шкалой от 0 до 100 % или минуты строкой с циферблатом. */
+// `best`: лучшее среди соседних карточек, только оно лаймовое
+export type CardFigure =
+  /** `share: null`: доли нет, вместо числа слова («не понимает»), шкала пустая. */
+  | { kind: 'share'; label: string; value: string; share: number | null; best?: boolean }
+  | { kind: 'minutes'; label: string; value: string; minutes: number; best?: boolean };
+
+/** Плитка факта внутри карточки или окна: число крупно, подпись в два-три слова. */
+export const FACT_TILE = 'rounded-xl bg-foreground/[0.05] p-3';
+
+/** Минуты на циферблате часа: сектор от двенадцати, целый круг - час. */
+function HourDial({ minutes }: { minutes: number }) {
+  const angle = (Math.min(minutes, 59) / 60) * 2 * Math.PI;
+  const x = 10 + 8 * Math.sin(angle);
+  const y = 10 - 8 * Math.cos(angle);
+  return (
+    <svg viewBox="0 0 20 20" className="size-5 shrink-0" aria-hidden>
+      <circle cx="10" cy="10" r="9" className="fill-foreground/[0.06] stroke-foreground/25" strokeWidth="1.5" />
+      <path d={`M10 10V2A8 8 0 ${minutes > 30 ? 1 : 0} 1 ${x.toFixed(2)} ${y.toFixed(2)}Z`} className="fill-foreground" />
+    </svg>
+  );
+}
+
+function FigureTile({ label, value, share, best }: { label: string; value: string; share: number | null; best?: boolean }) {
+  return (
+    <div className={cn(FACT_TILE, 'flex min-w-0 flex-col', best && 'shade-best')}>
+      <dt className="text-pretty text-[13px] leading-[18px] text-muted-foreground">{text(label)}</dt>
+      {/* Число выше подписи на экране, а для диктора после неё */}
+      <dd className={cn('order-first flex h-8 items-center whitespace-nowrap font-semibold tabular-nums', share === null ? 'text-[15px]' : 'text-[28px] tracking-[-0.02em]')}>{value}</dd>
+      {/* Шкала одна у всех карточек, от 0 до 100 %: длину сравнивают и внутри карточки, и между ними */}
+      <dd aria-hidden className="mt-auto pt-2.5">
+        <span className="block h-1.5 overflow-hidden rounded-full bg-foreground/[0.12]">
+          <span className={cn('block h-full rounded-full', best ? 'bg-[hsl(var(--primary-edge))]' : 'bg-foreground/40')} style={{ width: `${share ?? 0}%` }} />
+        </span>
+      </dd>
+    </div>
+  );
+}
+
 /**
- * Карточка выбора: знак, название и чья модель, метка совета, одна строка «для чего», ниже строки
- * «подпись - значение» (`rows`), одинаковые у соседних карточек: их сравнивают взглядом поперёк.
- * Последняя строка (`foot`) держит действие. Описание через StableText, низ одной высоты: карточка не
- * меняет высоту ни в одном состоянии. Нажимается вся карточка, действие стоит поверх и не вложено в
- * role="radio".
+ * Карточка выбора: сверху знак и метка совета в правом углу, под ними название и чья модель, одна
+ * строка «для чего», ниже числа (`figures`), одинаковые у соседних карточек: их сравнивают взглядом
+ * поперёк. Последняя строка (`foot`) под чертой держит действие; пока модель качается, черта
+ * заполняется (`progress`). Описание через StableText, низ одной высоты: карточка не меняет высоту ни
+ * в одном состоянии. Нажимается вся карточка, действие стоит поверх и не вложено в role="radio".
  */
 export function ChoiceCard({
   checked,
@@ -297,7 +336,8 @@ export function ChoiceCard({
   by,
   badge,
   about,
-  rows,
+  figures = [],
+  sharesTitle,
   foot,
 }: {
   checked: boolean;
@@ -307,10 +347,13 @@ export function ChoiceCard({
   by?: string;
   badge?: string;
   about?: ReactNode;
-  rows?: readonly { label: string; value: string }[];
-  foot: { label: string; value: ReactNode };
+  figures?: readonly CardFigure[];
+  /** Чего доли: одно слово над плитками, чтобы не повторять его в каждой подписи. */
+  sharesTitle?: string;
+  foot: { label: string; value: ReactNode; /** Сколько скачано, 0-100. */ progress?: number };
 }) {
   const id = useId();
+  const shares = figures.filter((f) => f.kind === 'share');
   return (
     <div
       className={cn(
@@ -324,7 +367,7 @@ export function ChoiceCard({
         role="radio"
         aria-checked={checked}
         aria-labelledby={`${id}-title`}
-        aria-describedby={[about && `${id}-about`, rows && `${id}-rows`].filter(Boolean).join(' ') || undefined}
+        aria-describedby={[about && `${id}-about`, figures.length > 0 && `${id}-figures`].filter(Boolean).join(' ') || undefined}
         tabIndex={0}
         onClick={() => !checked && onSelect()}
         onKeyDown={(e) => {
@@ -335,36 +378,53 @@ export function ChoiceCard({
         }}
         className={cn('absolute inset-0 rounded-[inherit] outline-none', !checked && 'cursor-pointer')}
       />
-      <div className="pointer-events-none flex items-center gap-3">
-        <IconPlate checked={checked}>{icon}</IconPlate>
-        <p id={`${id}-title`} className="min-w-0 flex-1">
-          <span className="block truncate text-[17px] font-semibold leading-6">{title}</span>
-          {/* Метка на второй строке: рядом с длинным названием ей тесно */}
-          <span className="flex h-5 items-center justify-between gap-2">
-            {by && <span className="truncate text-[13px] leading-[18px] text-muted-foreground">{by}</span>}
-            {badge && <Badge>{badge}</Badge>}
-          </span>
-        </p>
+      {/* Метка в углу карточки, название под знаком: рядом с длинным названием метке тесно (владелец 31.12.2026) */}
+      <div id={`${id}-title`} className="pointer-events-none">
+        <span className="flex items-start justify-between gap-2">
+          <IconPlate checked={checked}>{icon}</IconPlate>
+          {badge && <Badge>{badge}</Badge>}
+        </span>
+        <span className="mt-3 block truncate text-[17px] font-semibold leading-6">{title}</span>
+        {by && <span className="block truncate text-[13px] leading-[18px] text-muted-foreground">{by}</span>}
       </div>
       {about && (
-        <p id={`${id}-about`} className="pointer-events-none mt-4 text-pretty text-[15px] leading-5">
+        <p id={`${id}-about`} className="pointer-events-none mt-3 text-pretty text-[15px] leading-5">
           {text(about)}
         </p>
       )}
-      <dl className="pointer-events-none mt-auto flex flex-col gap-2 pt-4 text-sm leading-5">
-        <div id={`${id}-rows`} className="flex flex-col gap-2">
-          {rows?.map((r) => (
-            <div key={r.label} className="flex items-baseline justify-between gap-3">
-              <dt className="text-muted-foreground">{r.label}</dt>
-              <dd className="shrink-0 whitespace-nowrap text-right font-medium tabular-nums">{r.value}</dd>
+      <div className="pointer-events-none mt-auto pt-4 text-sm leading-5">
+        {figures.length > 0 && (
+          <div id={`${id}-figures`} className="mb-3">
+            {shares.length > 0 && sharesTitle && <p className="mb-2 text-muted-foreground">{sharesTitle}</p>}
+            <dl>
+            <div className={cn('grid gap-2', shares.length > 1 && 'grid-cols-2')}>
+              {shares.map((f) => (
+                <FigureTile key={f.label} {...f} />
+              ))}
             </div>
-          ))}
+            {figures.map(
+              (f) =>
+                f.kind === 'minutes' && (
+                  <div key={f.label} className="mt-3 flex items-center justify-between gap-3">
+                    <dt className="flex min-w-0 items-center gap-2 text-muted-foreground">
+                      <HourDial minutes={f.minutes} />
+                      {f.label}
+                    </dt>
+                    <dd className={cn('shrink-0 whitespace-nowrap font-semibold tabular-nums', f.best && 'shade-badge -mr-2 rounded-full px-2')}>{f.value}</dd>
+                  </div>
+                ),
+            )}
+            </dl>
+          </div>
+        )}
+        <span aria-hidden className="block h-0.5 overflow-hidden rounded-full bg-foreground/[0.08]">
+          {foot.progress !== undefined && <span className="block h-full rounded-full bg-[hsl(var(--primary-edge))]" style={{ width: `${foot.progress}%` }} />}
+        </span>
+        <div className="mt-3 flex h-5 items-center justify-between gap-3">
+          <span className="text-muted-foreground">{foot.label}</span>
+          <span className="pointer-events-auto relative flex shrink-0 items-center font-medium tabular-nums">{foot.value}</span>
         </div>
-        <div className="flex h-5 items-center justify-between gap-3">
-          <dt className="text-muted-foreground">{foot.label}</dt>
-          <dd className="pointer-events-auto relative flex shrink-0 items-center font-medium tabular-nums">{foot.value}</dd>
-        </div>
-      </dl>
+      </div>
     </div>
   );
 }

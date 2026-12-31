@@ -14,7 +14,7 @@ import { LANGUAGES } from '@/constants/languages';
 import { Button } from '@/shade/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/shade/components/ui/dialog';
 import { Spinner } from '@/shade/components/ui/spinner';
-import { ChoiceCard, ChoiceRow, Row, Scale, Segmented, SelectField, SIDE_TEXT, StableText } from '@/shade/components/settings/kit';
+import { ChoiceCard, ChoiceRow, FACT_TILE, Row, Scale, Segmented, SelectField, SIDE_TEXT, StableText, type CardFigure } from '@/shade/components/settings/kit';
 import { ModelIcon } from '@/shade/components/ModelIcon';
 import { GUARD_SPEC } from '@/shade/lib/english-heard';
 import { modelSize } from '@/shade/lib/model-size';
@@ -26,6 +26,8 @@ import { useRecordingControls } from '@/shade/lib/recording-controls';
 import {
   MODEL_SCALE,
   bestReason,
+  switchRows,
+  OTHER_DEFAULT_CODE,
   LANG_CAPTION,
   LANG_SEGMENT,
   LANG_KINDS,
@@ -51,6 +53,7 @@ import {
   type ModelSide,
   type Speech,
   type Unfit,
+  type SwitchRow,
 } from '@/shade/lib/speech-choice';
 import { chooseLanguage, chooseLanguageOnly, chooseModel, pendingView, useManualPending, type ChoiceDeps, type ConflictCard } from '@/shade/lib/speech-choice-app';
 import { cancelSpeechModel, checkSpeechModel, deleteSpeechModel, ensureSpeechModel, isDownloading, saveSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
@@ -225,11 +228,11 @@ export function MeetingLanguage() {
       const id = modelIdOf(spec.provider, spec.model);
       if (!needed || !id) return run();
       const keeps = languageNow(current, next);
-      const now = currentName(current);
       setAsk({
         id,
         spec,
-        why: keeps ? t(ABOUT[id]) : tf('modelAskNeeded', { current: now }),
+        language: next,
+        needed: !keeps,
         run,
         keep: keeps ? () => chooseLanguageOnly(next, deps) : undefined,
       });
@@ -266,9 +269,9 @@ export function MeetingLanguage() {
 // ─── Модель распознавания ───
 
 const ABOUT: Record<ModelId, StringKey> = {
-  gigaam: 'modelGigaamAbout',
-  'whisper-turbo': 'modelTurboAbout',
-  tinyasr: 'modelTinyasrAbout',
+  gigaam: 'modelGigaamFor',
+  'whisper-turbo': 'modelTurboFor',
+  tinyasr: 'modelTinyasrFor',
   parakeet: 'modelParakeetAbout',
   'whisper-large': 'modelLargeAbout',
   'whisper-medium': 'modelMediumAbout',
@@ -277,24 +280,19 @@ const ABOUT: Record<ModelId, StringKey> = {
   'whisper-tiny': 'modelTinyAbout',
 };
 
-/** Главные модели карточками: чья, одна строка «для чего», скорость. Числа: `modelFigures` (владелец 30.12.2026). */
-const CARD: Partial<Record<ModelId, { by: StringKey; about: StringKey; speed: StringKey }>> = {
-  gigaam: { by: 'modelBySber', about: 'modelGigaamFor', speed: 'modelSpeedHigh' },
-  'whisper-turbo': { by: 'modelByOpenai', about: 'modelTurboFor', speed: 'modelSpeedThird' },
-  tinyasr: { by: 'modelByTelegram', about: 'modelTinyasrFor', speed: 'modelSpeedHigh' },
-};
-const ERRORS_LABEL = { ru: 'modelErrorsRu', en: 'modelErrorsEn', 'ru-en': 'modelErrorsRuEn' } as const satisfies Record<string, StringKey>;
+/** Главные модели карточками: чья. Числа: `modelFigures` (владелец 30.12.2026). */
+const BY: Partial<Record<ModelId, StringKey>> = { gigaam: 'modelBySber', 'whisper-turbo': 'modelByOpenai', tinyasr: 'modelByTelegram' };
 
-/** Строки карточки: одни и те же и в том же порядке у всех трёх. */
-function cardRows(id: ModelId, language: string, recommended: ModelId): { label: string; value: string }[] {
+/** Числа карточки: одни и те же и в том же порядке у всех трёх. */
+function cardFigures(id: ModelId, language: string, recommended: ModelId): CardFigure[] {
   const figures = modelFigures(id, language, recommended);
-  const info = CARD[id];
-  if (!figures || !info) return [];
-  const { errors, englishWords } = figures;
+  if (!figures) return [];
+  const { right, hourMinutes, best } = figures;
+  const share = (label: string, percent: number, lead: boolean): CardFigure => ({ kind: 'share', label, value: tf('modelPercent', { p: percent }), share: percent, best: lead });
   return [
-    ...(errors ? [{ label: t(ERRORS_LABEL[errors.kind]), value: errors.percent === null ? t('modelErrorsNone') : tf('modelPercent', { p: errors.percent }) }] : []),
-    ...(englishWords ? [{ label: t('modelEnglishWords'), value: tf('modelPercent', { p: englishWords }) }] : []),
-    { label: t('modelSpeed'), value: t(info.speed) },
+    share(t('modelRightRu'), right.ru, best === 'ru'),
+    right.en === null ? { kind: 'share', label: t('modelRightEn'), value: t('modelNoEnglish'), share: null } : share(t('modelRightEn'), right.en, best === 'en'),
+    { kind: 'minutes', label: t('modelHour'), value: tf('modelHourIn', { n: hourMinutes }), minutes: hourMinutes, best: best === 'hour' },
   ];
 }
 const BEST: Record<BestReason, StringKey> = { ru: 'modelBestRu', 'mostly-ru': 'modelBestMostlyRu', en: 'modelBestEn', 'ru-en': 'modelBestRuEn', any: 'modelBestAny' };
@@ -310,26 +308,91 @@ function aboutOf(id: ModelId, language: string, selected: boolean): StringKey {
 interface DownloadAsk {
   id: ModelId;
   spec: SpeechModelSpec;
-  /** Первая строка окна: зачем эта модель. */
-  why: string;
+  /** Язык встреч после ответа «Скачать». */
+  language: string;
+  /** Нынешняя модель нового языка не понимает: сказать первым. */
+  needed?: boolean;
   run: () => void;
-  /** Сменили язык, а нынешняя модель его понимает: «Оставить …» вместо «Отмена». */
+  /** Сменили язык, а нынешняя модель его понимает: «Оставить модель» вместо «Отмена». */
   keep?: () => void;
 }
 
-/** Модель не скачана: спросить до загрузки (владелец 28.12.2026). */
+/** Сколько скачается: GigaAM и TinyASR тянут за собой Whisper Tiny (определитель английского, SpeechKeeper). */
+function useDownloadMb(id: ModelId, spec: SpeechModelSpec, language: string | null): number {
+  const guard = useSpeechModel(GUARD_SPEC);
+  const wants = wantsGuard(spec.provider, spec.model, id === 'gigaam' ? 'ru' : language);
+  useEffect(() => {
+    if (wants) void checkSpeechModel(GUARD_SPEC);
+  }, [wants]);
+  return spec.mb + (wants && guard.checked && !guard.state.ready ? GUARD_SPEC.mb : 0);
+}
+
+const SWITCH_LABEL = { ru: 'modelSwitchRu', en: 'modelSwitchEn', hour: 'modelHour', language: 'modelSwitchLang' } as const satisfies Record<SwitchRow['kind'], StringKey>;
+
+function switchValue(row: SwitchRow, side: 'now' | 'next'): string {
+  if (row.kind === 'language') {
+    const kind = langKind(row[side]);
+    return kind === 'other' ? languageName(row[side]) : t(LANG_SEGMENT[kind]);
+  }
+  const n = row[side];
+  if (n === null) return t('modelNoEnglish');
+  return row.kind === 'hour' ? tf('modelMinutes', { n }) : tf('modelSwitchWords', { p: n });
+}
+
+/** «Сейчас → станет»: две модели колонками, лучшее значение в строке лаймовой меткой. */
+function SwitchTable({ from, to, rows }: { from: { id: ModelId | null; name: string }; to: { id: ModelId; name: string }; rows: SwitchRow[] }) {
+  const head = (id: ModelId | null, name: string, when: string, next: boolean) => (
+    <th scope="col" className={cn('w-[36%] pb-3 text-left font-normal', next ? 'pl-3' : 'text-muted-foreground')}>
+      <span className="block text-[13px] leading-[18px] text-muted-foreground">{when}</span>
+      <span className="mt-1 flex items-center gap-1.5 whitespace-nowrap text-[15px] font-semibold leading-5">
+        {id && <ModelIcon id={id} className="size-4 shrink-0" />}
+        {name}
+      </span>
+    </th>
+  );
+  return (
+    <div className={cn(FACT_TILE, 'mt-4 px-4')}>
+      <table className="w-full table-fixed text-sm leading-5 tabular-nums">
+        <thead>
+          <tr>
+            <td />
+            {head(from.id, from.name, t('modelSwitchNow'), false)}
+            {head(to.id, to.name, t('modelSwitchNext'), true)}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.kind} className="border-t border-foreground/[0.08]">
+              <th scope="row" className="py-2 pr-2 text-left font-normal text-muted-foreground">
+                {t(SWITCH_LABEL[row.kind])}
+              </th>
+              {(['now', 'next'] as const).map((side) => (
+                <td key={side} className={cn('py-2', side === 'next' && 'pl-3')}>
+                  <span className={cn('inline-block whitespace-nowrap', row.better === side ? 'shade-badge -ml-2 rounded-full px-2 font-semibold' : side === 'next' && 'font-medium')}>{switchValue(row, side)}</span>
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/**
+ * Модель не скачана: спросить до загрузки (владелец 28.12.2026). Отвечает на вопросы человека по
+ * порядку: на что меняю, что станет лучше и хуже, сколько скачается (на кнопке), что пока
+ * (владелец 31.12.2026: «подумай хорошо, какую инфу давать»).
+ */
 function DownloadModelDialog({ ask, current, onClose }: { ask: DownloadAsk; current: Speech; onClose: () => void }) {
   useLang();
-  // GigaAM и TinyASR тянут за собой Whisper tiny (определитель английского, SpeechKeeper): размер называем общий
-  const guard = useSpeechModel(GUARD_SPEC);
-  const language = ask.id === 'gigaam' ? 'ru' : current.language;
-  const withGuard = wantsGuard(ask.spec.provider, ask.spec.model, language) && guard.checked && !guard.state.ready;
-  useEffect(() => {
-    void checkSpeechModel(GUARD_SPEC);
-  }, []);
-  const size = modelSize(ask.spec.mb + (withGuard ? GUARD_SPEC.mb : 0));
+  const size = modelSize(useDownloadMb(ask.id, ask.spec, ask.language));
   const name = MODEL_NAME[ask.id];
   const now = currentName(current);
+  const currentId = modelIdOf(current.provider, current.model);
+  // Модель записана, а файла нет: менять не на что, пока качается, распознаёт запасная
+  const same = current.provider === ask.spec.provider && current.model === ask.spec.model;
+  const rows = same ? [] : switchRows(currentId, ask.id, { now: current.language ?? OTHER_DEFAULT_CODE, next: ask.language });
   const finish = (action?: () => void) => {
     action?.();
     onClose();
@@ -337,19 +400,20 @@ function DownloadModelDialog({ ask, current, onClose }: { ask: DownloadAsk; curr
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent>
-        <DialogTitle>{tf('modelAskTitle', { name })}</DialogTitle>
-        <DialogDescription>{typo(ask.why)}</DialogDescription>
-        <p className="mt-1 text-sm leading-5 text-foreground">
-          {typo(current.provider === ask.spec.provider && current.model === ask.spec.model ? tf('modelAskSizeOnly', { size }) : tf('modelAskSize', { size, current: now }))}
-          {withGuard && <span className="mt-1 block text-muted-foreground">{typo(t('modelAskGuard'))}</span>}
-        </p>
+        <DialogTitle>{tf(same ? 'modelAskTitle' : 'modelSwitchTitle', { name })}</DialogTitle>
+        <DialogDescription>{typo(same ? t(ABOUT[ask.id]) : tf(ask.needed ? 'modelAskNeeded' : 'modelSwitchHint', { current: now }))}</DialogDescription>
+        {rows.length > 0 ? (
+          <SwitchTable from={{ id: currentId, name: now }} to={{ id: ask.id, name }} rows={rows} />
+        ) : (
+          !same && <p className="mt-3 text-[15px] leading-5">{typo(t(ABOUT[ask.id]))}</p>
+        )}
         <DialogFooter>
           <Button variant="outline" size="main" onClick={() => finish(ask.keep)}>
-            {ask.keep ? tf('modelAskKeep', { current: now }) : t('cancel')}
+            {ask.keep ? t('modelAskKeep') : t('cancel')}
           </Button>
           <Button size="main" onClick={() => finish(ask.run)}>
             <DownloadSimple />
-            {t('modelDownload')}
+            {tf('modelDownloadSize', { size })}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -499,14 +563,12 @@ function ModelOption({
   }, [spec]);
   const [confirming, setConfirming] = useState(false);
   const name = MODEL_NAME[id];
-  const side = modelSide({ selected, checked, ready: state.ready, active, percent: state.percent, canDelete, mb: spec.mb });
+  const side = modelSide({ selected, checked, ready: state.ready, active, percent: state.percent, canDelete, mb: useDownloadMb(id, spec, language) });
 
   // Ход загрузки выбранной встаёт на место описания, а кнопка справа внизу: высота не меняется
-  // На карточке про модель говорят плюсы и минусы, в описании одна строка или предупреждение о языке
-  const info = card ? CARD[id] : undefined;
-  const key = aboutOf(id, language, selected);
-  const own = t(info?.about ?? ABOUT[id]);
-  const about = key === ABOUT[id] ? own : t(info && key === 'modelGigaamSwitches' ? 'modelGigaamSwitchesShort' : key);
+  // На карточке про модель говорят числа, в описании одна строка или предупреждение о языке
+  const own = t(ABOUT[id]);
+  const about = t(aboutOf(id, language, selected));
   const downloading = (p: number) => tf('variantDownloading', { p });
   const failed = waiting ? t('variantFailed') : t('rerecDownloadFailed');
   let status: string | null = null;
@@ -532,7 +594,7 @@ function ModelOption({
     }
   }
   // Карточка держит место под текст, который бывает при этом языке; ход загрузки длиннее, но виден редко
-  const variants = info ? [about, own] : [about, own, downloading(100), failed, t('variantMissing'), ...(id === 'gigaam' ? [t('modelGigaamSwitches')] : [])];
+  const variants = card ? [about, own] : [about, own, downloading(100), failed, t('variantMissing'), ...(id === 'gigaam' ? [t('modelGigaamSwitches')] : [])];
 
   const view = {
     checked: selected,
@@ -548,12 +610,14 @@ function ModelOption({
       {card ? (
         <ChoiceCard
           {...view}
-          by={info && t(info.by)}
-          rows={cardRows(id, language, recommended)}
+          by={BY[id] && t(BY[id])}
+          figures={cardFigures(id, language, recommended)}
+          sharesTitle={t('modelRight')}
           foot={{
             label: t(side.kind === 'progress' && !action ? 'modelLoading' : 'modelSizeLabel'),
             // У нескачанной размер уже внутри SideView, при загрузке его место занимают проценты
             value: side.kind === 'size' || side.kind === 'progress' ? sideView : <>{modelSize(spec.mb)}{sideView}</>,
+            progress: side.kind === 'progress' ? side.percent : undefined,
           }}
         />
       ) : (
@@ -590,7 +654,7 @@ export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void
     setToggled(open);
     const run = () => void chooseModel(next, current, deps).catch((error) => log('выбор модели не записался', error));
     const spec = specOf(next, shown.provider, shown.model);
-    void needsDownload(spec).then((needed) => (needed ? setAsk({ id: next, spec, why: t(aboutOf(next, language, false)), run }) : run()));
+    void needsDownload(spec).then((needed) => (needed ? setAsk({ id: next, spec, language: next === 'gigaam' ? 'ru' : language, run }) : run()));
   };
 
   const option = (id: ModelId, card?: boolean) => (
@@ -606,7 +670,7 @@ export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void
       waiting={waiting}
       recording={isRecording}
       onSelect={() => pick(id)}
-      onDownload={(spec) => setAsk({ id, spec, why: t(ABOUT[id]), run: () => void ensureSpeechModel(spec) })}
+      onDownload={(spec) => setAsk({ id, spec, language, run: () => void ensureSpeechModel(spec) })}
     />
   );
 
@@ -635,7 +699,6 @@ export function ModelChoice({ onChangeLanguage }: { onChangeLanguage: () => void
         >
           {main.map((id) => option(id, true))}
         </div>
-        {modelFigures('whisper-turbo', language, recommended)?.errors && <p className="mt-2 text-pretty text-[13px] leading-[18px] text-muted-foreground">{typo(t('modelFiguresNote'))}</p>}
         <button
           type="button"
           aria-expanded={open}

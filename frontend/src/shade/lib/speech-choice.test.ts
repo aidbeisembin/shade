@@ -473,17 +473,40 @@ describe('модель: справа в строке одно', () => {
     expect(choice.bestReason('auto', 'gigaam')).toBe('ru');
     expect(choice.bestReason('ru-en', 'gigaam')).toBe('mostly-ru');
   });
-  it('числа карточек: по языку встреч, на другом языке их нет', () => {
+  it('числа карточек: оба языка у каждой модели, на другом языке встреч их нет', () => {
     const ids = ['gigaam', 'whisper-turbo', 'tinyasr'] as const;
-    const errors = (l: string, r: 'gigaam' | 'whisper-turbo') => ids.map((id) => choice.modelFigures(id, l, r)?.errors?.percent);
-    expect(errors('ru', 'gigaam')).toEqual([9, 9, 10]);
-    expect(errors('en', 'whisper-turbo')).toEqual([null, 15, 18]);
-    expect(errors('ru-en', 'gigaam')).toEqual([16, 16, 17]);
-    expect(errors('auto', 'gigaam')).toEqual([9, 9, 10]);
-    expect(choice.modelFigures('whisper-turbo', 'de', 'whisper-turbo')).toEqual({ errors: null, englishWords: null });
-    expect(ids.map((id) => choice.modelFigures(id, 'ru', 'gigaam')?.englishWords)).toEqual([75, 45, 50]);
-    expect(choice.modelFigures('gigaam', 'en', 'whisper-turbo')?.englishWords).toBeNull();
+    for (const l of ['ru', 'en', 'ru-en', 'auto']) {
+      expect(ids.map((id) => choice.modelFigures(id, l, 'gigaam')?.right)).toEqual([{ ru: 91, en: null }, { ru: 90, en: 85 }, { ru: 89, en: 82 }]);
+    }
+    // У каждой отмечена своя сильная сторона
+    for (const l of ['ru', 'en', 'ru-en']) expect(ids.map((id) => choice.modelFigures(id, l, 'gigaam')?.best)).toEqual(['ru', 'en', 'hour']);
+    expect(choice.modelFigures('whisper-turbo', 'de', 'whisper-turbo')).toBeNull();
+    const minutes = (l: string) => ids.map((id) => choice.modelFigures(id, l, 'gigaam')?.hourMinutes);
+    expect(minutes('ru')).toEqual([3, 5, 2]);
+    // На двух языках Whisper выбирает язык для каждой фразы: вдвое дольше
+    expect(minutes('ru-en')).toEqual([3, 10, 2]);
     expect(choice.modelFigures('parakeet', 'ru', 'gigaam')).toBeNull();
+  });
+  it('окно смены: что станет лучше, что хуже, сменится ли язык', () => {
+    const same = (l: string) => ({ now: l, next: l });
+    // Старый Parakeet → GigaAM: русский лучше, английского не станет; времени у Parakeet нет
+    expect(choice.switchRows('parakeet', 'gigaam', same('ru'))).toEqual([
+      { kind: 'ru', now: 89, next: 91, better: 'next' },
+      { kind: 'en', now: 72, next: null, better: 'now' },
+    ]);
+    // Оба → GigaAM: язык встреч сменится, это видно строкой
+    expect(choice.switchRows('whisper-turbo', 'gigaam', { now: 'ru-en', next: 'ru' })).toEqual([
+      { kind: 'ru', now: 90, next: 91, better: 'next' },
+      { kind: 'en', now: 85, next: null, better: 'now' },
+      { kind: 'hour', now: 10, next: 3, better: 'next' },
+      { kind: 'language', now: 'ru-en', next: 'ru', better: null },
+    ]);
+    // Равные значения никого не выделяют
+    expect(choice.switchRows('parakeet', 'tinyasr', same('ru'))[0]).toEqual({ kind: 'ru', now: 89, next: 89, better: null });
+    // Не мерили, модель неизвестна или язык другой: чисел нет
+    expect(choice.switchRows('parakeet', 'whisper-large', same('ru'))).toEqual([]);
+    expect(choice.switchRows(null, 'gigaam', same('ru'))).toEqual([]);
+    expect(choice.switchRows('parakeet', 'whisper-turbo', { now: 'ru', next: 'de' })).toEqual([{ kind: 'language', now: 'ru', next: 'de', better: null }]);
   });
   it('скачана и не нужна: «Удалить»; нужна: ничего', () => {
     expect(modelSide({ ...base, ready: true, canDelete: true })).toEqual({ kind: 'delete' });

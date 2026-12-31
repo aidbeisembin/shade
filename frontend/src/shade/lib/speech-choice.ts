@@ -337,7 +337,7 @@ export function planModel(choice: 'auto' | ModelId, shown: Speech): Plan {
 /**
  * Точность и скорость для карточек и строк, 1-3. Не замер, а порядок между моделями, тот же, что в
  * описаниях (model*About): замеры 29.11 дали Turbo 7,6 % ошибок, GigaAM 8,5 %, Parakeet 11,8 %;
- * GigaAM на русском втрое быстрее Turbo. TinyASR (30.12): русский подкаст 10,7 % против 8,4 у GigaAM.
+ * час записи GigaAM распознаёт за 3 минуты, Turbo за 5. TinyASR (30.12): русский подкаст 10,7 % против 8,6 у GigaAM.
  */
 export interface ModelScale {
   accuracy: 1 | 2 | 3;
@@ -367,25 +367,37 @@ export function othersOpen(selected: ModelId | null, toggled: boolean | null): b
 }
 
 /**
- * Числа на карточках главных моделей. Ошибки: доля неверных слов в % на одних и тех же открытых
- * записях (docs/case/metrics.md, 30.12.2026: «Смешанная речь», «Маленькие модели»): русский подкаст,
- * английское чтение, русские и английские фразы подряд. У GigaAM английские фразы пишет TinyASR.
- * `englishWords`: доля английских слов внутри русской речи, записанных неверно, в %; «деплой» вместо
- * deploy тоже неверно. GigaAM 94 из 126, TinyASR 63 из 126, Whisper 13 из 29 на части тех же записей.
+ * Числа на карточках главных моделей: сколько слов из ста распознано верно, 100 минус WER на одних и
+ * тех же открытых записях (docs/case/metrics.md, «Карточки моделей»): русский подкаст и английское
+ * чтение. Оба языка на карточке всегда: ими модели и различаются (владелец 31.12.2026: «9 % непонятно,
+ * с Whisper почти одинаково»). `en: null`: английского модель не понимает.
  */
 type FigureKind = Exclude<LangKind, 'other'>;
 type MainModelId = 'gigaam' | 'whisper-turbo' | 'tinyasr';
-const ERRORS: Record<MainModelId, Record<FigureKind, number | null>> = {
-  gigaam: { ru: 8.5, en: null, 'ru-en': 16.4 },
-  'whisper-turbo': { ru: 9.2, en: 14.8, 'ru-en': 15.6 },
-  tinyasr: { ru: 10.3, en: 18.1, 'ru-en': 16.7 },
+const ERRORS: Record<MainModelId | 'parakeet', { ru: number; en: number | null }> = {
+  gigaam: { ru: 8.6, en: null },
+  'whisper-turbo': { ru: 10.47, en: 14.8 },
+  tinyasr: { ru: 10.67, en: 18.1 },
+  // Не на карточке, только в окне смены: с неё переходят те, кто ставил Shade давно
+  parakeet: { ru: 11.1, en: 28.3 },
 };
-const ENGLISH_WORDS: Record<MainModelId, number> = { gigaam: 75, 'whisper-turbo': 45, tinyasr: 50 };
+/**
+ * Минуты на час звука на Mac с M4 при «Распознать заново» (docs/case/metrics.md, «Карточки моделей»).
+ * На двух языках Whisper выбирает язык для каждой фразы, и это вдвое дольше.
+ */
+const HOUR_MINUTES: Record<MainModelId, Record<FigureKind, number>> = {
+  gigaam: { ru: 3, en: 3, 'ru-en': 3 },
+  'whisper-turbo': { ru: 5, en: 5, 'ru-en': 10 },
+  tinyasr: { ru: 2, en: 2, 'ru-en': 2 },
+};
 
 export interface ModelFigures {
-  /** Язык, на котором посчитаны ошибки; `percent: null`: этого языка модель не понимает. */
-  errors: { kind: FigureKind; percent: number | null } | null;
-  englishWords: number | null;
+  /** Верных слов из ста в русской и английской речи; `en: null`: не понимает. */
+  right: { ru: number; en: number | null };
+  /** За сколько минут распознаёт час записи при этом языке встреч. */
+  hourMinutes: number;
+  /** В чём она лучшая из трёх главных: это и отмечено на карточке, остальное ровным цветом. */
+  best: 'ru' | 'en' | 'hour' | null;
 }
 
 /** Что показать на карточке при этом языке встреч; на других языках замеров нет, и чисел нет. */
@@ -394,9 +406,51 @@ export function modelFigures(id: ModelId, language: string, recommended: ModelId
   const own = langKind(language);
   // Язык не задан, а человек русский (совет GigaAM): числа для русского
   const kind = own === 'other' && recommended === 'gigaam' ? 'ru' : own;
-  if (kind === 'other') return { errors: null, englishWords: null };
-  const value = ERRORS[id][kind];
-  return { errors: { kind, percent: value === null ? null : Math.round(value) }, englishWords: kind === 'en' ? null : ENGLISH_WORDS[id] };
+  if (kind === 'other') return null;
+  return { right: rightOf(id), hourMinutes: HOUR_MINUTES[id][kind], best: bestAt(id, kind) };
+}
+
+/** Проценты на русском у трёх моделей почти равны, и без отметки TinyASR выглядела лучшей (владелец 31.12.2026). */
+function bestAt(id: MainModelId, kind: FigureKind): ModelFigures['best'] {
+  const wins = (value: (m: MainModelId) => number) => MAIN_MODELS.every((m) => m === id || value(id) < value(m as MainModelId));
+  if (wins((m) => ERRORS[m].ru)) return 'ru';
+  if (wins((m) => ERRORS[m].en ?? 100)) return 'en';
+  return wins((m) => HOUR_MINUTES[m][kind]) ? 'hour' : null;
+}
+
+function rightOf(id: keyof typeof ERRORS): ModelFigures['right'] {
+  const { ru, en } = ERRORS[id];
+  return { ru: Math.round(100 - ru), en: en === null ? null : Math.round(100 - en) };
+}
+
+/** Строка окна смены модели «сейчас → станет»; `better`: чьё значение лучше, `null`: поровну или не сравнить. */
+export type SwitchRow =
+  | { kind: 'ru' | 'en'; now: number | null; next: number | null; better: 'now' | 'next' | null }
+  | { kind: 'hour'; now: number; next: number; better: 'now' | 'next' | null }
+  | { kind: 'language'; now: string; next: string; better: null };
+
+/**
+ * Что изменится, если перейти с модели `from` на `to` (владелец 31.12.2026: в окне было «что попало»).
+ * Только то, что измерено у обеих на одних записях; язык встреч - если сменится. Новый язык встреч не
+ * русский и не английский - чисел нет: они были бы не про эти встречи.
+ */
+export function switchRows(from: ModelId | null, to: ModelId, language: { now: string; next: string }): SwitchRow[] {
+  const rows: SwitchRow[] = [];
+  const add = (kind: 'ru' | 'en' | 'hour', now: number | null, next: number | null, more: boolean) => {
+    const [a, b] = [now ?? -1, next ?? -1];
+    rows.push({ kind, now, next, better: a === b ? null : a > b === more ? 'now' : 'next' } as SwitchRow);
+  };
+  const measured = (id: ModelId | null): id is keyof typeof ERRORS => id !== null && id in ERRORS;
+  const about = langKind(language.next) !== 'other' || language.next === OTHER_DEFAULT_CODE;
+  if (about && measured(from) && measured(to)) {
+    const [a, b] = [rightOf(from), rightOf(to)];
+    add('ru', a.ru, b.ru, true);
+    add('en', a.en, b.en, true);
+    const [k, l] = [langKind(language.now), langKind(language.next)];
+    if (from !== 'parakeet' && to !== 'parakeet' && k !== 'other' && l !== 'other') add('hour', HOUR_MINUTES[from][k], HOUR_MINUTES[to][l], false);
+  }
+  if (language.now !== language.next) rows.push({ kind: 'language', now: language.now, next: language.next, better: null });
+  return rows;
 }
 
 /** Строка «что лучше и почему» над карточками: по рекомендованной модели и языку встреч. */

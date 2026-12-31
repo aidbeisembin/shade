@@ -2357,6 +2357,10 @@ main:has(.shade-scroll[data-fits]) > .shade-edge-fade-bottom,
 }
 
 /* Настройки (components/settings/kit.tsx): метка, кружок выбора, выключенный текст */
+/* Лучшее число среди соседних карточек (kit.tsx, FigureTile): плитка с лаймовым тоном */
+.shade-best {
+  background: hsl(var(--primary) / 0.14);
+}
 .shade-badge {
   background: hsl(var(--badge));
   color: hsl(var(--badge-ink));
