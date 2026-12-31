@@ -18,6 +18,7 @@ pub mod ffmpeg_mixer;  // NEW: FFmpeg-style adaptive audio mixer
 // New simplified audio system
 pub mod recording_state;
 pub mod pipeline;
+pub mod draft;
 pub mod stream;
 pub mod recording_manager;
 pub mod recording_commands;
@@ -69,6 +70,10 @@ pub(crate) mod file_mic;
 mod recording_bench;
 #[cfg(test)]
 mod recording_parts_bench;
+
+// Замер движков распознавания на одних кусках (Shade, вручную, tests/fixtures/asr-bench)
+#[cfg(test)]
+mod asr_bench;
 
 // Retranscription module (re-process stored audio with different settings)
 pub mod retranscription;

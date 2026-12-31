@@ -30,9 +30,9 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { getLang, useLang } from '@/shade/lib/lang';
 import { checkSpeechModel, ensureSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
 import { engineName } from '@/shade/lib/speech-names';
-import { classifyFailure, initialVariant, isBusy, nextPhase, rerecTarget, type RerecPhase } from '@/shade/lib/rerecognize';
+import { classifyFailure, initialVariant, isBusy, nextPhase, rerecSpec, rerecTarget, type RerecPhase } from '@/shade/lib/rerecognize';
 import { parseWords, readWords } from '@/shade/lib/speech-settings';
-import { modelOf, targetOf, type SpeechVariant } from '@/shade/lib/speech-variant';
+import { targetOf, type SpeechVariant } from '@/shade/lib/speech-variant';
 import { shadeToast } from '@/shade/lib/toasts';
 import { t, tf } from '@/shade/strings';
 
@@ -58,7 +58,7 @@ export function RerecognizeDialog({ open, onOpenChange, meetingId, folderPath, h
   const [variant, setVariant] = useState<SpeechVariant>(() =>
     initialVariant(transcriptModelConfig?.provider, transcriptModelConfig?.model, selectedLanguage, getLang()),
   );
-  const spec = modelOf(variant, transcriptModelConfig?.model);
+  const spec = rerecSpec(variant, transcriptModelConfig?.model);
   const model = useSpeechModel(spec);
   const [progress, setProgress] = useState(0);
   const [segments, setSegments] = useState(0);

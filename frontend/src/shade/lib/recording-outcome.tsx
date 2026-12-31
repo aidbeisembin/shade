@@ -25,15 +25,15 @@ import { checkContent, folderMismatch, rememberDevCheck, type ContentCheck } fro
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { hasTranscriptionModel } from './model-check';
 import { invoke } from '@tauri-apps/api/core';
-import { markDiscarded, purgeDiscarded } from './recording-marks';
+import { markDiscarded, markKept, purgeDiscarded } from './recording-marks';
 import { purgeExpiredTrash, restoreMeeting, trashMeeting } from './meeting-trash';
 import { shadeToast } from './toasts';
 import { RESULT_ACTION_MS, RESULT_MS, outcomeTimeout } from './notice-timing';
 import { corner } from './corner';
 import { notifyRestored } from './corner-messages';
 import { runCrashRecovery } from './crash-recovery';
-import { previewBackfillCard, runTitleBackfill, stillBusy } from './title-service';
-import { runAfterMeeting, type EnglishTally } from './english-heard';
+import { nameAfterRecording, nameRecentMeetings, previewBackfillCard, runTitleBackfill, stillBusy } from './title-service';
+import { runAfterMeeting, silentForeign, type EnglishTally } from './english-heard';
 import { englishDeps } from './english-heard-app';
 import { displayTitleBrief } from './format';
 import { t } from '@/shade/strings';
@@ -188,9 +188,10 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
   const recordingNow = useRef(recording.isRecording);
   recordingNow.current = recording.isRecording;
 
-  // id сохранённой встречи после «Остановить» (для «Услышан английский»): ловится в том же кадре,
-  // где встреча появилась. Название после «Остановить» больше не придумывается (задача 10.12.2026:
-  // название приходит с итогами), поэтому ожидание названия (полоса пикселей) здесь не берётся.
+  // id сохранённой встречи после «Остановить» (для «Услышан английский» и названия): ловится в том же
+  // кадре, где встреча появилась. Полоса пикселей вместо названия идёт, только пока отвечает модель.
+  /** Провайдер, на котором началась запись. */
+  const engine = useRef<string | null>(null);
   const awaitingId = useRef<{ before: string | null; resolve: (id: string) => void } | null>(null);
   useIsoLayoutEffect(() => {
     const wait = awaitingId.current;
@@ -347,17 +348,32 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
    * услышал английский. Счёт берётся сразу после сохранения (новая запись его обнуляет), переход
    * ждёт конца новой записи: Whisper Turbo не делит процессор с живым распознаванием.
    */
-  const englishSaved = useCallback(async (savedId: Promise<string | null>, folder: string | null, review: Promise<void> | null) => {
+  const englishSaved = useCallback(async (savedId: Promise<string | null>, folder: string | null, review: Promise<void> | null, silent: boolean) => {
     const id = await savedId;
     if (!id) return;
     const tally = await invoke<EnglishTally>('lang_guard_english_heard').catch(() => null);
-    if (!tally?.heard) return;
+    if (!tally?.heard && !silent) return;
     if (review) await review.catch(() => undefined);
     const meta = await invoke<{ folder_path?: string | null } | null>('api_get_meeting_metadata', { meetingId: id }).catch(() => null);
     if (!meta?.folder_path || folderMismatch(folder, meta.folder_path)) return;
     // Новая запись не мешает докачке модели; перераспознавание само ждёт её конца (english-heard.ts, waitIdle)
-    await runAfterMeeting(id, meta.folder_path, tally, englishDeps);
+    await runAfterMeeting(id, meta.folder_path, tally, englishDeps, silent);
   }, []);
+
+  const waitIdle = useCallback(async () => !(await stillBusy(() => recordingNow.current, TITLE_WAIT_TRIES, TITLE_WAIT_MS, sleep)), []);
+
+  /**
+   * Название по расшифровке (владелец 29.12.2026): последним, когда текст встречи уже окончательный
+   * (английский распознан заново) и проверка моделью её не убрала. Две модели разом не работают.
+   */
+  const nameSaved = useCallback(
+    async (savedId: Promise<string | null>, before: Array<Promise<void> | null>) => {
+      await Promise.allSettled(before);
+      const id = await savedId;
+      if (id) await nameAfterRecording(id, waitIdle);
+    },
+    [waitIdle],
+  );
 
   // При запуске: удалить из базы пустые записи, которые не успели удалить в прошлый
   // раз, и очистить корзину от встреч старше TRASH_TTL_DAYS (30 дней, discard-policy.ts)
@@ -373,7 +389,7 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
     // Один проход по старым встречам с названием-датой и готовыми итогами (title-backfill.ts):
     // после старта, в фоне, только локальной моделью; идёт запись - ждёт её конца
     const backfill = setTimeout(
-      () => void runTitleBackfill(async () => !(await stillBusy(() => recordingNow.current, TITLE_WAIT_TRIES, TITLE_WAIT_MS, sleep))),
+      () => void runTitleBackfill(waitIdle).then(() => nameRecentMeetings(waitIdle)),
       BACKFILL_DELAY_MS,
     );
     // Приложение живёт в трее неделями: срок корзины проверяется и раз в 6 часов
@@ -382,7 +398,7 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
       clearInterval(id);
       clearTimeout(backfill);
     };
-  }, []);
+  }, [waitIdle]);
 
   seconds.current = recording.activeDuration ?? seconds.current;
 
@@ -458,6 +474,18 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
           reason = 'начало записи не отслежено, сохраняем как есть';
         }
 
+        // Речь была, слов нет, распознавала GigaAM: человек говорил не на русском. Не выбрасываем,
+        // сохраняем и распознаём Whisper Turbo (english-heard.ts)
+        const silent =
+          verdict === 'empty' &&
+          silentForeign({ provider: engine.current ?? (await invoke<{ provider?: string } | null>('api_get_transcript_config').catch(() => null))?.provider ?? null, speechSeconds: detectorSeconds, chunks: vad, failed: noTextReason !== null });
+        if (silent) {
+          markKept(folder);
+          verdict = 'speech';
+          // i18n-ignore: журнал разработчика, не интерфейс
+          reason = 'речь была, GigaAM не дала текста: сохраняем и распознаём заново';
+        }
+
         // Журнал решения: одна строка на каждую остановку (консоль окна; логгер
         // приложения tauri-plugin-log в ядре не подключён, из интерфейса недоступен)
         // i18n-ignore: журнал разработчика, не интерфейс
@@ -498,7 +526,8 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
           setFinishing(null);
           await handle(true);
           const review = check ? reviewSaved(check, before, folder) : null;
-          void englishSaved(savedId, folder, review);
+          const english = englishSaved(savedId, folder, review, silent);
+          void nameSaved(savedId, [review, english]);
           return verdict;
         }
 
@@ -529,7 +558,7 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
         setFinishing(null);
       }
     },
-    [transcriptsRef, showNotice, reviewSaved, englishSaved],
+    [transcriptsRef, showNotice, reviewSaved, englishSaved, nameSaved],
   );
 
   const abandon = useCallback(async (handle: StopHandler) => {
@@ -566,6 +595,11 @@ export function ShadeRecordingProvider({ children }: { children: ReactNode }) {
         queueTotal.current = null;
         seconds.current = 0;
         liveRef.current = { ...EMPTY, tracking: true };
+        // Модель этой записи: сменили в настройках посреди записи - работает со следующей встречи
+        engine.current = null;
+        void invoke<{ provider?: string } | null>('api_get_transcript_config')
+          .then((c) => (engine.current = c?.provider ?? null))
+          .catch(() => undefined);
         setLive(liveRef.current);
       }),
       subscribe<{ chunks_queued?: number; duration?: number }>('transcription-progress', (e) => {

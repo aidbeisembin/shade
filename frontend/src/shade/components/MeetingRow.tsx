@@ -37,6 +37,8 @@ export interface MeetingListItem {
   folder_path?: string | null;
   /** Число реплик; null, если не удалось узнать. 0: запись без текста. */
   transcriptCount?: number | null;
+  /** Есть готовые итоги: известно вместе со списком, чтобы число «С итогами» не росло на глазах. */
+  hasSummary?: boolean;
   /** Догружается после списка; null, пока не пришло. */
   details: MeetingDetails | null;
 }
