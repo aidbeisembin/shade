@@ -24,6 +24,9 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { cn } from '@/shade/lib/utils';
 
+/** Прокрутили до конца: под кнопкой записи прятать нечего, растворение снизу уходит (.shade-edge-fade-bottom). */
+const markEnd = (el: HTMLElement) => el.toggleAttribute('data-end', el.scrollTop + el.clientHeight >= el.scrollHeight - 2);
+
 /** Класс is-scrolling на время прокрутки: по нему полоса проявляется (см. .shade-scroll). */
 export function useScrollActivity<T extends HTMLElement>(heroRef?: RefObject<HTMLElement>, root = false) {
   const ref = useRef<T>(null);
@@ -40,6 +43,7 @@ export function useScrollActivity<T extends HTMLElement>(heroRef?: RefObject<HTM
       clearTimeout(timer);
       timer = setTimeout(() => el.classList.remove('is-scrolling'), 900);
       setScrolled(el.scrollTop > 0);
+      markEnd(el);
       const hero = heroRef?.current;
       const bar = el.querySelector<HTMLElement>(':scope > .shade-head-wrap');
       // Название в полосе, когда заголовок страницы (первая строка hero) скрылся под ней
@@ -134,6 +138,7 @@ export function Page({ leading, title, titleAlways, actions, hero, children, lay
       const dock = parseFloat(getComputedStyle(el).getPropertyValue('--dock-space')) || 112;
       const bottom = end.getBoundingClientRect().bottom - el.getBoundingClientRect().top + el.scrollTop;
       el.toggleAttribute('data-fits', bottom + dock <= el.clientHeight);
+      markEnd(el);
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(measure);
@@ -178,7 +183,7 @@ export function Page({ leading, title, titleAlways, actions, hero, children, lay
         </div>
         </div>
         {/* Низ под капсулой записи: контент растворяется к низу (только если он длиннее экрана) */}
-        <div className="shade-edge-fade-bottom" aria-hidden />
+        <EdgeFade />
       </main>
     );
   }
@@ -191,9 +196,14 @@ export function Page({ leading, title, titleAlways, actions, hero, children, lay
         <div className={cn('shade-page-content w-full px-5 pb-[var(--dock-pad)]', header || hero ? 'pt-1' : 'pt-5')}>{children}</div>
       </div>
       {/* Низ под кнопкой записи: строки растворяются, как под шапкой (только если список длиннее экрана) */}
-      <div className="shade-edge-fade-bottom" aria-hidden />
+      <EdgeFade />
     </main>
   );
+}
+
+/** Плавное затемнение под кнопкой записи (globals.css). */
+function EdgeFade() {
+  return <div className="shade-edge-fade-bottom" aria-hidden />;
 }
 
 /**

@@ -29,7 +29,7 @@ Shade, Tauri 2. Свой слой: `frontend/src/shade/`, основная ве�
 `pnpm dev`, `localhost:3118/?mock=full`; подробно `docs/dev.md`. Тексты интерфейса только в `strings.ts` (ru и en), проверка `pnpm check:i18n`; английские снимки `?mock=demo-en`.
 
 ## Что читать (`docs/ui/`)
-Вид: `foundations.md`. Каркас: `frame.md`. Запись: `recording.md`. Итог, корзина: `recording-outcome.md`. Уведомления (док, угол, одна карточка): `notifications.md`. Главная, встреча, настройки, первый запуск: `meetings-list.md`, `meeting.md`, `settings.md`, `onboarding.md`. Оценка и отзыв: `feedback.md`.
+Вид: `foundations.md`. Каркас: `frame.md`. Запись: `recording.md`. Итог, корзина: `recording-outcome.md`. Уведомления (док, угол, одна карточка): `notifications.md`. Главная, встреча, настройки, первый запуск: `meetings-list.md`, `meeting.md`, `settings.md`, `onboarding.md`. Плашка созвона: `calls.md`. Оценка и отзыв: `feedback.md`.
 
 ## Ссылки в интерфейсе
 Текстовые ссылки синие без подчёркивания, только классом `SHADE_LINK` (`lib/link.ts`); кнопка-пилюля только для действия, главная кнопка у карточки одна. Подробно `docs/ui/foundations.md`, «Ссылки».

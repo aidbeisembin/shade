@@ -24,6 +24,57 @@ const TRAY_TEMPLATE_RGBA: &[u8] = include_bytes!("../icons/tray-template.rgba");
 #[cfg(target_os = "macos")]
 const TRAY_TEMPLATE_SIZE: u32 = 64;
 
+/// Shade: идёт созвон, про который плашкой больше не спрашиваем (call_detect). Подпись пункта на
+/// языке интерфейса; есть подпись - есть точка у значка.
+static CALL_OFFER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn call_offer() -> Option<String> {
+    CALL_OFFER.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+pub fn set_call_offer<R: Runtime>(app: &AppHandle<R>, label: Option<String>) {
+    let dot = label.is_some();
+    {
+        let mut now = CALL_OFFER.lock().unwrap_or_else(|e| e.into_inner());
+        if *now == label {
+            return;
+        }
+        *now = label;
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        // Без ожидания главного потока: зовут с блокировкой call_detect, её же ждёт главный поток
+        let _ = app.run_on_main_thread(move || {
+            let rgba = if dot { with_dot(TRAY_TEMPLATE_RGBA, TRAY_TEMPLATE_SIZE) } else { TRAY_TEMPLATE_RGBA.to_vec() };
+            let icon = Image::new_owned(rgba, TRAY_TEMPLATE_SIZE, TRAY_TEMPLATE_SIZE);
+            if let Err(e) = tray.set_icon_with_as_template(Some(icon), true) {
+                log::warn!("Tray: call dot not shown: {}", e);
+            }
+        });
+    }
+    update_tray_menu(app);
+}
+
+/// Точка в правом верхнем углу значка с просветом вокруг, чтобы не слиплась с силуэтом.
+#[cfg(target_os = "macos")]
+fn with_dot(rgba: &[u8], size: u32) -> Vec<u8> {
+    let s = size as f32;
+    let (cx, cy, r, gap) = (s * 0.84, s * 0.16, s * 0.15, s * 0.07);
+    let mut out = rgba.to_vec();
+    for y in 0..size {
+        for x in 0..size {
+            let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+            let i = ((y * size + x) * 4) as usize;
+            let dot = (r - d + 0.5).clamp(0.0, 1.0);
+            let keep = (d - r - gap + 0.5).clamp(0.0, 1.0);
+            let alpha = (out[i + 3] as f32 * keep).max(255.0 * dot);
+            out[i..i + 3].fill(0);
+            out[i + 3] = alpha.round() as u8;
+        }
+    }
+    out
+}
+
 pub fn create_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     // Start with default menu, will update with actual state after initialization
     // Pass can_record=true initially, will be updated by update_tray_menu immediately
@@ -348,6 +399,9 @@ fn build_menu<R: Runtime>(
     } else {
         match state {
             RecordingState::Stopped => {
+                if let Some(label) = call_offer() {
+                    builder = builder.item(&MenuItemBuilder::with_id("record_call", label).build(app)?);
+                }
                 builder = builder
                     .item(&MenuItemBuilder::with_id("toggle_recording", "Start Recording").build(app)?);
             }
@@ -428,5 +482,25 @@ pub(crate) fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
         }
     } else {
         log::warn!("Could not find main window");
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn call_dot_is_drawn_apart_from_the_logo() {
+        let out = with_dot(TRAY_TEMPLATE_RGBA, TRAY_TEMPLATE_SIZE);
+        let alpha = |x: u32, y: u32| out[((y * TRAY_TEMPLATE_SIZE + x) * 4 + 3) as usize];
+        assert_eq!(out.len(), TRAY_TEMPLATE_RGBA.len());
+        assert_eq!(alpha(53, 10), 255, "точка");
+        assert_eq!(alpha(53, 22), 0, "просвет под точкой");
+        // Левая половина значка прежняя
+        for y in 0..TRAY_TEMPLATE_SIZE {
+            for x in 0..32 {
+                assert_eq!(alpha(x, y), TRAY_TEMPLATE_RGBA[((y * TRAY_TEMPLATE_SIZE + x) * 4 + 3) as usize]);
+            }
+        }
     }
 }

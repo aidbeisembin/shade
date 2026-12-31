@@ -186,6 +186,14 @@ export function chooseLanguage(next: string, current: Speech, deps: ChoiceDeps):
   }
 }
 
+/** Отказались качать модель для нового языка, а нынешняя его понимает: меняется только язык. */
+export function chooseLanguageOnly(next: string, deps: ChoiceDeps): void {
+  dropPending(deps);
+  dropManual(deps);
+  deps.setLanguage(next);
+  log(deps, `язык ${next}, модель прежняя: качать другую не стали`);
+}
+
 async function revert(before: Speech, deps: ChoiceDeps): Promise<void> {
   dropPending(deps);
   dropManual(deps);

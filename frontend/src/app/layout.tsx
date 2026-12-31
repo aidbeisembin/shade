@@ -18,7 +18,7 @@ import { ConfigProvider, useConfig } from '@/contexts/ConfigContext'
 import { OnboardingProvider } from '@/contexts/OnboardingContext'
 import { loadBetaFeatures } from '@/types/betaFeatures'
 import { DownloadProgressToastProvider } from '@/components/shared/DownloadProgressToast'
-import { ImportDropOverlay } from '@/components/ImportAudio/ImportDropOverlay'
+import { ImportDropHint } from '@/shade/components/ImportDropHint'
 import { ImportDialogProvider } from '@/contexts/ImportDialogContext'
 import { isAudioExtension, getAudioFormatsDisplayList } from '@/constants/audioFormats'
 import { themeScript } from '@/shade/lib/theme'
@@ -27,6 +27,7 @@ import { TooltipProvider as ShadeTooltipProvider } from '@/shade/components/ui/t
 import { ShadeToaster } from '@/shade/components/ShadeToaster'
 import { RecordDock } from '@/shade/components/RecordDock'
 import { SpeechKeeper } from '@/shade/components/SpeechKeeper'
+import { CallKeeper } from '@/shade/components/CallKeeper'
 import { WindowBar } from '@/shade/components/WindowBar'
 import { LaunchScreen } from '@/shade/components/LaunchScreen'
 import { ImportDialog as ShadeImportDialog } from '@/shade/components/ImportDialog'
@@ -332,6 +333,8 @@ export default function RootLayout({
                                           <RecordDock />
                                           {/* Вариант языка встреч: докачка, замена GigaAM, предложение (без разметки) */}
                                           <SpeechKeeper />
+                                          {/* Созвоны: запись по нажатию на плашку, автозапуск (без разметки) */}
+                                          <CallKeeper />
                                         </div>
                                       </div>
                                     </div>
@@ -340,7 +343,7 @@ export default function RootLayout({
                               </ShadeIcons>
                             )}
                             {/* Import audio overlay and dialog */}
-                            <ImportDropOverlay visible={showDropOverlay} />
+                            <ImportDropHint visible={showDropOverlay} />
                             <ConditionalImportDialog
                               showImportDialog={showImportDialog}
                               handleImportDialogClose={handleImportDialogClose}

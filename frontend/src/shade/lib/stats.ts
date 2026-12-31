@@ -1,4 +1,4 @@
-// Анонимная статистика (Aptabase, регион EU). Четыре события, больше ничего:
+// Анонимная статистика (Aptabase, регион EU). Пять событий, больше ничего:
 //   app_started             запуск приложения, один раз за запуск
 //   app_recording_started   началась запись; с моделью распознавания из закрытого списка
 //                           (speech-choice.ts: gigaam, whisper-turbo...; иное - other), которая
@@ -7,6 +7,8 @@
 //   app_summary_failed      итоги, о которых попросили, не получились; с классом ошибки
 //                           (summary-error.ts: model_missing, offline, empty_answer...), без
 //                           сырой строки ядра и без текста встречи
+//   app_call_offer          плашка «Созвон в …»: показана, записали или закрыли (answer: shown,
+//                           recorded, closed). Без названия программы
 // С каждым событием уходят версия Shade, macOS (от ядра, system-info.ts; если ядро не ответило,
 // по строке браузера окна, тогда часто «unknown»), язык интерфейса и случайный номер сессии,
 // живущий до закрытия приложения.
@@ -32,11 +34,16 @@ export const STATS_APP_KEY = 'A-EU-2286768688';
 export const STATS_KEY = 'shade.stats.enabled';
 export const STATS_TIMEOUT_MS = 8_000;
 
-export const STATS_EVENTS = ['app_started', 'app_recording_started', 'app_summary_ready', 'app_summary_failed'] as const;
+export const STATS_EVENTS = ['app_started', 'app_recording_started', 'app_summary_ready', 'app_summary_failed', 'app_call_offer'] as const;
 export type StatsEvent = (typeof STATS_EVENTS)[number];
 
-/** Свойства события: класс ошибки итогов и модель записи, оба из закрытых списков. */
+/** Что стало с плашкой созвона. */
+export const CALL_ANSWERS = ['shown', 'recorded', 'closed'] as const;
+export type CallAnswer = (typeof CALL_ANSWERS)[number];
+
+/** Свойства события: класс ошибки итогов, модель записи и ответ на плашку, все из закрытых списков. */
 export interface StatsProps {
+  answer?: CallAnswer;
   cls?: SummaryErrorClass;
   model?: ModelId | null;
 }
@@ -70,6 +77,7 @@ export function statsBody(
   if (name === 'app_summary_failed') extra.cls = isSummaryErrorClass(props.cls) ? props.cls : 'unknown';
   // Модель только у начала записи и только из списка карточек: имя файла модели сюда не попадёт
   if (name === 'app_recording_started') extra.model = props.model && STATS_MODELS.includes(props.model) ? props.model : 'other';
+  if (name === 'app_call_offer') extra.answer = props.answer && CALL_ANSWERS.includes(props.answer) ? props.answer : 'unknown';
   return {
     timestamp: deps.now().toISOString(),
     sessionId: deps.session(),

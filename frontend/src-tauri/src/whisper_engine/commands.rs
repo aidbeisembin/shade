@@ -210,8 +210,16 @@ pub async fn whisper_is_model_loaded() -> Result<bool, String> {
     }
 }
 
+/// Есть ли чем распознавать при выбранной Whisper: своя модель или, пока она качается, TinyASR
+/// (audio/transcription/engine.rs, `tinyasr_instead_of_whisper`).
 #[command]
 pub async fn whisper_has_available_models() -> Result<bool, String> {
+    let language = crate::get_language_preference_internal();
+    Ok(whisper_is_downloaded().await? || crate::tinyasr_engine::light::can_replace(language.as_deref()).await)
+}
+
+/// Скачана ли хоть одна модель Whisper.
+pub async fn whisper_is_downloaded() -> Result<bool, String> {
     let engine = {
         let guard = WHISPER_ENGINE.lock().unwrap();
         guard.as_ref().cloned()

@@ -1,0 +1,19 @@
+[package]
+name = "call-probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Замер сигналов созвона для Shade: микрофон, звук и пометка звонка по программам, без записи звука"
+
+[dependencies]
+cidre = { git = "https://github.com/yury/cidre", rev = "a9587fa", features = ["av"] }
+
+# Своя рабочая область: программа замера не тянет за собой сборку Shade
+[workspace]
+
+# Без этого на macOS 27 библиотеки макросов портятся при обрезке символов, и сборка падает
+[profile.release]
+strip = "none"
+
+[profile.release.build-override]
+strip = "none"

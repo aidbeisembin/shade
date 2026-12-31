@@ -43,6 +43,9 @@ pub mod crash_recovery;
 mod early;
 // Shade: жесты «назад» и «вперёд» в окне на macOS
 mod nav_gestures;
+// Shade: замечает созвон и предлагает его записать (macOS 14+)
+#[cfg(target_os = "macos")]
+pub mod call_detect;
 pub mod database;
 pub mod notifications;
 pub mod ollama;
@@ -50,6 +53,7 @@ pub mod onboarding;
 pub mod openai;
 pub mod anthropic;
 pub mod gigaam_engine;
+pub mod tinyasr_engine;
 pub mod groq;
 pub mod openrouter;
 pub mod parakeet_engine;
@@ -733,6 +737,13 @@ pub fn run() {
             gigaam_engine::commands::gigaam_download_model,
             gigaam_engine::commands::gigaam_cancel_download,
             gigaam_engine::commands::gigaam_delete_corrupted_model,
+            // TinyASR (черновик живого текста): загрузка и обзор модели
+            tinyasr_engine::commands::tinyasr_init,
+            tinyasr_engine::commands::tinyasr_get_available_models,
+            tinyasr_engine::commands::tinyasr_has_available_models,
+            tinyasr_engine::commands::tinyasr_download_model,
+            tinyasr_engine::commands::tinyasr_cancel_download,
+            tinyasr_engine::commands::tinyasr_delete_corrupted_model,
             // Parallel processing commands
             whisper_engine::parallel_commands::initialize_parallel_processor,
             whisper_engine::parallel_commands::start_parallel_processing,
@@ -842,6 +853,28 @@ pub fn run() {
             audio::recording_preferences::open_recordings_folder,
             shade_diag::shade_system_info,
             shade_diag::shade_show_log,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::calls_ready,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::calls_settings,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::calls_set_enabled,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::calls_unmute,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::calls_start_failed,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::calls_set_login_item,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::calls_login_offered,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::call_view,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::call_size,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::call_answer,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::call_menu,
             audio::recording_preferences::select_recording_folder,
             audio::recording_preferences::get_available_audio_backends,
             audio::recording_preferences::get_current_audio_backend,
