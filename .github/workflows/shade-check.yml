@@ -150,6 +150,13 @@ jobs:
           CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
         run: cargo test -p shade --lib -- audio::session_watch
 
+      # Созвон: когда предлагать запись, когда уйти и замолчать, какие программы вообще спрашивать, чтение
+      # сигналов без разрешений. Таблица: docs/isolation.md, раздел 29.
+      - name: 'Call offer (cargo test -p shade --lib -- call_detect)'
+        env:
+          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
+        run: cargo test -p shade --lib -- call_detect
+
       # GigaAM (русский): каталог, отказ модели (нет, повреждена, ядро не загрузило), разбор куска
       # длиннее 25 с, жадный RNN-T, признаки звука против эталона onnx-asr, и сверка текста с
       # onnx-asr на открытых записях (tests/fixtures/gigaam). Модель (226 МБ) качает штатный

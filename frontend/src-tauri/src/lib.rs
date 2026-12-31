@@ -43,6 +43,9 @@ pub mod crash_recovery;
 mod early;
 // Shade: жесты «назад» и «вперёд» в окне на macOS
 mod nav_gestures;
+// Shade: замечает созвон и предлагает его записать (macOS 14+)
+#[cfg(target_os = "macos")]
+pub mod call_detect;
 pub mod database;
 pub mod notifications;
 pub mod ollama;

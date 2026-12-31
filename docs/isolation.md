@@ -546,6 +546,8 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 | Файл | Что |
 |---|---|
 | `src-tauri/src/call_detect/signals.rs` | новый: чтение трёх сигналов по программам |
+| `src-tauri/src/call_detect/apps.rs` | новый: про какие программы спрашиваем, остальное молчит |
+| `src-tauri/src/call_detect/engine.rs` | новый: чистая логика показа, без окон и часов |
 | `src-tauri/tools/call-probe/` | новая программа замера, в сборку Shade не входит |
 
 | Случай | Ожидаемое | Тест или замер |
@@ -556,3 +558,30 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 | Помощник Chrome | Сводится к Chrome | `helper_path_leads_to_the_outer_app`, замер |
 | Незнакомая пометка | Не выходит из чтения | `marks_are_known_texts_only` |
 | Свой процесс и свой WebKit | Не видны | `main_bundle_id` |
+
+Когда предлагать запись (`engine.rs`, тесты там же, `cargo test -p shade --lib -- call_detect`):
+
+| Случай | Ожидаемое | Тест |
+|---|---|---|
+| Программа для звонков: микрофон и звук 5 с | Плашка | `call_app_shows_after_five_seconds` |
+| Проверка звука или камеры короче 5 с | Молчим | `mic_check_shorter_than_five_seconds_is_silent` |
+| Голосовое в Telegram: микрофон без звука | Молчим | `voice_message_has_no_sound_and_is_silent` |
+| Голосовой ввод в Chromium: пометки нет | Молчим | `voice_input_in_chromium_has_no_mark_and_is_silent` |
+| Зал ожидания, вход с выключенным микрофоном | Молчим, пока микрофон не включат | `waiting_room_without_mic_is_silent_until_mic_is_on` |
+| Вкладка WebRTC висит без микрофона | Молчим, следующий звонок она не прячет | `idle_webrtc_tab_*` |
+| Safari, Firefox | 8 с | `safari_waits_eight_seconds` |
+| Незнакомая программа, OBS, диктовка | Молчим всегда | `unknown_app_is_never_offered`, `unknown_dictation_and_recorders_are_never_offered` |
+| Звонок шёл до запуска Shade | Одна плашка | `call_already_running_at_launch_is_offered_once` |
+| Смена наушников, обрыв связи до 60 с | Тот же звонок | `headphones_swap_is_the_same_call`, `mic_free_for_59_seconds_*` |
+| Страница отпустила микрофон, собеседников слышно | Тот же звонок сколько угодно | `long_mute_in_chromium_is_the_same_call` |
+| Два звонка сразу | По очереди, плашка одна | `two_calls_are_offered_one_after_another` |
+| 12 с без ответа; под указателем | Уходит; отсчёт стоит | `leaves_after_twelve_seconds_*`, `hover_stops_the_countdown` |
+| Звонок кончился раньше ответа | Уходит, отказом не считается | `call_that_ends_first_*` |
+| Два отказа или молчания подряд | Только точка и пункт меню | `after_two_misses_only_the_menu_offers` |
+| Запись в этой программе | Счёт с нуля | `recording_from_the_menu_resets_the_count`, `misses_must_be_in_a_row` |
+| Запись идёт или начата из окна | Молчим, плашка уходит | `silent_while_recording_*`, `recording_from_the_window_*` |
+| Модель не скачана, нет доступа к микрофону | Про этот звонок больше не спрашиваем | `failed_start_does_not_ask_again_about_this_call` |
+| Ответ о старте потерялся | Через 45 с снова замечаем звонки | `lost_start_answer_does_not_silence_forever` |
+| «Не спрашивать для …», общий выключатель | Ни плашки, ни точки; возврат с чистым счётом | `muted_app_*`, `returned_app_*`, `main_switch_*` |
+| Сбой чтения | Молчим; это не звонок и не конец звонка | `broken_reading_*` |
+| Сон Mac | Время стоит, звонок тот же | `sleep_is_the_same_call` |
