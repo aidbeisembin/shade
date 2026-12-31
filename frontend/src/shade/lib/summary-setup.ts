@@ -140,6 +140,14 @@ export function builtinTitle(displayName: string): string {
   return displayName.replace(/\s*\([^)]*\)\s*$/, '').trim() || displayName;
 }
 
+/** Встроенные модели от самой точной к самой простой (владелец 28.12.2026); незнакомые в конце, как у ядра. */
+const BEST_FIRST = ['qwen3.5:4b', 'gemma3:4b', 'qwen3.5:2b', 'gemma3:1b'];
+
+export function bestFirst<T extends { name: string }>(models: readonly T[]): T[] {
+  const place = (m: T) => (BEST_FIRST.includes(m.name) ? BEST_FIRST.indexOf(m.name) : BEST_FIRST.length);
+  return [...models].sort((a, b) => place(a) - place(b));
+}
+
 /** Состояние встроенной модели из `builtin_ai_list_models`. */
 export type BuiltinStatus = 'not_downloaded' | 'downloading' | 'available' | 'corrupted' | 'error';
 

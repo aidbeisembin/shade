@@ -137,10 +137,11 @@ jobs:
       # жёсткого порога, тишина и шум без кусков, последний кусок при остановке, таймкоды; понижение
       # частоты 48 -> 16 кГц без наложения частот, сдвига времени и потери длины (PR Б, раздел 16).
       # Silero идёт через тот же onnxruntime, что Parakeet. Таблица случаев: docs/isolation.md, разделы 12 и 16.
-      - name: Live speech pieces (cargo test -p shade --lib -- audio::vad audio::pipeline::tests)
+      # Там же: какие куски слушает определитель языка и одна строка о длинном куске (раздел 25).
+      - name: Live speech pieces (cargo test -p shade --lib -- audio::vad audio::pipeline::tests audio::transcription::worker audio::draft tinyasr_engine)
         env:
           CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
-        run: cargo test -p shade --lib -- audio::vad audio::pipeline::tests
+        run: cargo test -p shade --lib -- audio::vad audio::pipeline::tests audio::transcription::worker audio::draft tinyasr_engine
 
       # Сторож записи и счётчик тишины: источник пропал и вернулся, оба молчат, речь на 9-й минуте,
       # речь между вопросом и остановкой, пауза, только звук компьютера. Таблица: docs/isolation.md, раздел 16.
@@ -148,6 +149,13 @@ jobs:
         env:
           CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
         run: cargo test -p shade --lib -- audio::session_watch
+
+      # Созвон: когда предлагать запись, когда уйти и замолчать, какие программы вообще спрашивать, чтение
+      # сигналов без разрешений. Таблица: docs/isolation.md, раздел 29.
+      - name: 'Call offer (cargo test -p shade --lib -- call_detect)'
+        env:
+          CMAKE_DISABLE_FIND_PACKAGE_OpenSSL: 'TRUE'
+        run: cargo test -p shade --lib -- call_detect
 
       # GigaAM (русский): каталог, отказ модели (нет, повреждена, ядро не загрузило), разбор куска
       # длиннее 25 с, жадный RNN-T, признаки звука против эталона onnx-asr, и сверка текста с

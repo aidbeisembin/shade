@@ -133,7 +133,7 @@ export function ShadeSidebar() {
 
       <div className="mt-3 flex flex-col items-center gap-3">
         {/* Пока провайдеры не прочитаны, не «Неизвестно», а скелетон знака */}
-        {privacyLoading ? <Skeleton className="size-12 rounded-full" /> : <PrivacyChip privacy={privacy} compact />}
+        {privacyLoading ? <Skeleton className="size-12 rounded-full" /> : <PrivacyChip privacy={privacy} />}
         <ThemeSwitcher />
       </div>
     </aside>

@@ -36,10 +36,11 @@ export const WHISPER_TURBO_FULL = 'large-v3-turbo';
 export const GIGAAM_PROVIDER = 'gigaam';
 export const PARAKEET_PROVIDER = 'parakeet';
 export const GIGAAM_MODEL = 'gigaam-v3-e2e-rnnt';
+export const TINYASR_MODEL = 'tinyasr-en-ru-uk';
 
 /** Модель, которую надо скачать для варианта: движок, имя, размер для подписи (каталог ядра). */
 export interface SpeechModelSpec {
-  engine: 'whisper' | 'gigaam' | 'parakeet';
+  engine: 'whisper' | 'gigaam' | 'parakeet' | 'tinyasr';
   provider: typeof WHISPER_PROVIDER | typeof GIGAAM_PROVIDER | typeof PARAKEET_PROVIDER;
   model: string;
   mb: number;
@@ -48,6 +49,34 @@ export interface SpeechModelSpec {
 export const WHISPER_TURBO_SPEC: SpeechModelSpec = { engine: 'whisper', provider: WHISPER_PROVIDER, model: WHISPER_TURBO, mb: 547 };
 export const WHISPER_TURBO_FULL_SPEC: SpeechModelSpec = { engine: 'whisper', provider: WHISPER_PROVIDER, model: WHISPER_TURBO_FULL, mb: 1549 };
 export const GIGAAM_SPEC: SpeechModelSpec = { engine: 'gigaam', provider: GIGAAM_PROVIDER, model: GIGAAM_MODEL, mb: 225 };
+
+/**
+ * TinyASR: черновик живого текста (src-tauri/src/audio/draft.rs) и карточка «Лёгкая». В настройки
+ * пишется провайдером GigaAM со своим именем модели: прежняя версия Shade имени не смотрит и после
+ * отката распознаёт на GigaAM, а незнакомый провайдер остановил бы у неё запись.
+ */
+export const TINYASR_SPEC: SpeechModelSpec = { engine: 'tinyasr', provider: GIGAAM_PROVIDER, model: TINYASR_MODEL, mb: 34 };
+
+export function isTinyasr(provider: string | null | undefined, model: string | null | undefined): boolean {
+  return provider === TINYASR_SPEC.provider && model === TINYASR_MODEL;
+}
+
+/**
+ * Нужен ли определитель языка (Whisper tiny, 75 МБ): он находит английские фразы у GigaAM и у
+ * «Лёгкой». Встреча на английском идёт на «Лёгкой» сразу по-английски, там он лишний.
+ */
+export function wantsGuard(provider: string | null | undefined, model: string | null | undefined, language: string | null | undefined): boolean {
+  return provider === GIGAAM_PROVIDER && !(isTinyasr(provider, model) && language === 'en');
+}
+
+/**
+ * Бывает ли у записи черновик: только русский и английский. То же правило в ядре
+ * (`draft_language`); здесь оно решает, качать ли модель.
+ */
+export function wantsDraft(provider: string | null | undefined, language: string | null | undefined): boolean {
+  if (provider === GIGAAM_PROVIDER) return true;
+  return language === 'ru' || language === 'en' || language === RU_EN_LANG;
+}
 
 /** Модель Whisper Turbo: сжатая (по умолчанию) или полная. */
 export function isWhisperTurbo(model: string | null | undefined): boolean {
@@ -67,10 +96,11 @@ export function modelOf(variant: SpeechVariant, currentModel?: string | null): S
 export const OTHER_DEFAULT_LANG = 'en';
 
 /**
- * Вариант по сохранённым движку и языку; `null`: движок выбран вручную (Parakeet, модель
+ * Вариант по сохранённым движку и языку; `null`: движок выбран вручную (TinyASR, Parakeet, модель
  * Whisper не Turbo, облачный провайдер оригинала).
  */
 export function variantOf(provider: string | null | undefined, model: string | null | undefined, language: string | null | undefined): SpeechVariant | null {
+  if (isTinyasr(provider, model)) return null;
   if (provider === GIGAAM_PROVIDER) return 'ru';
   if (provider !== WHISPER_PROVIDER || !isWhisperTurbo(model)) return null;
   if (language === 'ru') return 'ru-terms';
