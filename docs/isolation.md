@@ -538,3 +538,29 @@ Parakeet скачивается с Hugging Face (`istupakov/parakeet-tdt-0.6b-v*
 | Статистика | `tinyasr` в закрытом списке, имя файла не уходит | `stats.test.ts` |
 | Parakeet или Whisper Tiny выбраны либо скачаны | Остаются в списке и работают | `speech-choice.test.ts` («у кого они выбраны…») |
 | «Удалить» TinyASR | Нельзя, пока она пишет черновик | `speech-choice.test.ts` («не удаляется…») |
+
+## 29. Правки ядра: журнал без текста и названий встреч
+
+Разрешение владельца 2026-12-31, только на журнал. Команды, события, форматы данных, миграции и ключи не меняются. Встречи, записи и база не затронуты. Меняется текст трёх ошибок, которые раньше цитировали ответ модели.
+
+- Вызовы журнала в `worker.rs`, `whisper_engine.rs`, `import.rs`, `retranscription.rs`, `summary/commands.rs`, `lib.rs`, `recording_commands.rs`, `recording_saver.rs`, `crash_recovery/mod.rs`, `notifications/commands.rs`, `decoder.rs`, `encode.rs`, `api.rs`: вместо текста и названия число знаков, id встречи или код.
+- `summary_engine/client.rs`, `sidecar.rs`: ошибка разбора ответа называет его размер, а не сам ответ.
+- `shade_diag.rs`: `scrub` чистит каждую строку перед записью в файл, `purge_old_logs` один раз удаляет прежние журналы.
+- `shade_diag_guard.rs` (только тесты): сторож в CI, список разобранных значений `tests/fixtures/log-values.txt`.
+
+| Вход | Ожидаемое | При отказе | Тест |
+|---|---|---|---|
+| Кусок речи распознан (Whisper, Parakeet, GigaAM, TinyASR), импорт, «Распознать заново» | В журнале число знаков | - | `no_meeting_text_in_logs`, `guard_catches_the_old_leaks` |
+| Экран спрашивает состояние итогов, запись начата с названием, поиск по встречам | id встречи, «есть название», длина запроса | - | те же |
+| Восстановление после сбоя | id встречи без имени папки | Папка не восстановлена: причина без имени папки | те же |
+| Путь к папке встречи, в названии пробелы, апостроф, кавычки | `~/…/audio.mp4` | Имя незнакомо: `~/…` | `scrub_drops_meeting_folders_and_home`, `scrub_survives_quotes_in_meeting_names` |
+| Импорт файла «ACME_layoffs.mp4» | `~/…` | - | `scrub_drops_names_of_files_the_person_chose` |
+| Ошибка разбора цитирует реплику; провайдер вернул в ошибке текст запроса | Вид ошибки и код ответа, цитаты нет | Сама ошибка на экране прежняя | `scrub_drops_text_quoted_by_errors` |
+| ffmpeg не открыл импортированный файл | Код и длина вывода: в выводе бывает заголовок файла | Ошибка на экране прежняя | `no_meeting_text_in_logs` |
+| Первый запуск новой версии | `shade.log`, `shade.1.log`, `shade.2.log` удалены, другие файлы на месте | Удалить нельзя: файл обнуляется. Нельзя и это: предупреждение в журнале, приложение работает, следующий запуск повторит | `old_logs_are_purged_once`, `purge_empties_what_it_cannot_delete_and_retries`, `purge_failure_leaves_no_mark`, `smoke-upgrade.sh` |
+| Второй запуск | Свежий журнал цел | - | `old_logs_are_purged_once` |
+| Новый Mac, журналов нет | Только отметка `.no-meeting-text` | Папку не создать: журнал только в консоль, как раньше | `purge_on_a_new_computer_only_leaves_a_mark` |
+| В коде появился вызов журнала с новым значением | CI падает и называет файл, строку и что делать | - | `guard_catches_the_old_leaks`, `guard_lets_lengths_and_ids_through` |
+| Макрос журнала под другим именем | CI падает | - | `journal_macros_are_known_by_name` |
+
+Чего сторож не видит: текст под разрешённым именем (`let model = &title`). Консоль (stderr) `scrub` не проходит, в файл она не пишется.

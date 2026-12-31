@@ -421,11 +421,10 @@ pub async fn api_get_summary<R: Runtime>(
             };
 
             log_info!(
-                "Summary status for {}: {}, has_data: {}, meeting_name: {:?}",
+                "Summary status for {}: {}, has_data: {}",
                 meeting_id,
                 status,
-                response.data.is_some(),
-                response.meeting_name
+                response.data.is_some()
             );
             Ok(response)
         }

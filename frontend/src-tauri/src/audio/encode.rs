@@ -82,16 +82,13 @@ pub fn encode_single_audio(
     debug!("Waiting for FFmpeg process to exit");
     let output = ffmpeg.wait_with_output().unwrap();
     let status = output.status;
-    let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     debug!("FFmpeg process exited with status: {}", status);
-    debug!("FFmpeg stdout: {}", stdout);
-    debug!("FFmpeg stderr: {}", stderr);
 
     if !status.success() {
         error!("FFmpeg process failed with status: {}", status);
-        error!("FFmpeg stderr: {}", stderr);
+        error!("FFmpeg stderr: {} chars", stderr.chars().count());
         return Err(anyhow::anyhow!(
             "FFmpeg process failed with status: {}",
             status
