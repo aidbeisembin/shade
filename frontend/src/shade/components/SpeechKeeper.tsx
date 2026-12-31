@@ -3,18 +3,20 @@
 // Без разметки: следит за распознаванием в фоне, пока открыто приложение (app/layout.tsx).
 //  1. Ожидающий вариант (lib/speech-switch.ts): докачивает его модель после перезапуска и, когда
 //     она готова, записывает движок и язык. До этого распознаёт прежний движок.
-//  2. Замена GigaAM на запись (событие ядра `transcription-engine-fallback`): карточка в стопке
-//     «Распознаёт Whisper · GigaAM не скачана» с переходом в настройки. Запись идёт.
+//  2. Замена модели на запись (событие ядра `transcription-engine-fallback`): карточка в стопке
+//     «Распознаёт TinyASR · GigaAM ещё скачивается» с переходом в настройки. Запись идёт.
 //  3. Предложение GigaAM (один раз) тем, у кого язык встреч русский и кто пользовался Shade до
 //     этой версии. Крестик: отказ запоминается. «Попробовать»: выбор варианта «Русский», модель
 //     качается, настройки распознавания открываются, чтобы был виден ход загрузки.
 //  4. «Услышан английский» (lib/english-heard.ts): даёт потоку прочитать выбранный вариант (движок поток не меняет) и,
-//     пока выбран «Русский» (GigaAM), молча качает модель определителя языка (Whisper tiny, 75 МБ).
+//     пока выбрана GigaAM или TinyASR, молча качает модель определителя языка (Whisper tiny, 75 МБ).
 //     Не скачалась: английский не проверяется, запись и текст GigaAM идут как раньше.
 //  5. Перевод с Parakeet первого запуска (lib/parakeet-migration.ts): вместо предложения GigaAM
 //     модель по языку интерфейса качается в фоне, потом одна карточка «Распознавание обновлено».
 //  6. Ручная модель из «Другие модели», которая качается (lib/speech-choice-app.ts): когда скачана,
 //     записывает её. До этого распознаёт прежняя.
+//  7. Модель черновика живого текста (TinyASR, 34 МБ, lib/live-draft.ts): молча качается, если язык
+//     встреч русский или английский. Не скачалась: живой текст идёт кусками, как раньше.
 
 import { useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -39,7 +41,9 @@ import {
   readOfferAnswer,
   saveOfferAnswer,
   shouldOfferGigaam,
-  variantOf,
+  TINYASR_SPEC,
+  wantsDraft,
+  wantsGuard,
   WHISPER_TURBO_SPEC,
   type FallbackKind,
   type SpeechTarget,
@@ -136,18 +140,20 @@ export function SpeechKeeper() {
     });
   }, [manual, manualModel.state.ready, transcriptModelConfig, choiceDeps]);
 
-  // 2. Замена GigaAM на эту запись
+  // 2. Выбранная модель не готова, эту запись распознаёт другая
   useEffect(() => {
-    const off = listen<{ to?: string; kind?: string; reason?: string }>('transcription-engine-fallback', (event) => {
-      const { to, kind, reason } = event.payload ?? {};
-      log(`GigaAM не готова, запись на ${to}`, reason);
+    const off = listen<{ from?: string; to?: string; kind?: string; reason?: string }>('transcription-engine-fallback', (event) => {
+      const { from, to, kind, reason } = event.payload ?? {};
+      const name = engineName(from ?? currentRef.current.provider, currentRef.current.model);
+      log(`${name} не готова, запись на ${to}`, reason);
       corner.show({
         id: 'gigaam-fallback',
         timeout: null,
         view: {
-          icon: 'problem',
+          // Модель ещё качается - это ход дела, а не сбой: красный значок только у настоящей поломки
+          icon: fallbackKind(kind) === 'downloading' ? 'info' : 'problem',
           title: tf('fallbackTitle', { engine: engineName(to ?? '', null) }),
-          hint: t(FALLBACK_HINT[fallbackKind(kind)]),
+          hint: tf(FALLBACK_HINT[fallbackKind(kind)], { name }),
           action: { label: t('fallbackAction'), onClick: () => router.push(SETTINGS) },
         },
       });
@@ -235,10 +241,16 @@ export function SpeechKeeper() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  const onGigaam = variantOf(transcriptModelConfig?.provider, transcriptModelConfig?.model, selectedLanguage) === 'ru';
+  const guardWanted = wantsGuard(transcriptModelConfig?.provider, transcriptModelConfig?.model, selectedLanguage);
   useEffect(() => {
-    if (onGigaam && !isRecording) void ensureSpeechModel(GUARD_SPEC);
-  }, [onGigaam, isRecording]);
+    if (guardWanted && !isRecording) void ensureSpeechModel(GUARD_SPEC);
+  }, [guardWanted, isRecording]);
+
+  // 7. Черновик живого текста
+  const draftWanted = Boolean(transcriptModelConfig) && wantsDraft(transcriptModelConfig?.provider, selectedLanguage);
+  useEffect(() => {
+    if (draftWanted && !isRecording) void ensureSpeechModel(TINYASR_SPEC);
+  }, [draftWanted, isRecording]);
 
   // Запись началась, а предложение висит: убрать, вернётся при следующем запуске
   useEffect(() => {

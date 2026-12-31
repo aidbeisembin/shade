@@ -311,13 +311,13 @@ describe('Настройки: подпись не длиннее двух стр
   const ROW = [
     'interfaceLanguageHint', 'langOptRuHint', 'langCapEn', 'langOptRuEnHint', 'langCapOther', 'notificationsHint', 'notificationsNoPermission',
     'micRowHint', 'systemAudioRowHint', 'devicesLoadFailed', 'autoSaveOffHint', 'settingsDevicesLocked',
-    'speechWordsHint', 'modelNowName',
+    'speechWordsHint', 'modelForLang',
     'summaryHintBuiltin', 'summaryHintOllama', 'summaryHintOllamaRemote', 'summaryHintCloud', 'summaryHintServer', 'summaryHintPending', 'summaryHintUnset',
     'summaryKeyHint', 'summaryOllamaHint', 'summaryOllamaMissing', 'summaryServerHint', 'summaryServerKeyHint', 'summaryLangHint',
     'feedbackRowHint', 'feedbackAskHint', 'statsHint', 'licensesHint',
   ];
   const LIST = [
-    'modelGigaamAbout', 'modelTurboAbout', 'modelParakeetAbout', 'modelLargeAbout', 'modelMediumAbout', 'modelSmallAbout', 'modelBaseAbout', 'modelTinyAbout',
+    'modelGigaamFor', 'modelTurboFor', 'modelTinyasrFor', 'modelGigaamSwitches', 'modelParakeetAbout', 'modelLargeAbout', 'modelMediumAbout', 'modelSmallAbout', 'modelBaseAbout', 'modelTinyAbout',
     'modelUnfitNoEnglish', 'modelUnfitOnlyRussian', 'modelUnfitNoLanguage',
     'summaryGemma1About', 'summaryGemma4About', 'summaryQwen2About', 'summaryQwen4About',
   ];
@@ -337,5 +337,15 @@ describe('Настройки: подпись не длиннее двух стр
   test('описание в строке списка: до 120 знаков', () => check(LIST, 120));
   test('метка у модели одним словом', () => {
     for (const d of [ruD, enD]) expect((d.modelBadge as string).trim().split(/\s+/)).toHaveLength(1);
+  });
+});
+
+// «Полотно текста никто не читает» (владелец 31.12.2026, docs/ui/foundations.md, «Меньше текста»).
+// Новая строка: до 80 знаков по-русски, до 90 по-английски; не влезает - число, шкала или значок.
+// Исключений нет: старые длинные строки сокращены 31.12.2026.
+describe('меньше текста', () => {
+  const isLong = (k: string) => texts(ruD[k]).some((s) => s.length > 80) || texts(enD[k]).some((s) => s.length > 90);
+  test('длинных строк нет', () => {
+    expect(keys.filter(isLong)).toEqual([]);
   });
 });

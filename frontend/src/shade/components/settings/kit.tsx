@@ -157,7 +157,43 @@ export function Badge({ children }: { children: string }) {
 }
 
 /**
- * Строка списка выбора: кружок, название, метка, описание; справа одно действие (`side`), стоит
+ * Текст, который меняется на месте (описание модели, ход её загрузки): высота сразу по самому длинному
+ * из возможных, поэтому карточки и строки не прыгают (владелец 28.12.2026). Остальные варианты лежат
+ * под видимым невидимыми и скрыты от диктора.
+ */
+export function StableText({ value, variants, strong }: { value: string; variants: readonly string[]; strong?: boolean }) {
+  return (
+    <span className="grid">
+      {[...new Set(variants)].filter((v) => v !== value).map((v) => (
+        <span key={v} aria-hidden className="invisible col-start-1 row-start-1 text-pretty">
+          {typo(v)}
+        </span>
+      ))}
+      <span aria-live="polite" className={cn('col-start-1 row-start-1 text-pretty', strong && 'text-foreground')}>
+        {typo(value)}
+      </span>
+    </span>
+  );
+}
+
+/** Круглая подложка значка: у выбранного лаймовая. */
+function IconPlate({ checked, small, children }: { checked: boolean; small?: boolean; children: ReactNode }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'grid shrink-0 place-items-center rounded-full transition-colors',
+        small ? 'size-10' : 'size-11',
+        checked ? 'bg-primary text-primary-foreground' : 'bg-foreground/[0.06] text-muted-foreground',
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+/**
+ * Строка списка выбора: кружок (или значок, `icon`: тогда выбранная обведена, как карточка), название, метка, описание; справа одно действие (`side`), стоит
  * рядом с пунктом, а не внутри role="radio" (вложенное управление). Выключенная остаётся видна
  * с причиной в описании.
  */
@@ -165,25 +201,38 @@ export function ChoiceRow({
   checked,
   disabled,
   onSelect,
+  icon,
   title,
   badge,
   about,
   status,
+  facts,
   side,
 }: {
   checked: boolean;
   disabled?: boolean;
   onSelect: () => void;
+  /** Значок вместо кружка выбора. */
+  icon?: ReactNode;
   title: string;
   badge?: string;
   about?: ReactNode;
   /** Строка состояния под описанием: ход загрузки, ошибка с «Повторить». */
   status?: ReactNode;
+  /** Наглядное справа перед действием (шкалы модели); в узком окне прячется, то же сказано описанием. */
+  facts?: ReactNode;
   side?: ReactNode;
 }) {
   const id = useId();
   return (
-    <div className="flex min-h-16 items-center gap-3 rounded-nested px-3 py-2.5 transition-colors has-[[role=radio]:hover:not([aria-disabled])]:bg-muted" data-choice-row>
+    <div
+      className={cn(
+        'flex min-h-16 items-center gap-3 rounded-nested px-3 py-2.5 transition-colors',
+        icon && 'border-2',
+        icon && checked ? 'shade-chip-on' : 'border-transparent has-[[role=radio]:hover:not([aria-disabled])]:bg-muted',
+      )}
+      data-choice-row
+    >
       <div
         role="radio"
         aria-checked={checked}
@@ -199,17 +248,18 @@ export function ChoiceRow({
           }
         }}
         className={cn(
-          'flex min-w-0 flex-1 items-start gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          'flex min-w-0 flex-1 gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring',
           !checked && !disabled && 'cursor-pointer',
           disabled && 'cursor-default',
+          icon ? 'items-center' : 'items-start',
         )}
       >
-        <span
+        {icon ? <IconPlate checked={checked} small>{icon}</IconPlate> : <span
           aria-hidden
           className={cn('shade-radio mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border-2', checked && 'shade-radio-on', disabled && 'shade-radio-off')}
         >
           {checked && <span className="size-2.5 rounded-full bg-[hsl(var(--primary-edge))]" />}
-        </span>
+        </span>}
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span id={`${id}-title`} className="text-[15px] font-medium leading-5">
@@ -225,7 +275,173 @@ export function ChoiceRow({
           {status}
         </span>
       </div>
-      {side && <div className="flex shrink-0 items-center">{side}</div>}
+      {facts && <div className="hidden shrink-0 lg:block">{facts}</div>}
+      {/* Со шкалами место под действие есть всегда: столбцы шкал в списке стоят ровно */}
+      {(side || facts) && <div className={cn('flex shrink-0 items-center', facts && 'lg:min-w-[108px] lg:justify-end')}>{side}</div>}
     </div>
+  );
+}
+
+/** Число на карточке: доля крупной плиткой со шкалой от 0 до 100 % или минуты строкой с циферблатом. */
+// `best`: лучшее среди соседних карточек, только оно лаймовое
+export type CardFigure =
+  /** `share: null`: доли нет, вместо числа слова («не понимает»), шкала пустая. */
+  | { kind: 'share'; label: string; value: string; share: number | null; best?: boolean }
+  | { kind: 'minutes'; label: string; value: string; minutes: number; best?: boolean };
+
+/** Плитка факта внутри карточки или окна: число крупно, подпись в два-три слова. */
+export const FACT_TILE = 'rounded-xl bg-foreground/[0.05] p-3';
+
+/** Минуты на циферблате часа: сектор от двенадцати, целый круг - час. */
+function HourDial({ minutes }: { minutes: number }) {
+  const angle = (Math.min(minutes, 59) / 60) * 2 * Math.PI;
+  const x = 10 + 8 * Math.sin(angle);
+  const y = 10 - 8 * Math.cos(angle);
+  return (
+    <svg viewBox="0 0 20 20" className="size-5 shrink-0" aria-hidden>
+      <circle cx="10" cy="10" r="9" className="fill-foreground/[0.06] stroke-foreground/25" strokeWidth="1.5" />
+      <path d={`M10 10V2A8 8 0 ${minutes > 30 ? 1 : 0} 1 ${x.toFixed(2)} ${y.toFixed(2)}Z`} className="fill-foreground" />
+    </svg>
+  );
+}
+
+function FigureTile({ label, value, share, best }: { label: string; value: string; share: number | null; best?: boolean }) {
+  return (
+    <div className={cn(FACT_TILE, 'flex min-w-0 flex-col', best && 'shade-best')}>
+      <dt className="text-pretty text-[13px] leading-[18px] text-muted-foreground">{text(label)}</dt>
+      {/* Число выше подписи на экране, а для диктора после неё */}
+      <dd className={cn('order-first flex h-8 items-center whitespace-nowrap font-semibold tabular-nums', share === null ? 'text-[15px]' : 'text-[28px] tracking-[-0.02em]')}>{value}</dd>
+      {/* Шкала одна у всех карточек, от 0 до 100 %: длину сравнивают и внутри карточки, и между ними */}
+      <dd aria-hidden className="mt-auto pt-2.5">
+        <span className="block h-1.5 overflow-hidden rounded-full bg-foreground/[0.12]">
+          <span className={cn('block h-full rounded-full', best ? 'bg-[hsl(var(--primary-edge))]' : 'bg-foreground/40')} style={{ width: `${share ?? 0}%` }} />
+        </span>
+      </dd>
+    </div>
+  );
+}
+
+/**
+ * Карточка выбора: сверху знак и метка совета в правом углу, под ними название и чья модель, одна
+ * строка «для чего», ниже числа (`figures`), одинаковые у соседних карточек: их сравнивают взглядом
+ * поперёк. Последняя строка (`foot`) под чертой держит действие; пока модель качается, черта
+ * заполняется (`progress`). Описание через StableText, низ одной высоты: карточка не меняет высоту ни
+ * в одном состоянии. Нажимается вся карточка, действие стоит поверх и не вложено в role="radio".
+ */
+export function ChoiceCard({
+  checked,
+  onSelect,
+  icon,
+  title,
+  by,
+  badge,
+  about,
+  figures = [],
+  sharesTitle,
+  foot,
+}: {
+  checked: boolean;
+  onSelect: () => void;
+  icon: ReactNode;
+  title: string;
+  by?: string;
+  badge?: string;
+  about?: ReactNode;
+  figures?: readonly CardFigure[];
+  /** Чего доли: одно слово над плитками, чтобы не повторять его в каждой подписи. */
+  sharesTitle?: string;
+  foot: { label: string; value: ReactNode; /** Сколько скачано, 0-100. */ progress?: number };
+}) {
+  const id = useId();
+  const shares = figures.filter((f) => f.kind === 'share');
+  return (
+    <div
+      className={cn(
+        'relative flex min-w-0 flex-col rounded-tile border-2 p-4 transition-colors has-[[role=radio]:focus-visible]:ring-2 has-[[role=radio]:focus-visible]:ring-ring',
+        checked ? 'shade-chip-on' : 'border-transparent bg-muted',
+        !checked && 'has-[[role=radio]:hover]:bg-input',
+      )}
+      data-choice-card
+    >
+      <div
+        role="radio"
+        aria-checked={checked}
+        aria-labelledby={`${id}-title`}
+        aria-describedby={[about && `${id}-about`, figures.length > 0 && `${id}-figures`].filter(Boolean).join(' ') || undefined}
+        tabIndex={0}
+        onClick={() => !checked && onSelect()}
+        onKeyDown={(e) => {
+          if ((e.key === ' ' || e.key === 'Enter') && !checked) {
+            e.preventDefault();
+            onSelect();
+          }
+        }}
+        className={cn('absolute inset-0 rounded-[inherit] outline-none', !checked && 'cursor-pointer')}
+      />
+      {/* Метка в углу карточки, название под знаком: рядом с длинным названием метке тесно (владелец 31.12.2026) */}
+      <div id={`${id}-title`} className="pointer-events-none">
+        <span className="flex items-start justify-between gap-2">
+          <IconPlate checked={checked}>{icon}</IconPlate>
+          {badge && <Badge>{badge}</Badge>}
+        </span>
+        <span className="mt-3 block truncate text-[17px] font-semibold leading-6">{title}</span>
+        {by && <span className="block truncate text-[13px] leading-[18px] text-muted-foreground">{by}</span>}
+      </div>
+      {about && (
+        <p id={`${id}-about`} className="pointer-events-none mt-3 text-pretty text-[15px] leading-5">
+          {text(about)}
+        </p>
+      )}
+      <div className="pointer-events-none mt-auto pt-4 text-sm leading-5">
+        {figures.length > 0 && (
+          <div id={`${id}-figures`} className="mb-3">
+            {shares.length > 0 && sharesTitle && <p className="mb-2 text-muted-foreground">{sharesTitle}</p>}
+            <dl>
+            <div className={cn('grid gap-2', shares.length > 1 && 'grid-cols-2')}>
+              {shares.map((f) => (
+                <FigureTile key={f.label} {...f} />
+              ))}
+            </div>
+            {figures.map(
+              (f) =>
+                f.kind === 'minutes' && (
+                  <div key={f.label} className="mt-3 flex items-center justify-between gap-3">
+                    <dt className="flex min-w-0 items-center gap-2 text-muted-foreground">
+                      <HourDial minutes={f.minutes} />
+                      {f.label}
+                    </dt>
+                    <dd className={cn('shrink-0 whitespace-nowrap font-semibold tabular-nums', f.best && 'shade-badge -mr-2 rounded-full px-2')}>{f.value}</dd>
+                  </div>
+                ),
+            )}
+            </dl>
+          </div>
+        )}
+        <span aria-hidden className="block h-0.5 overflow-hidden rounded-full bg-foreground/[0.08]">
+          {foot.progress !== undefined && <span className="block h-full rounded-full bg-[hsl(var(--primary-edge))]" style={{ width: `${foot.progress}%` }} />}
+        </span>
+        <div className="mt-3 flex h-5 items-center justify-between gap-3">
+          <span className="text-muted-foreground">{foot.label}</span>
+          <span className="pointer-events-auto relative flex shrink-0 items-center font-medium tabular-nums">{foot.value}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Шкала из трёх делений с подписью: «Точность», «Скорость». Диктору читается «Точность: 2 из 3». */
+export function Scale({ label, value, spoken }: { label: string; value: 1 | 2 | 3; spoken: string }) {
+  return (
+    <span className="flex flex-col gap-1.5">
+      <span className="text-xs leading-4 text-muted-foreground" aria-hidden>
+        {label}
+      </span>
+      <span className="flex gap-1" aria-hidden>
+        {[1, 2, 3].map((n) => (
+          <span key={n} className={cn('h-1.5 w-5 rounded-full', n > value ? 'bg-foreground/[0.12]' : 'bg-[hsl(var(--primary-edge))]')} />
+        ))}
+      </span>
+      <span className="sr-only">{spoken}</span>
+    </span>
   );
 }

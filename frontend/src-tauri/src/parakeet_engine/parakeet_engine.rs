@@ -98,6 +98,9 @@ pub struct ModelSpec {
     pub(crate) speed: &'static str,
     pub(crate) description: &'static str,
     pub(crate) source_base_url: &'static str,
+    /// Запасной адрес с теми же файлами (те же суммы SHA-256): если основной отказал, например
+    /// ответил 429. `None`: только основной.
+    pub(crate) mirror_base_url: Option<&'static str>,
     pub(crate) artifacts: &'static [ArtifactSpec],
 }
 
@@ -163,6 +166,7 @@ const PARAKEET_MODEL_SPECS: &[ModelSpec] = &[
         // ONNX-конвертация NVIDIA parakeet-tdt-0.6b-v3 на Hugging Face, закреплённая на коммите:
         // файлы байт в байт совпадают с прежним сервером загрузки (docs/case/decisions.md).
         source_base_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce",
+        mirror_base_url: None,
         artifacts: PARAKEET_V3_ARTIFACTS,
     },
     ModelSpec {
@@ -172,6 +176,7 @@ const PARAKEET_MODEL_SPECS: &[ModelSpec] = &[
         speed: "Fast (v2)",
         description: "Previous version with int8 quantization, good balance of speed and accuracy",
         source_base_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/0bbb45a3365852604aef28b538a8f066f4ccaa85",
+        mirror_base_url: None,
         artifacts: PARAKEET_V2_ARTIFACTS,
     },
 ];
@@ -217,6 +222,22 @@ struct ActiveDownloadState {
 #[error("Download cancelled by user")]
 pub(crate) struct DownloadCancelled;
 
+/// Файл не лёг на диск (нет места, нет прав): другой адрес не поможет.
+#[derive(Debug)]
+pub(crate) struct LocalDownloadError(String);
+
+impl std::fmt::Display for LocalDownloadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for LocalDownloadError {}
+
+fn local_error(what: &str, filename: &str, error: std::io::Error) -> anyhow::Error {
+    LocalDownloadError(format!("Failed to {} {}: {}", what, filename, error)).into()
+}
+
 pub(crate) fn is_download_cancelled(error: &anyhow::Error) -> bool {
     error.downcast_ref::<DownloadCancelled>().is_some()
 }
@@ -226,6 +247,16 @@ pub(crate) fn is_download_cancelled(error: &anyhow::Error) -> bool {
 pub enum CancelDownloadOutcome {
     Cancelled,
     Pending,
+}
+
+/// Адрес отвечает, но по капле: столько ждём и такой скорости требуем, пока есть запасной адрес.
+/// 30.12.2026 у владельца 34 МБ с первого адреса не пришли за 9 минут, с запасного пришли за 18 с.
+const SLOW_SOURCE_WINDOW: Duration = Duration::from_secs(15);
+const SLOW_SOURCE_BYTES_PER_SEC: u64 = 200 * 1024;
+
+/// Пора ли уходить с адреса: окно прошло, а пришло меньше нужного.
+fn source_too_slow(bytes: u64, elapsed: Duration) -> bool {
+    elapsed >= SLOW_SOURCE_WINDOW && (bytes as f64) < elapsed.as_secs_f64() * SLOW_SOURCE_BYTES_PER_SEC as f64
 }
 
 const CANCEL_DOWNLOAD_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -737,10 +768,11 @@ impl<M: OnnxAsrModel> OnnxEngine<M> {
         let spec = find_model_spec(M::catalog(), model_name)
             .ok_or_else(|| anyhow!("Unsupported ONNX model: {}", model_name))?;
 
-        self.download_model_detailed_from_source(
+        let sources: Vec<&str> = std::iter::once(spec.source_base_url).chain(spec.mirror_base_url).collect();
+        self.download_model_detailed_from_sources(
             model_name,
             &model_info.path,
-            spec.source_base_url,
+            &sources,
             spec.artifacts,
             progress_callback,
         )
@@ -903,6 +935,7 @@ impl<M: OnnxAsrModel> OnnxEngine<M> {
         }
     }
 
+    #[cfg(test)]
     async fn download_model_detailed_from_source(
         &self,
         model_name: &str,
@@ -911,19 +944,49 @@ impl<M: OnnxAsrModel> OnnxEngine<M> {
         artifacts: &[ArtifactSpec],
         progress_callback: Option<Box<dyn Fn(DownloadProgress) + Send>>,
     ) -> Result<()> {
+        self.download_model_detailed_from_sources(model_name, model_dir, &[base_url], artifacts, progress_callback)
+            .await
+    }
+
+    /// Адреса по очереди: отказал один (нет связи, 403, 429, обрыв, неверная сумма), файлы берутся
+    /// со следующего. Недокачанное не теряется: файлы одни и те же, сумма проверяется в конце.
+    /// Отмена и ошибка диска на следующий адрес не переводят, там было бы то же самое.
+    async fn download_model_detailed_from_sources(
+        &self,
+        model_name: &str,
+        model_dir: &Path,
+        base_urls: &[&str],
+        artifacts: &[ArtifactSpec],
+        progress_callback: Option<Box<dyn Fn(DownloadProgress) + Send>>,
+    ) -> Result<()> {
         let active_download = self.reserve_active_download(model_name).await?;
         self.set_downloading_status(model_name, 0).await;
 
-        let result = self
-            .download_artifacts(
-                model_name,
-                model_dir,
-                base_url,
-                artifacts,
-                &active_download,
-                progress_callback,
-            )
-            .await;
+        let shared_callback = Arc::new(std::sync::Mutex::new(progress_callback));
+        let mut result = Err(anyhow!("No download source for {}", model_name));
+        for (attempt, base_url) in base_urls.iter().enumerate() {
+            let callback = Arc::clone(&shared_callback);
+            result = self
+                .download_artifacts(
+                    model_name,
+                    model_dir,
+                    base_url,
+                    artifacts,
+                    &active_download,
+                    attempt + 1 < base_urls.len(),
+                    Some(Box::new(move |progress| {
+                        if let Some(callback) = callback.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                            callback(progress);
+                        }
+                    })),
+                )
+                .await;
+            let Err(error) = &result else { break };
+            if is_download_cancelled(error) || error.is::<LocalDownloadError>() || attempt + 1 == base_urls.len() {
+                break;
+            }
+            log::warn!("{}: {} failed ({}), trying the next source", model_name, base_url, error);
+        }
         let (result, progress_callback) = match result {
             Ok((progress, progress_callback)) => (Ok(progress), progress_callback),
             Err(error) => (Err(error), None),
@@ -947,6 +1010,8 @@ impl<M: OnnxAsrModel> OnnxEngine<M> {
         base_url: &str,
         artifacts: &[ArtifactSpec],
         active_download: &ActiveDownload,
+        // Есть запасной адрес: с медленного уходим, скачанное остаётся и продолжится там
+        leave_if_slow: bool,
         progress_callback: Option<Box<dyn Fn(DownloadProgress) + Send>>,
     ) -> Result<(DownloadProgress, Option<Box<dyn Fn(DownloadProgress) + Send>>)> {
         if active_download.cancellation.is_cancelled() {
@@ -954,7 +1019,7 @@ impl<M: OnnxAsrModel> OnnxEngine<M> {
         }
         fs::create_dir_all(model_dir)
             .await
-            .map_err(|error| anyhow!("Failed to create model directory: {}", error))?;
+            .map_err(|error| local_error("create", "model directory", error))?;
 
         let client = reqwest::Client::builder()
             .tcp_nodelay(true)
@@ -970,6 +1035,8 @@ impl<M: OnnxAsrModel> OnnxEngine<M> {
         let mut bytes_since_report = 0u64;
         let mut last_report = Instant::now();
         let mut last_percent = 0u8;
+        let mut window_started = Instant::now();
+        let mut window_bytes = 0u64;
 
         // Индекс, а не for: файл с неверной суммой удаляется и скачивается заново (один раз)
         let mut index = 0;
@@ -1091,7 +1158,7 @@ impl<M: OnnxAsrModel> OnnxEngine<M> {
                     .append(true)
                     .open(&file_path)
                     .await
-                    .map_err(|error| anyhow!("Failed to open {} for resume: {}", artifact.filename, error))?
+                    .map_err(|error| local_error("open for resume", artifact.filename, error))?
             } else {
                 fs::OpenOptions::new()
                     .create(true)
@@ -1099,7 +1166,7 @@ impl<M: OnnxAsrModel> OnnxEngine<M> {
                     .write(true)
                     .open(&file_path)
                     .await
-                    .map_err(|error| anyhow!("Failed to replace {}: {}", artifact.filename, error))?
+                    .map_err(|error| local_error("replace", artifact.filename, error))?
             };
             let mut writer = BufWriter::with_capacity(8 * 1024 * 1024, file);
             use futures_util::StreamExt;
@@ -1164,7 +1231,7 @@ impl<M: OnnxAsrModel> OnnxEngine<M> {
                 writer
                     .write_all(&chunk)
                     .await
-                    .map_err(|error| anyhow!("Failed to write {}: {}", artifact.filename, error))?;
+                    .map_err(|error| local_error("write", artifact.filename, error))?;
                 artifact_bytes = next_artifact_bytes;
                 confirmed_bytes = next_confirmed_bytes;
                 streamed_bytes = streamed_bytes
@@ -1173,6 +1240,22 @@ impl<M: OnnxAsrModel> OnnxEngine<M> {
                 bytes_since_report = bytes_since_report
                     .checked_add(chunk_bytes)
                     .ok_or_else(|| anyhow!("Progress byte count overflow"))?;
+
+                window_bytes = window_bytes.saturating_add(chunk_bytes);
+                let window = window_started.elapsed();
+                if leave_if_slow && artifact_bytes < artifact.exact_bytes && source_too_slow(window_bytes, window) {
+                    writer.flush().await.map_err(|error| local_error("flush", artifact.filename, error))?;
+                    return Err(anyhow!(
+                        "{} is too slow: {} KB in {} s",
+                        artifact.filename,
+                        window_bytes / 1024,
+                        window.as_secs()
+                    ));
+                }
+                if window >= SLOW_SOURCE_WINDOW {
+                    window_started = Instant::now();
+                    window_bytes = 0;
+                }
 
                 let progress = Self::in_flight_progress(confirmed_bytes, total_bytes, 0.0);
                 let elapsed = last_report.elapsed();
@@ -1202,7 +1285,7 @@ impl<M: OnnxAsrModel> OnnxEngine<M> {
             writer
                 .flush()
                 .await
-                .map_err(|error| anyhow!("Failed to flush {}: {}", artifact.filename, error))?;
+                .map_err(|error| local_error("flush", artifact.filename, error))?;
             drop(writer);
 
             if active_download.cancellation.is_cancelled() {
@@ -1414,6 +1497,7 @@ mod tests {
         speed: "test",
         description: "test model",
         source_base_url: "",
+        mirror_base_url: None,
         artifacts: SMALL_ARTIFACTS,
     }];
 
@@ -2352,5 +2436,74 @@ mod tests {
             .map(|a| std::fs::metadata(model_dir.join(a.filename)).unwrap().modified().unwrap())
             .collect();
         assert_eq!(before, after, "existing model files must not be rewritten");
+    }
+
+    // Запасной адрес (docs/isolation.md, раздел 26)
+
+    #[tokio::test]
+    async fn mirror_takes_over_after_429_and_resumes() {
+        let (_temp_dir, engine, model_dir) = test_engine().await;
+        fs::create_dir_all(&model_dir).await.expect("create model directory");
+        fs::write(model_dir.join("encoder.bin"), b"AB").await.expect("seed partial");
+        let (busy, busy_server) =
+            serve_requests(vec![response("encoder.bin", Some("bytes=2-"), "429 Too Many Requests", b"", None)]).await;
+        let (mirror, mirror_server) = serve_requests(vec![
+            response("encoder.bin", Some("bytes=2-"), "206 Partial Content", b"CD", Some("bytes 2-3/4")),
+            response("decoder.bin", None, "200 OK", b"XYZ", None),
+            response("nemo.bin", None, "200 OK", b"NO", None),
+            response("vocab.txt", None, "200 OK", b"V", None),
+        ])
+        .await;
+        engine
+            .download_model_detailed_from_sources(TEST_MODEL_NAME, &model_dir, &[&busy, &mirror], SMALL_ARTIFACTS, None)
+            .await
+            .expect("mirror completes the download");
+        busy_server.await.expect("join busy server");
+        mirror_server.await.expect("join mirror server");
+        assert_eq!(fs::read(model_dir.join("encoder.bin")).await.unwrap(), b"ABCD");
+        assert!(matches!(test_model_status(&engine).await, ModelStatus::Available));
+    }
+
+    #[test]
+    fn slow_source_is_left_only_after_the_window() {
+        assert!(!source_too_slow(0, Duration::from_secs(14)));
+        assert!(source_too_slow(60 * 1024 * 15, Duration::from_secs(15)));
+        assert!(!source_too_slow(1024 * 1024 * 15, Duration::from_secs(15)));
+    }
+
+    #[tokio::test]
+    async fn disk_error_does_not_try_the_mirror() {
+        let (_temp_dir, engine, model_dir) = test_engine().await;
+        // На месте файла папка: записать нельзя, как при нехватке места или прав
+        fs::create_dir_all(model_dir.join("encoder.bin")).await.expect("create directory");
+        let (base, _server) = serve_requests(vec![response("encoder.bin", None, "200 OK", b"ABCD", None)]).await;
+        let error = engine
+            .download_model_detailed_from_sources(
+                TEST_MODEL_NAME, &model_dir, &[&base, "http://mirror.invalid"], SMALL_ARTIFACTS, None,
+            )
+            .await
+            .expect_err("disk error must fail");
+        assert!(error.is::<LocalDownloadError>(), "{error}");
+        assert!(!error.to_string().contains("mirror.invalid"), "{error}");
+        assert!(engine.active_downloads.lock().await.downloads.is_empty());
+    }
+
+    #[tokio::test]
+    async fn both_sources_refused_keeps_the_partial_file() {
+        let (_temp_dir, engine, model_dir) = test_engine().await;
+        fs::create_dir_all(&model_dir).await.expect("create model directory");
+        fs::write(model_dir.join("encoder.bin"), b"AB").await.expect("seed partial");
+        let busy = || response("encoder.bin", Some("bytes=2-"), "429 Too Many Requests", b"", None);
+        let (one, server_one) = serve_requests(vec![busy()]).await;
+        let (two, server_two) = serve_requests(vec![busy()]).await;
+        let error = engine
+            .download_model_detailed_from_sources(TEST_MODEL_NAME, &model_dir, &[&one, &two], SMALL_ARTIFACTS, None)
+            .await
+            .expect_err("both refused");
+        server_one.await.expect("join");
+        server_two.await.expect("join");
+        assert!(error.to_string().contains("429"), "{error}");
+        assert_eq!(fs::read(model_dir.join("encoder.bin")).await.unwrap(), b"AB");
+        assert!(!matches!(test_model_status(&engine).await, ModelStatus::Available));
     }
 }

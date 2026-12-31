@@ -75,6 +75,12 @@ impl MeetingLang {
         }
     }
 
+    /// Язык одной реплики: в русской встрече английская фраза услышана точно, и короткую
+    /// («What is it?») не выбрасываем, как в «Русском и английском».
+    pub fn hearing(self, english: bool) -> Self {
+        if english && self == MeetingLang::RuMixed { MeetingLang::RuEn } else { self }
+    }
+
     /// Фильтр по языку включён.
     pub fn filters(&self) -> bool {
         matches!(self, MeetingLang::RuMixed | MeetingLang::En | MeetingLang::RuEn)
@@ -675,17 +681,18 @@ pub fn finalize_text(raw: &str, meeting: &MeetingLang, dictionary: &[String], co
     Finalized { text: apply_dictionary_case(&v.text, dictionary), dropped: false, suspicious: !v.reasons.is_empty() }
 }
 
-/// Живая запись: язык и слова, действующие для идущей записи.
-pub fn finalize_live(raw: &str, confidence: Option<f32>) -> Finalized {
-    let meeting = MeetingLang::from_pref(crate::get_language_preference_internal().as_deref());
+/// Живая запись: язык и слова, действующие для идущей записи. `english`: в реплике есть английские
+/// фразы, подтверждённые определителем (`tinyasr_engine/english.rs`).
+pub fn finalize_live(raw: &str, confidence: Option<f32>, english: bool) -> Finalized {
+    let meeting = MeetingLang::from_pref(crate::get_language_preference_internal().as_deref()).hearing(english);
     finalize_text(raw, &meeting, &crate::get_vocabulary_internal(), confidence)
 }
 
 /// Пакетные задачи («Распознать заново», импорт): язык и слова по настройке на сейчас.
 /// `language`: язык, который задан задаче явно, иначе настройка.
-pub fn finalize_batch(raw: &str, language: Option<&str>, confidence: Option<f32>) -> Finalized {
+pub fn finalize_batch(raw: &str, language: Option<&str>, confidence: Option<f32>, english: bool) -> Finalized {
     let pref = language.map(|l| l.to_string()).or_else(crate::get_language_setting_now);
-    let meeting = MeetingLang::from_pref(pref.as_deref());
+    let meeting = MeetingLang::from_pref(pref.as_deref()).hearing(english);
     finalize_text(raw, &meeting, &crate::get_vocabulary_setting_now(), confidence)
 }
 

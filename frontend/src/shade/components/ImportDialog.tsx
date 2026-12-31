@@ -24,30 +24,34 @@ import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { useImportAudio, type ImportResult } from '@/hooks/useImportAudio';
 import { useTranscriptionModels, type ModelOption } from '@/hooks/useTranscriptionModels';
 import { LANGUAGES } from '@/constants/languages';
-import { RU_EN_LANG } from '@/shade/lib/speech-variant';
+import { isTinyasr, RU_EN_LANG } from '@/shade/lib/speech-variant';
+import { engineName } from '@/shade/lib/speech-names';
 import { useLang } from '@/shade/lib/lang';
 import { ArrowClockwise } from '@/shade/components/icons';
 
-const FORMATS = 'MP4, WAV, MP3, FLAC, OGG, MKV, WebM, WMA';
+export const FORMATS = 'MP4, WAV, MP3, FLAC, OGG, MKV, WebM, WMA';
 
-/** Модель в списке импорта: модели оригинального хука и GigaAM (её хук оригинала не знает). */
+/** Модель в списке импорта: модели оригинального хука, GigaAM и TinyASR (их хук оригинала не знает). */
 type ImportModel = Omit<ModelOption, 'provider'> & { provider: ModelOption['provider'] | 'gigaam' };
 
 function modelLabel(m: ImportModel): string {
-  const engine = m.provider === 'gigaam' ? 'GigaAM' : m.provider === 'parakeet' ? 'Parakeet' : 'Whisper';
+  const engine = m.provider === 'whisper' ? 'Whisper' : engineName(m.provider, m.name);
   return `${engine} · ${m.name} · ${tf('sizeMb', { n: Math.round(m.size_mb) })}`;
 }
 
-/** Скачанная GigaAM (команда ядра gigaam_get_available_models); нет или ошибка: пустой список. */
+/** Скачанные GigaAM и TinyASR (команды ядра *_get_available_models); нет или ошибка: без них. */
 async function fetchGigaam(): Promise<ImportModel[]> {
-  try {
-    const list = await invoke<{ name: string; size_mb: number; status: unknown }[]>('gigaam_get_available_models');
-    return list
-      .filter((m) => m.status === 'Available')
-      .map((m) => ({ provider: 'gigaam' as const, name: m.name, displayName: `GigaAM: ${m.name}`, size_mb: m.size_mb }));
-  } catch {
-    return [];
-  }
+  const downloaded = async (command: string) => {
+    try {
+      const list = await invoke<{ name: string; size_mb: number; status: unknown }[]>(command);
+      return list
+        .filter((m) => m.status === 'Available')
+        .map((m) => ({ provider: 'gigaam' as const, name: m.name, displayName: `${engineName('gigaam', m.name)}: ${m.name}`, size_mb: m.size_mb }));
+    } catch {
+      return [];
+    }
+  };
+  return (await Promise.all([downloaded('gigaam_get_available_models'), downloaded('tinyasr_get_available_models')])).flat();
 }
 
 /** Поле-список в стиле Shade: колодец со скруглением плитки, как поле поиска. */
@@ -110,10 +114,21 @@ export function ImportDialog({ open, onOpenChange, preselectedFile }: Props) {
     onError,
   });
 
+  const lastFile = useRef<string | null>(null);
   // Как в оригинале: сброс только при открытии окна, не при смене настроек
   useEffect(() => {
     const was = prevOpen.current;
     prevOpen.current = open;
+    const dropped = preselectedFile && preselectedFile !== lastFile.current ? preselectedFile : null;
+    lastFile.current = open ? (preselectedFile ?? null) : null;
+    // Файл перетащили в уже открытое окно: берём его вместо прежнего (раньше ничего не происходило)
+    if (open && was && dropped && !isProcessing) {
+      void validateFile(dropped).then((info) => {
+        if (!info) return;
+        setTitle(info.filename);
+        setTitleTouched(false);
+      });
+    }
     if (!open || was) return;
     reset();
     resetSelection();
@@ -142,12 +157,15 @@ export function ImportDialog({ open, onOpenChange, preselectedFile }: Props) {
     return availableModels.find((m) => m.provider === selectedModelKey.slice(0, i) && m.name === selectedModelKey.slice(i + 1));
   }, [selectedModelKey, availableModels]);
   const parakeet = model?.provider === 'parakeet';
-  const gigaam = model?.provider === 'gigaam';
+  const light = isTinyasr(model?.provider, model?.name);
+  const gigaam = model?.provider === 'gigaam' && !light;
   useEffect(() => {
     if (parakeet && lang !== 'auto') setLang('auto');
     // GigaAM распознаёт только русский: язык фиксирован
     if (gigaam && lang !== 'ru') setLang('ru');
-  }, [parakeet, gigaam, lang]);
+    // TinyASR: русский, английский или оба
+    if (light && lang !== 'ru' && lang !== 'en' && lang !== RU_EN_LANG) setLang(RU_EN_LANG);
+  }, [parakeet, gigaam, light, lang]);
 
   const choose = async () => {
     const info = await selectFile();
@@ -192,12 +210,15 @@ export function ImportDialog({ open, onOpenChange, preselectedFile }: Props) {
               type="button"
               onClick={() => void choose()}
               disabled={status === 'validating'}
-              className="flex w-full flex-col items-center gap-3 rounded-nested bg-muted px-6 py-8 text-center transition-colors hover:bg-input focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+              className="shade-drop flex w-full flex-col items-center gap-3 rounded-nested px-6 py-8 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
             >
               <span className="flex size-12 items-center justify-center rounded-full bg-primary/15 text-primary-ink" aria-hidden>
                 {status === 'validating' ? <Spinner /> : <ImportIcon className="size-5" />}
               </span>
-              <span className="text-[15px] font-semibold">{status === 'validating' ? t('importChecking') : t('importChoose')}</span>
+              <span>
+                <span className="block text-[15px] font-semibold">{status === 'validating' ? t('importChecking') : t('importChoose')}</span>
+                {status !== 'validating' && <span className="mt-0.5 block text-sm text-muted-foreground">{t('importChooseHint')}</span>}
+              </span>
               <span className="text-xs text-muted-foreground">{FORMATS}</span>
             </button>
           )}
@@ -239,9 +260,9 @@ export function ImportDialog({ open, onOpenChange, preselectedFile }: Props) {
                   hint={parakeet ? t('importParakeetLanguage') : gigaam ? t('importGigaamLanguage') : undefined}
                 >
                   <select className={SELECT} value={lang} onChange={(e) => setLang(e.target.value)} disabled={parakeet || gigaam}>
-                    {/* «Русский и английский»: ru или en для каждой фразы (ядро, только Whisper) */}
+                    {/* «Русский и английский»: ru или en для каждой фразы (ядро, Whisper и TinyASR) */}
                     <option value={RU_EN_LANG}>{t('variantRuEn')}</option>
-                    {LANGUAGES.map((l) => (
+                    {LANGUAGES.filter((l) => !light || l.code === 'ru' || l.code === 'en').map((l) => (
                       <option key={l.code} value={l.code}>
                         {l.code === 'auto' ? t('languageAuto') : l.code === 'auto-translate' ? t('languageAutoTranslate') : l.name}
                       </option>
