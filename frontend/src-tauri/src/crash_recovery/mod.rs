@@ -481,7 +481,7 @@ pub async fn recover_folder(pool: &SqlitePool, folder: &Path, opts: &Options) ->
 
     let existing = db_find(pool, &folder_str).await?;
     if segments.is_empty() && !plan.has_data && existing.is_none() {
-        info!("[recovery] {folder_name}: ни реплик, ни звука, восстанавливать нечего");
+        info!("[recovery] в папке ни реплик, ни звука, восстанавливать нечего");
         let mark = Mark {
             version: 1,
             state: "nothing".into(),
@@ -558,7 +558,7 @@ pub async fn recover_folder(pool: &SqlitePool, folder: &Path, opts: &Options) ->
     }
 
     info!(
-        "[recovery] {folder_name}: встреча {meeting_id}, реплик {}, звук {:?} с, частично: {partial} {reasons:?}",
+        "[recovery] встреча {meeting_id}, реплик {}, звук {:?} с, частично: {partial} {reasons:?}",
         segments.len(),
         plan.duration
     );
@@ -597,7 +597,7 @@ pub async fn recover_all(pool: &SqlitePool, recordings: &Path, opts: &Options) -
             Ok(Outcome::Nothing) => report.nothing += 1,
             Ok(Outcome::Skipped) => {}
             Err(e) => {
-                warn!("[recovery] {}: {e}", folder.display());
+                warn!("[recovery] папка не восстановлена: {e}");
                 report.failed.push(format!("{}: {e}", folder.display()));
             }
         }

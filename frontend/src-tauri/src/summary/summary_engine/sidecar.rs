@@ -436,7 +436,7 @@ impl SidecarManager {
         if resp.get("type").and_then(|t| t.as_str()) == Some("pong") {
             Ok(())
         } else {
-            Err(anyhow!("Unexpected ping response: {}", response))
+            Err(anyhow!("Unexpected ping response ({} bytes)", response.len()))
         }
     }
 

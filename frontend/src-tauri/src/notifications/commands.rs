@@ -288,7 +288,7 @@ pub async fn show_recording_started_notification<R: Runtime>(
     manager_state: &NotificationManagerState<R>,
     meeting_name: Option<String>,
 ) -> Result<()> {
-    log_info!("Attempting to show recording started notification for meeting: {:?}", meeting_name);
+    log_info!("Attempting to show recording started notification");
 
     // Check if manager is initialized
     let manager_lock = manager_state.read().await;

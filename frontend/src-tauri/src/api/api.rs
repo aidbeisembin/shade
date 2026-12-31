@@ -214,8 +214,7 @@ async fn get_auth_token<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
     match store.get("authToken") {
         Some(token) => {
             if let Some(token_str) = token.as_str() {
-                let truncated = token_str.chars().take(20).collect::<String>();
-                log_info!("Found auth token: {}", truncated);
+                log_info!("Found auth token");
                 Some(token_str.to_string())
             } else {
                 log_warn!("Auth token is not a string");
@@ -294,9 +293,8 @@ async fn make_api_request<R: Runtime, T: for<'de> Deserialize<'de>>(
             .text()
             .await
             .unwrap_or_else(|_| "Unknown error".to_string());
-        let error_msg = format!("HTTP {}: {}", status, error_text);
-        log_error!("{}", error_msg);
-        return Err(error_msg);
+        log_error!("HTTP {}: {} chars", status, error_text.chars().count());
+        return Err(format!("HTTP {}: {}", status, error_text));
     }
 
     let response_text = response.text().await.map_err(|e| {
@@ -305,9 +303,7 @@ async fn make_api_request<R: Runtime, T: for<'de> Deserialize<'de>>(
         error_msg
     })?;
 
-    // Safely truncate response for logging, respecting UTF-8 character boundaries
-    let truncated = response_text.chars().take(200).collect::<String>();
-    log_info!("Response body: {}", truncated);
+    log_info!("Response body: {} chars", response_text.chars().count());
 
     serde_json::from_str(&response_text).map_err(|e| {
         let error_msg = format!("Failed to parse JSON: {}", e);
@@ -360,8 +356,8 @@ pub async fn api_search_transcripts<R: Runtime>(
     auth_token: Option<String>,
 ) -> Result<Vec<TranscriptSearchResult>, String> {
     log_info!(
-        "api_search_transcripts called with query: '{}', auth_token: {}",
-        query,
+        "api_search_transcripts called with query: {} chars, auth_token: {}",
+        query.chars().count(),
         auth_token.is_some()
     );
 
@@ -376,7 +372,7 @@ pub async fn api_search_transcripts<R: Runtime>(
             Ok(results)
         }
         Err(e) => {
-            log_error!("Error searching transcripts for query '{}': {}", query, e);
+            log_error!("Error searching transcripts: {}", e);
             Err(format!("Failed to search transcripts: {}", e))
         }
     }
@@ -390,8 +386,7 @@ pub async fn api_get_profile<R: Runtime>(
     auth_token: Option<String>,
 ) -> Result<Profile, String> {
     log_info!(
-        "api_get_profile called for email: {}, auth_token: {}",
-        email,
+        "api_get_profile called, auth_token: {}",
         auth_token.is_some()
     );
 
@@ -410,8 +405,7 @@ pub async fn api_save_profile<R: Runtime>(
     auth_token: Option<String>,
 ) -> Result<serde_json::Value, String> {
     log_info!(
-        "api_save_profile called for email: {}, auth_token: {}",
-        email,
+        "api_save_profile called, auth_token: {}",
         auth_token.is_some()
     );
 
@@ -439,8 +433,7 @@ pub async fn api_update_profile<R: Runtime>(
     auth_token: Option<String>,
 ) -> Result<serde_json::Value, String> {
     log_info!(
-        "api_update_profile called for email: {}, auth_token: {}",
-        email,
+        "api_update_profile called, auth_token: {}",
         auth_token.is_some()
     );
 
@@ -945,14 +938,6 @@ pub async fn api_save_transcript<R: Runtime>(
         auth_token.is_some()
     );
 
-    // Log first transcript for debugging
-    if let Some(first) = transcripts.first() {
-        log_debug!(
-            "First transcript data: {}",
-            serde_json::to_string_pretty(first).unwrap_or_default()
-        );
-    }
-
     // Convert serde_json::Value to TranscriptSegment
     let transcripts_to_save: Vec<TranscriptSegment> = transcripts
         .into_iter()
@@ -965,8 +950,8 @@ pub async fn api_save_transcript<R: Runtime>(
 
     // Log parsed segments count and first segment details
     if let Some(first_seg) = transcripts_to_save.first() {
-        log_debug!("First parsed segment: text='{}', audio_start_time={:?}, audio_end_time={:?}, duration={:?}",
-                   first_seg.text.chars().take(50).collect::<String>(),
+        log_debug!("First parsed segment: {} chars, audio_start_time={:?}, audio_end_time={:?}, duration={:?}",
+                   first_seg.text.chars().count(),
                    first_seg.audio_start_time,
                    first_seg.audio_end_time,
                    first_seg.duration);

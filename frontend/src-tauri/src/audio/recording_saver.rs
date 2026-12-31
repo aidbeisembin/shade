@@ -59,7 +59,7 @@ pub struct RecordingSaver {
 }
 
 /// Сколько ждать, пока звук, уже отданный конвейером, ляжет в куски. Обычно миллисекунды:
-/// в очереди не больше нескольких окон по 600 мс.
+/// в очереди не больше нескольких окон смешивания (`MIX_WINDOW_MS`).
 const DRAIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Реплики одной записи: в памяти и в `transcripts.json` её папки.
@@ -306,7 +306,7 @@ impl RecordingSaver {
         if create_checkpoints {
             let incremental_saver = IncrementalAudioSaver::new(meeting_folder.clone(), 48000)?;
             self.incremental_saver = Some(Arc::new(AsyncMutex::new(incremental_saver)));
-            info!("✅ Incremental audio saver initialized for meeting: {}", meeting_name);
+            info!("✅ Incremental audio saver initialized");
         } else {
             info!("⚠️  Skipped incremental audio saver (auto-save disabled)");
         }

@@ -10,6 +10,7 @@
 
 import { useContext, useMemo, type ReactNode } from 'react';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime';
+import { announcePage } from '@/shade/lib/open-page';
 
 type Router = NonNullable<React.ContextType<typeof AppRouterContext>>;
 
@@ -49,6 +50,7 @@ export function InPlaceMeetingRouter({ children }: { children: ReactNode }) {
       if (MEETING_PATH.test(href) && href.includes('source=recording')) return;
       // На месте: встреча и возврат к списку (/ и /?…), пока открыта главная
       const toHome = target === '/' || target.startsWith('/?') || target.startsWith('/#');
+      if (toHome) announcePage(target);
       if (!toHome || !onHome()) return router[method](target, options);
       const next = meeting ? new URL(target, window.location.href).searchParams.get('id') : null;
       // Та же встреча ещё раз: ничего не делаем, адрес и параметры (summarize) не трогаем

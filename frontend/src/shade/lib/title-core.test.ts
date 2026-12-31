@@ -399,3 +399,24 @@ describe('название: сигнал «модель придумывает»
     expect([...noModel.calls.progress, ...manual.calls.progress, ...short.calls.progress]).toEqual([]);
   });
 });
+
+describe('название сразу после записи (владелец 29.12.2026)', () => {
+  test('итогов нет, модель локальная: название по расшифровке', async () => {
+    const w = world({ meetings: [meeting({ summary: null, texts: Array(5).fill(RU_TEXT).flat() })], answers: ['Релиз мобильной версии'] });
+    expect(await w.titler.titleOne('m1', { mode: 'after-recording' })).toEqual({ status: 'set', title: 'Релиз мобильной версии' });
+  });
+  test('облачная модель: текст не уходит, остаётся дата', async () => {
+    const w = world({ meetings: [meeting({ summary: null })], model: { configured: true, level: 'cloud', provider: 'Claude' }, answers: ['Релиз мобильной версии'] });
+    const out = await w.titler.titleOne('m1', { mode: 'after-recording' });
+    expect(out.status === 'skipped' && out.reason).toBe('cloud-not-allowed');
+    expect(w.calls.generate).toHaveLength(0);
+  });
+  test('несколько слов или своё название: модель не зовём', async () => {
+    for (const [over, reason] of [[{ texts: ['Раз, два, проверка'] }, 'little-text'], [{ title: 'Созвон с Анной' }, 'not-default'], [{ origin: 'manual' }, 'manual']] as const) {
+      const w = world({ meetings: [meeting({ summary: null, ...over } as Partial<Fake>)], answers: ['Релиз мобильной версии'] });
+      const out = await w.titler.titleOne('m1', { mode: 'after-recording' });
+      expect(out.status === 'skipped' && out.reason).toBe(reason);
+      expect(w.calls.generate).toHaveLength(0);
+    }
+  });
+});

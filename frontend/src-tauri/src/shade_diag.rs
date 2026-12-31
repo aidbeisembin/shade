@@ -6,10 +6,14 @@
 //! В консоль (stderr) пишется то же, что раньше писал env_logger.
 //!
 //! Без текста встреч: в файл идут только записи Shade (`app_lib::*`) и предупреждения и ошибки
-//! библиотек; домашняя папка заменяется на `~`, а путь внутри неё сокращается до имени файла,
-//! потому что папка записи названа по встрече (`audio_processing.rs`, `sanitize_filename`).
-//! Строки журнала, которые печатали текст или название встречи, переписаны на длины и id;
-//! от возврата таких строк бережёт тест `no_meeting_text_in_logs` (сканирует исходники).
+//! библиотек. Путь сокращается до имени файла, потому что папка записи названа по встрече
+//! (`audio_processing.rs`, `sanitize_filename`), а имя файла, который выбрал человек, не пишется.
+//! Из текстов ошибок убирается цитата: serde показывает строку, которую не разобрал, а провайдер
+//! итогов может повторить запрос. Вызовы журнала в коде пишут длины и id вместо текста и названий;
+//! за этим следит `shade_diag_guard.rs` (сканирует исходники, идёт в CI).
+//!
+//! До 31.12.2026 текст в журнал попадал, поэтому прежние файлы один раз удаляются
+//! (`purge_old_logs`). Таблица случаев: docs/isolation.md, раздел 29.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -35,23 +39,91 @@ pub fn log_path() -> Option<PathBuf> {
     log_dir().map(|d| d.join(LOG_FILE))
 }
 
-// Путь идёт до кавычки или конца строки: в именах папок встреч бывают пробелы, и обрыв на
-// пробеле оставил бы хвост названия в журнале. Текст после пути тоже уходит, это цена приватности.
-static ABS_PATH: Lazy<Regex> = Lazy::new(|| Regex::new(r#"(?:/Users|/var/folders|/private|/Volumes)/[^"'`\n]*"#).unwrap());
-static FILE_NAME: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"^[A-Za-z0-9_.+-]{1,64}\.(?:mp4|m4a|wav|mp3|webm|json|gguf|bin|onnx|sqlite|log|txt|md|wasm)$").unwrap()
+// В названии встречи бывают пробелы и апострофы («Bob's review»), поэтому путь идёт до конца строки.
+// Раньше он кончается, только если открыт двойной кавычкой (`{:?}`): тогда до закрывающей, внутри
+// которой кавычка экранирована. Текст после пути без кавычек тоже уходит, это цена приватности.
+static ABS_PATH: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(")?(?:/Users|/var/folders|/private|/Volumes)/[^\n]*"#).unwrap()
 });
+// Имена, которые дают сама Shade и файлы моделей. Файл человека («ACME_review.mp4») сюда не входит.
+static FILE_NAME: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r"^(?:[A-Za-z0-9_.+-]{1,64}\.(?:gguf|bin|onnx|sqlite|wasm)|(?:audio(?:_chunk_\d+)?|transcripts|metadata|title|vocab|config|shade(?:\.\d)?)\.(?:mp4|m4a|wav|mp3|webm|json|txt|log))$",
+    )
+    .unwrap()
+});
+// serde: `invalid type: string "текст", expected f64`. До последнего `, expected `: в самом тексте
+// такая же запись возможна.
+static SERDE_VALUE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?s)(invalid (?:type|value): string ).*(, expected )").unwrap());
+// Ответ сервера после кода: `failed with status 400 Bad Request: {…}`. Код остаётся.
+static SERVER_REPLY: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?s)(failed with status \d{3}[^:\n]*: ).+").unwrap());
 
-/// Путь внутри домашней или временной папки: `~/…/имя.расширение`, если путь кончается файлом
-/// с известным расширением, иначе `~/…` (папки, названные по встрече, не попадают в журнал).
+/// Строка для файла журнала: без цитат из ошибок и без папок и имён файлов, по которым видно встречу.
+/// Путь становится `~/…/имя.расширение`, если имя своё (`FILE_NAME`), иначе `~/…`.
 pub fn scrub(line: &str) -> String {
-    ABS_PATH
-        .replace_all(line, |caps: &regex::Captures| {
-            let last = caps[0].rsplit('/').next().unwrap_or("");
-            let word = last.split_whitespace().next().unwrap_or("").trim_end_matches(['.', ',', ':', ';']);
-            if FILE_NAME.is_match(word) { format!("~/…/{word}") } else { "~/…".to_string() }
-        })
-        .into_owned()
+    let line = SERDE_VALUE.replace_all(line, "$1…$2");
+    let line = SERVER_REPLY.replace_all(&line, "$1…");
+    ABS_PATH.replace_all(&line, |caps: &regex::Captures| scrub_path(&caps[0], caps.get(1).is_some())).into_owned()
+}
+
+fn scrub_path(found: &str, quoted: bool) -> String {
+    // В кавычках: до первой неэкранированной, остаток строки проверяется заново
+    let (path, rest) = match quoted.then(|| closing_quote(&found[1..])).flatten() {
+        Some(end) => (&found[1..=end], Some(&found[end + 2..])),
+        None => (found, None),
+    };
+    let last = path.rsplit('/').next().unwrap_or("");
+    let word = last.split_whitespace().next().unwrap_or("").trim_end_matches(['.', ',', ':', ';', '\'', ')']);
+    let short = if FILE_NAME.is_match(word) { format!("~/…/{word}") } else { "~/…".to_string() };
+    match rest {
+        Some(rest) => format!("\"{short}\"{}", scrub(rest)),
+        None if quoted => format!("\"{short}"),
+        None => short,
+    }
+}
+
+/// Место закрывающей кавычки в записи `{:?}`: `\"` внутри имени её не закрывает.
+fn closing_quote(s: &str) -> Option<usize> {
+    let mut escaped = false;
+    for (i, c) in s.char_indices() {
+        match c {
+            '\\' if !escaped => escaped = true,
+            '"' if !escaped => return Some(i),
+            _ => escaped = false,
+        }
+    }
+    None
+}
+
+/// Отметка в папке журналов: файлы, где был текст встреч, уже удалены.
+const PURGED_MARK: &str = ".no-meeting-text";
+
+fn numbered(dir: &Path, n: usize) -> PathBuf {
+    if n == 0 { dir.join(LOG_FILE) } else { dir.join(format!("shade.{n}.log")) }
+}
+
+/// Один раз удаляет журналы прежних версий: в них текст реплик и названия встреч. Трогает только
+/// свои файлы (`shade.log`, `shade.1.log`, `shade.2.log`), встречи и записи лежат в других папках.
+/// `None`: уже сделано раньше. Файл не удалился - он обнуляется; не вышло и это - отметки нет,
+/// следующий запуск повторит.
+pub fn purge_old_logs(dir: &Path) -> std::io::Result<Option<usize>> {
+    let mark = dir.join(PURGED_MARK);
+    if mark.exists() {
+        return Ok(None);
+    }
+    fs::create_dir_all(dir)?;
+    let mut purged = 0;
+    let mut failed = None;
+    for path in (0..KEEP_FILES).map(|n| numbered(dir, n)).filter(|p| p.exists()) {
+        match fs::remove_file(&path).or_else(|_| OpenOptions::new().write(true).truncate(true).open(&path).map(drop)) {
+            Ok(()) => purged += 1,
+            Err(e) => failed = Some(e),
+        }
+    }
+    match failed {
+        Some(e) => Err(e),
+        None => fs::write(&mark, "").map(|()| Some(purged)),
+    }
 }
 
 /// Файл журнала с ротацией по размеру.
@@ -70,20 +142,16 @@ impl RotatingFile {
         Ok(Self { dir: dir.to_path_buf(), file: Some(file), size })
     }
 
-    fn numbered(&self, n: usize) -> PathBuf {
-        if n == 0 { self.dir.join(LOG_FILE) } else { self.dir.join(format!("shade.{n}.log")) }
-    }
-
     fn rotate(&mut self) -> std::io::Result<()> {
         self.file = None;
-        let _ = fs::remove_file(self.numbered(KEEP_FILES - 1));
+        let _ = fs::remove_file(numbered(&self.dir, KEEP_FILES - 1));
         for n in (0..KEEP_FILES - 1).rev() {
-            let from = self.numbered(n);
+            let from = numbered(&self.dir, n);
             if from.exists() {
-                fs::rename(&from, self.numbered(n + 1))?;
+                fs::rename(&from, numbered(&self.dir, n + 1))?;
             }
         }
-        self.file = Some(OpenOptions::new().create(true).append(true).open(self.numbered(0))?);
+        self.file = Some(OpenOptions::new().create(true).append(true).open(numbered(&self.dir, 0))?);
         self.size = 0;
         Ok(())
     }
@@ -146,13 +214,20 @@ impl Log for ShadeLogger {
 }
 
 /// Вместо `env_logger::init()`: консоль как раньше плюс файл журнала. Файл не открылся (нет
-/// прав, диск): журнал только в консоль, приложение работает.
+/// прав, диск): журнал только в консоль, приложение работает. Старые журналы с текстом встреч
+/// удаляются до открытия файла; не вышло - запуск идёт дальше, попытка повторится в следующий раз.
 pub fn init_logging() {
     let console = env_logger::Builder::from_default_env().build();
+    let purged = log_dir().map(|dir| purge_old_logs(&dir));
     let file = log_dir().and_then(|dir| RotatingFile::open(&dir).ok()).map(Mutex::new);
     let logger = ShadeLogger { console, file };
     if log::set_boxed_logger(Box::new(logger)).is_ok() {
         log::set_max_level(LevelFilter::Info);
+    }
+    match purged {
+        Some(Ok(Some(n))) if n > 0 => log::info!("[shade] журналы прежних версий удалены: {n}"),
+        Some(Err(e)) => log::warn!("[shade] журналы прежних версий не удалены, повтор при следующем запуске: {e}"),
+        _ => {}
     }
 }
 
@@ -199,10 +274,100 @@ mod tests {
         assert_eq!(scrub("dir /Users/anna/Movies/Shade/Планёрка_1"), "dir ~/…");
         assert_eq!(
             scrub("Model file not found: /Users/anna/Library/Application Support/com.aidbeisembin.shade/models/summary/Qwen3.5-4B-Q4_K_M.gguf. Please download the model 'qwen3.5:4b' first."),
-            "Model file not found: ~/…/Qwen3.5-4B-Q4_K_M.gguf'qwen3.5:4b' first."
+            "Model file not found: ~/…/Qwen3.5-4B-Q4_K_M.gguf"
         );
-        assert_eq!(scrub("tmp \"/var/folders/vd/x/T/.tmpA/a.wav\" ok"), "tmp \"~/…/a.wav\" ok");
+        assert_eq!(scrub("tmp \"/var/folders/vd/x/T/.tmpA/audio.wav\" ok"), "tmp \"~/…/audio.wav\" ok");
         assert_eq!(scrub("no paths here"), "no paths here");
+    }
+
+    #[test]
+    fn scrub_survives_quotes_in_meeting_names() {
+        assert_eq!(scrub("saved: /Users/anna/Movies/Shade/Bob's review_2026/audio.mp4"), "saved: ~/…/audio.mp4");
+        assert_eq!(scrub("open '/Users/anna/Movies/Shade/Bob's review': No such file"), "open '~/…");
+        assert_eq!(scrub("from /Users/anna/Downloads/Разбор \"ACME\" итог.mp4"), "from ~/…");
+        assert_eq!(scrub(r#"p: Some("/Users/anna/Разбор \"ACME\" итог.mp4"), ok: true"#), r#"p: Some("~/…"), ok: true"#);
+        assert_eq!(
+            scrub(r#"["/Users/anna/Bob's/audio.mp4", "/Volumes/Диск/Оля.mp4"] end"#),
+            r#"["~/…/audio.mp4", "~/…"] end"#
+        );
+        assert_eq!(scrub("broken \"/Users/anna/Оля"), "broken \"~/…");
+    }
+
+    #[test]
+    fn scrub_drops_names_of_files_the_person_chose() {
+        assert_eq!(scrub("Starting import from /Users/anna/Downloads/ACME_layoffs.mp4"), "Starting import from ~/…");
+        assert_eq!(scrub("Validating /Users/anna/plan-2027.txt"), "Validating ~/…");
+        assert_eq!(scrub("/Users/anna/x/.checkpoints/audio_chunk_012.mp4"), "~/…/audio_chunk_012.mp4");
+    }
+
+    /// Настоящая ошибка serde цитирует значение: реплика не там, где ждали число.
+    #[test]
+    fn scrub_drops_text_quoted_by_errors() {
+        let e = serde_json::from_value::<f64>(serde_json::json!("Увольняем \"Олега\", expected в марте")).unwrap_err();
+        assert!(e.to_string().contains("Олега"));
+        assert_eq!(scrub(&format!("Failed to parse: {e}")), "Failed to parse: invalid type: string …, expected f64");
+        assert!(!scrub(&format!("Failed to parse: {e:?}")).contains("Олега"));
+        assert_eq!(
+            scrub("Processing failed for meeting_id m1: LLM API request failed with status 400 Bad Request: {\n \"message\": \"Увольняем Олега\"\n}"),
+            "Processing failed for meeting_id m1: LLM API request failed with status 400 Bad Request: …"
+        );
+        assert_eq!(scrub("Download failed with status: 503"), "Download failed with status: 503");
+    }
+
+    fn file_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> =
+            fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn old_logs_are_purged_once() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["shade.log", "shade.1.log", "shade.2.log", "другой.log"] {
+            fs::write(dir.path().join(name), "Увольняем Олега").unwrap();
+        }
+        assert_eq!(purge_old_logs(dir.path()).unwrap(), Some(3));
+        assert_eq!(file_names(dir.path()), vec![PURGED_MARK, "другой.log"]);
+        // Второй запуск: свежий журнал остаётся
+        RotatingFile::open(dir.path()).unwrap().write_line("свежая строка").unwrap();
+        assert_eq!(purge_old_logs(dir.path()).unwrap(), None);
+        assert_eq!(fs::read_to_string(dir.path().join(LOG_FILE)).unwrap(), "свежая строка\n");
+    }
+
+    #[test]
+    fn purge_on_a_new_computer_only_leaves_a_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("Library/Logs/x");
+        assert_eq!(purge_old_logs(&logs).unwrap(), Some(0));
+        assert_eq!(file_names(&logs), vec![PURGED_MARK]);
+    }
+
+    /// Папка не даёт удалить файл: он обнуляется, текста не остаётся. Отметка в такую папку не
+    /// пишется, следующий запуск повторит.
+    #[cfg(unix)]
+    #[test]
+    fn purge_empties_what_it_cannot_delete_and_retries() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(LOG_FILE), "Увольняем Олега").unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).unwrap();
+        let first = purge_old_logs(dir.path());
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(first.is_err());
+        assert_eq!(fs::read_to_string(dir.path().join(LOG_FILE)).unwrap(), "");
+        assert_eq!(purge_old_logs(dir.path()).unwrap(), Some(1));
+        assert_eq!(purge_old_logs(dir.path()).unwrap(), None);
+    }
+
+    /// Файл заперт целиком (вместо него папка): ошибка, отметки нет, остальные журналы удалены.
+    #[test]
+    fn purge_failure_leaves_no_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(LOG_FILE)).unwrap();
+        fs::write(dir.path().join("shade.1.log"), "Увольняем Олега").unwrap();
+        assert!(purge_old_logs(dir.path()).is_err());
+        assert_eq!(file_names(dir.path()), vec![LOG_FILE]);
     }
 
     #[test]
@@ -213,11 +378,7 @@ mod tests {
         for _ in 0..(3 * 1100) {
             f.write_line(&line).unwrap();
         }
-        let mut names: Vec<String> = fs::read_dir(dir.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
+        let names = file_names(dir.path());
         assert_eq!(names, vec!["shade.1.log", "shade.2.log", "shade.log"]);
         for n in &names {
             assert!(fs::metadata(dir.path().join(n)).unwrap().len() <= MAX_BYTES);
@@ -230,43 +391,5 @@ mod tests {
         assert!(!goes_to_file("app_lib::summary::service", Level::Debug));
         assert!(!goes_to_file("sqlx::query", Level::Info));
         assert!(goes_to_file("reqwest::connect", Level::Warn));
-    }
-
-    /// Строки журнала не печатают текст, название встречи, ответ модели или облака.
-    /// Ищет в исходниках макросы журнала уровня info и выше, которые подставляют такие переменные.
-    #[test]
-    fn no_meeting_text_in_logs() {
-        let re = Regex::new(
-            r#"(?:\b(?:info|warn|error|log_info|log_warn|log_error)!|log::(?:info|warn|error)!|tracing::(?:info|warn|error)!)\s*\((?s:.)*?\)\s*;"#,
-        )
-        .unwrap();
-        let bad_arg = Regex::new(
-            r#"(?:,\s*|\{)(?:&?(?:text|transcript|final_text|transcript_text|meeting_title|response_text|prompt|user_prompt|system_prompt|markdown|content|notification\.title|notification\.body|title|body|meeting_details\.title|&meeting_details\.title))\s*(?:[,)}]|:)"#,
-        )
-        .unwrap();
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut offenders = Vec::new();
-        let mut stack = vec![root];
-        while let Some(dir) = stack.pop() {
-            for entry in fs::read_dir(&dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    stack.push(path);
-                    continue;
-                }
-                let name = path.to_string_lossy().to_string();
-                if !name.ends_with(".rs") || name.ends_with("_tests.rs") || name.contains("recording_saver_old") {
-                    continue;
-                }
-                let src = fs::read_to_string(&path).unwrap();
-                for m in re.find_iter(&src) {
-                    if bad_arg.is_match(m.as_str()) {
-                        let line = src[..m.start()].lines().count() + 1;
-                        offenders.push(format!("{}:{}", name.rsplit("/src/").next().unwrap_or(&name), line));
-                    }
-                }
-            }
-        }
-        assert!(offenders.is_empty(), "строки журнала с текстом встречи: {offenders:?}");
     }
 }

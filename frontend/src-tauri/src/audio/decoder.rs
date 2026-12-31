@@ -352,12 +352,11 @@ fn convert_to_wav_with_ffmpeg(
         .map_err(|e| anyhow!("Failed to wait for ffmpeg process: {}", e))?;
 
     let stderr_text = String::from_utf8_lossy(&output.stderr);
-    debug!("FFmpeg stderr: {}", stderr_text);
-
     if !output.status.success() {
+        // Вывод ffmpeg не пишем: в нём заголовок и имя импортированного файла
         error!(
-            "FFmpeg conversion failed (exit code: {}): {}",
-            output.status, stderr_text
+            "FFmpeg conversion failed ({}), stderr {} chars",
+            output.status, stderr_text.chars().count()
         );
         return Err(anyhow!(
             "FFmpeg conversion failed with exit code: {}. \

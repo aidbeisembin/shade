@@ -92,6 +92,7 @@ describe('отправка событий', () => {
     const { d } = deps();
     expect(statsBody('app_recording_started', '0.5.0', d, { model: 'gigaam' }).props).toEqual({ macos: '14.5', model: 'gigaam' });
     expect(statsBody('app_recording_started', '0.5.0', d, { model: 'whisper-turbo' }).props).toEqual({ macos: '14.5', model: 'whisper-turbo' });
+    expect(statsBody('app_recording_started', '0.5.0', d, { model: 'tinyasr' }).props).toEqual({ macos: '14.5', model: 'tinyasr' });
     // имя файла модели или путь не уходят
     const raw = '/Users/anna/models/ggml-custom.bin' as never;
     expect(statsBody('app_recording_started', '0.5.0', d, { model: raw }).props).toEqual({ macos: '14.5', model: 'other' });

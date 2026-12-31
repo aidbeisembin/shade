@@ -12,19 +12,24 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 // ============================================================================
 
 /// Движок распознавания. Для записи это то, что выбрала проверка перед стартом: при
-/// недоступной GigaAM запись идёт на замене, и выгружать после записи надо именно её.
+/// недоступной модели запись идёт на замене, и выгружать после записи надо именно её.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EngineKind {
     Whisper,
     Parakeet,
     Gigaam,
+    /// «Лёгкая» (tinyasr_engine/light.rs).
+    Tinyasr,
 }
 
 impl EngineKind {
-    /// Из `transcript_settings.provider`: всё незнакомое идёт на Whisper, как в оригинале.
-    pub fn from_provider(provider: &str) -> Self {
+    /// Из настройки или вызова интерфейса: всё незнакомое идёт на Whisper, как в оригинале.
+    /// «Лёгкая» записана как GigaAM с именем модели TinyASR (почему: `tinyasr_engine/light.rs`).
+    pub fn of(provider: &str, model: Option<&str>) -> Self {
         match provider {
             "parakeet" => EngineKind::Parakeet,
+            crate::tinyasr_engine::light::TINYASR_PROVIDER => EngineKind::Tinyasr,
+            crate::gigaam_engine::GIGAAM_PROVIDER if model == Some(crate::tinyasr_engine::TINYASR_MODEL_NAME) => EngineKind::Tinyasr,
             crate::gigaam_engine::GIGAAM_PROVIDER => EngineKind::Gigaam,
             _ => EngineKind::Whisper,
         }
@@ -36,6 +41,7 @@ impl EngineKind {
             EngineKind::Whisper => "localWhisper",
             EngineKind::Parakeet => "parakeet",
             EngineKind::Gigaam => crate::gigaam_engine::GIGAAM_PROVIDER,
+            EngineKind::Tinyasr => crate::tinyasr_engine::light::TINYASR_PROVIDER,
         }
     }
 }
@@ -56,34 +62,60 @@ pub fn clear_live_engine_kind() {
     set_live_engine_kind(None);
 }
 
-/// Решение, на каком движке пойдёт запись, если выбрана GigaAM. Чистая функция: проверки
-/// готовности делает вызывающий и только по нужде (Whisper проверяется, лишь если GigaAM не
-/// готова). При сомнении запись идёт: на Whisper, если есть скачанная модель, иначе на Parakeet.
-/// Ни одного движка: ошибка с причиной GigaAM (её человек и чинит).
-pub fn choose_gigaam_or_fallback(
-    gigaam: Result<(), String>,
-    whisper_ready: impl FnOnce() -> bool,
-    parakeet_ready: impl FnOnce() -> bool,
-) -> Result<(EngineKind, Option<String>), String> {
-    let reason = match gigaam {
-        Ok(()) => return Ok((EngineKind::Gigaam, None)),
-        Err(reason) => reason,
-    };
-    if whisper_ready() {
-        return Ok((EngineKind::Whisper, Some(reason)));
+/// Чем заменить модель, которая не готова.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fallback {
+    Gigaam,
+    /// Whisper Turbo или другая, кроме самых маленьких.
+    Whisper,
+    Tinyasr,
+    Parakeet,
+    /// Whisper Tiny или Base: ошибается в трети слов, лучше только чем ничего.
+    WeakWhisper,
+}
+
+impl Fallback {
+    fn kind(self) -> EngineKind {
+        match self {
+            Fallback::Gigaam => EngineKind::Gigaam,
+            Fallback::Whisper | Fallback::WeakWhisper => EngineKind::Whisper,
+            Fallback::Tinyasr => EngineKind::Tinyasr,
+            Fallback::Parakeet => EngineKind::Parakeet,
+        }
     }
-    if parakeet_ready() {
-        return Ok((EngineKind::Parakeet, Some(reason)));
+}
+
+/// Порядок замены GigaAM и «Лёгкой», по точности (docs/case/metrics.md, «Маленькие модели»).
+/// GigaAM понимает только русский, TinyASR русский и английский.
+pub fn fallback_order(wanted: EngineKind, language: Option<&str>) -> Vec<Fallback> {
+    let mut order = Vec::new();
+    if wanted == EngineKind::Tinyasr && language == Some("ru") {
+        order.push(Fallback::Gigaam);
     }
-    Err(format!("{} No other speech model is downloaded.", reason))
+    order.push(Fallback::Whisper);
+    if wanted != EngineKind::Tinyasr && crate::tinyasr_engine::light::covers(language) {
+        order.push(Fallback::Tinyasr);
+    }
+    order.extend([Fallback::Parakeet, Fallback::WeakWhisper]);
+    order
+}
+
+/// Whisper, на которой настоящую встречу лучше не вести.
+fn is_weak_whisper(name: &str) -> bool {
+    name.starts_with("tiny") || name.starts_with("base")
+}
+
+/// Берёт ли TinyASR запись, если выбрана Whisper: выбранной модели нет, другой пригодной Whisper тоже.
+pub fn tinyasr_covers_whisper(downloaded: &[&str], chosen: &str) -> bool {
+    !downloaded.iter().any(|name| *name == chosen || !is_weak_whisper(name))
 }
 
 /// Модель Whisper, которой GigaAM заменяется: turbo по умолчанию, иначе любая скачанная.
 const FALLBACK_WHISPER_MODEL: &str = "large-v3-turbo-q5_0";
 
-/// Загружает Whisper для замены GigaAM, не глядя на настройку движка. `false`: ни одной
-/// скачанной модели или ядро её не загрузило.
-async fn load_fallback_whisper() -> bool {
+/// Загружает Whisper для замены GigaAM, не глядя на настройку движка. `weak`: годятся и самые
+/// маленькие. `false`: ни одной скачанной модели или ядро её не загрузило.
+async fn load_fallback_whisper(weak: bool) -> bool {
     if let Err(e) = crate::whisper_engine::commands::whisper_init().await {
         warn!("Fallback Whisper: engine init failed: {}", e);
         return false;
@@ -105,7 +137,7 @@ async fn load_fallback_whisper() -> bool {
     };
     let available: Vec<_> = models
         .iter()
-        .filter(|m| matches!(m.status, crate::whisper_engine::ModelStatus::Available))
+        .filter(|m| matches!(m.status, crate::whisper_engine::ModelStatus::Available) && (weak || !is_weak_whisper(&m.name)))
         .collect();
     let Some(model) = available
         .iter()
@@ -129,41 +161,81 @@ async fn load_fallback_whisper() -> bool {
     }
 }
 
-/// Проверка GigaAM перед записью с заменой на Whisper или Parakeet. О замене интерфейс узнаёт
-/// событием `transcription-engine-fallback` (from, to, kind, reason): запись идёт, человек видит причину.
-async fn validate_gigaam_with_fallback<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    info!("🔍 Validating GigaAM model...");
-    let gigaam = crate::gigaam_engine::commands::gigaam_validate_model_ready().await;
-    let kind_of_problem = gigaam.as_ref().err().map(|e| e.kind());
-    let gigaam = gigaam.map(|_| ()).map_err(|e| e.to_string());
-
-    let mut whisper_loaded = false;
-    let mut parakeet_loaded = false;
-    // Проверки замены асинхронные: сначала готовим их результат, но только при отказе GigaAM
-    if gigaam.is_err() {
-        whisper_loaded = load_fallback_whisper().await;
-        if !whisper_loaded {
-            parakeet_loaded = crate::parakeet_engine::commands::parakeet_init().await.is_ok()
-                && crate::parakeet_engine::commands::parakeet_validate_model_ready().await.is_ok();
+async fn load_fallback(fallback: Fallback) -> bool {
+    match fallback {
+        Fallback::Gigaam => crate::gigaam_engine::commands::gigaam_validate_model_ready().await.is_ok(),
+        Fallback::Whisper => load_fallback_whisper(false).await,
+        Fallback::WeakWhisper => load_fallback_whisper(true).await,
+        Fallback::Tinyasr => crate::tinyasr_engine::light::load().await.map_err(|e| warn!("Fallback TinyASR: {}", e)).is_ok(),
+        Fallback::Parakeet => {
+            crate::parakeet_engine::commands::parakeet_init().await.is_ok()
+                && crate::parakeet_engine::commands::parakeet_validate_model_ready().await.is_ok()
         }
     }
-    let (kind, fallback_reason) = choose_gigaam_or_fallback(gigaam, || whisper_loaded, || parakeet_loaded)?;
-    if let Some(reason) = fallback_reason {
-        warn!("GigaAM is not ready ({}), recording uses {:?}", reason, kind);
-        let _ = app.emit(
-            "transcription-engine-fallback",
-            serde_json::json!({
-                "from": crate::gigaam_engine::GIGAAM_PROVIDER,
-                "to": kind.provider(),
-                "kind": kind_of_problem.unwrap_or("load_failed"),
-                "reason": reason,
-            }),
-        );
+}
+
+/// Проверка GigaAM или «Лёгкой» перед записью. Модель не готова: запись идёт на первой пригодной
+/// замене. Ни одного движка: ошибка с причиной выбранной модели (её человек и чинит).
+async fn validate_with_fallback<R: Runtime>(app: &AppHandle<R>, wanted: EngineKind) -> Result<(), String> {
+    info!("🔍 Validating {:?} model...", wanted);
+    let problem = if wanted == EngineKind::Tinyasr {
+        let kind = match crate::tinyasr_engine::downloaded_dir().await {
+            Some(_) => "load_failed",
+            None => "missing",
+        };
+        crate::tinyasr_engine::light::load().await.err().map(|reason| (kind, reason))
     } else {
-        info!("✅ GigaAM model is ready");
+        crate::gigaam_engine::commands::gigaam_validate_model_ready().await.err().map(|e| (e.kind(), e.to_string()))
+    };
+    let Some((kind, reason)) = problem else {
+        info!("✅ {:?} model is ready", wanted);
+        set_live_engine_kind(Some(wanted));
+        return Ok(());
+    };
+    let language = crate::get_language_preference_internal();
+    for fallback in fallback_order(wanted, language.as_deref()) {
+        if load_fallback(fallback).await {
+            use_instead(app, wanted, fallback.kind(), kind, &reason);
+            return Ok(());
+        }
     }
-    set_live_engine_kind(Some(kind));
-    Ok(())
+    Err(format!("{} No other speech model is downloaded.", reason))
+}
+
+/// Запись идёт на замене. Интерфейс узнаёт об этом событием `transcription-engine-fallback`
+/// (from, to, kind, reason): человек видит причину.
+fn use_instead<R: Runtime>(app: &AppHandle<R>, wanted: EngineKind, used: EngineKind, kind: &str, reason: &str) {
+    warn!("{:?} is not ready ({}), recording uses {:?}", wanted, reason, used);
+    let _ = app.emit(
+        "transcription-engine-fallback",
+        serde_json::json!({ "from": wanted.provider(), "to": used.provider(), "kind": kind, "reason": reason }),
+    );
+    set_live_engine_kind(Some(used));
+}
+
+/// Выбрана Whisper, а её ещё нет (качается): пока распознаёт TinyASR. `false`: всё как раньше.
+async fn tinyasr_instead_of_whisper<R: Runtime>(app: &AppHandle<R>, chosen: &str) -> bool {
+    use crate::whisper_engine::ModelStatus;
+    let engine = crate::whisper_engine::commands::WHISPER_ENGINE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().cloned();
+    let Some(engine) = engine else { return false };
+    let models = engine.discover_models().await.unwrap_or_default();
+    let ready: Vec<_> = models.iter().filter(|m| matches!(m.status, ModelStatus::Available)).map(|m| m.name.as_str()).collect();
+    let language = crate::get_language_preference_internal();
+    if !tinyasr_covers_whisper(&ready, chosen) || !crate::tinyasr_engine::light::can_replace(language.as_deref()).await {
+        return false;
+    }
+    if let Err(e) = crate::tinyasr_engine::light::load().await {
+        warn!("TinyASR instead of Whisper: {}", e);
+        return false;
+    }
+    let status = models.iter().find(|m| m.name == chosen).map(|m| &m.status);
+    let kind = match status {
+        Some(ModelStatus::Downloading { .. }) => "downloading",
+        Some(ModelStatus::Corrupted { .. }) => "damaged",
+        _ => "missing",
+    };
+    use_instead(app, EngineKind::Whisper, EngineKind::Tinyasr, kind, &format!("Whisper model '{}' is not ready", chosen));
+    true
 }
 
 // ============================================================================
@@ -175,6 +247,7 @@ pub enum TranscriptionEngine {
     Whisper(Arc<crate::whisper_engine::WhisperEngine>),  // Direct access (backward compat)
     Parakeet(Arc<crate::parakeet_engine::ParakeetEngine>), // Direct access (backward compat)
     Gigaam(Arc<crate::gigaam_engine::GigaamEngine>),       // Russian, ONNX (Shade)
+    Tinyasr(Arc<tinyasr::Models>),                         // Russian and English, 32 MB (Shade)
     Provider(Arc<dyn TranscriptionProvider>),  // Trait-based (preferred for new code)
 }
 
@@ -185,6 +258,7 @@ impl TranscriptionEngine {
             Self::Whisper(engine) => engine.is_model_loaded().await,
             Self::Parakeet(engine) => engine.is_model_loaded().await,
             Self::Gigaam(engine) => engine.is_model_loaded().await,
+            Self::Tinyasr(_) => true,
             Self::Provider(provider) => provider.is_model_loaded().await,
         }
     }
@@ -195,6 +269,7 @@ impl TranscriptionEngine {
             Self::Whisper(engine) => engine.get_current_model().await,
             Self::Parakeet(engine) => engine.get_current_model().await,
             Self::Gigaam(engine) => engine.get_current_model().await,
+            Self::Tinyasr(_) => Some(crate::tinyasr_engine::TINYASR_MODEL_NAME.to_string()),
             Self::Provider(provider) => provider.get_current_model().await,
         }
     }
@@ -205,6 +280,7 @@ impl TranscriptionEngine {
             Self::Whisper(_) => "Whisper (direct)",
             Self::Parakeet(_) => "Parakeet (direct)",
             Self::Gigaam(_) => "GigaAM (direct)",
+            Self::Tinyasr(_) => "TinyASR (direct)",
             Self::Provider(provider) => provider.provider_name(),
         }
     }
@@ -261,6 +337,9 @@ pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) 
                     init_error
                 ));
             }
+            if tinyasr_instead_of_whisper(app, &config.model).await {
+                return Ok(());
+            }
 
             // Call the whisper validation command with config support
             match crate::whisper_engine::commands::whisper_validate_model_ready_with_config(app).await {
@@ -300,7 +379,7 @@ pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) 
                 }
             }
         }
-        crate::gigaam_engine::GIGAAM_PROVIDER => validate_gigaam_with_fallback(app).await,
+        crate::gigaam_engine::GIGAAM_PROVIDER => validate_with_fallback(app, EngineKind::of(&config.provider, Some(&config.model))).await,
         other => {
             warn!("❌ Unsupported transcription provider for local recording: {}", other);
             Err(format!(
@@ -347,6 +426,14 @@ pub async fn get_or_init_transcription_engine<R: Runtime>(
             }
         }
     };
+
+    // Проверка перед записью выбрала TinyASR: свою или вместо модели, которая ещё качается
+    if live_engine_kind() == Some(EngineKind::Tinyasr) {
+        info!("Using TinyASR transcription engine");
+        return crate::tinyasr_engine::light::live()
+            .map(TranscriptionEngine::Tinyasr)
+            .ok_or_else(|| "TinyASR was not loaded before recording. This should not happen.".to_string());
+    }
 
     // Initialize the appropriate engine based on provider
     match config.provider.as_str() {
@@ -410,7 +497,7 @@ pub async fn get_or_init_transcription_engine<R: Runtime>(
                     info!("🦜 GigaAM not ready, using fallback Parakeet engine");
                     Ok(TranscriptionEngine::Parakeet(engine))
                 }
-                None => Err("GigaAM was not validated before recording. This should not happen.".to_string()),
+                Some(EngineKind::Tinyasr) | None => Err("GigaAM was not validated before recording. This should not happen.".to_string()),
             }
         }
         "localWhisper" | _ => {
@@ -649,38 +736,52 @@ mod tests {
 
     #[test]
     fn provider_maps_to_engine_kind() {
-        assert_eq!(EngineKind::from_provider("gigaam"), EngineKind::Gigaam);
-        assert_eq!(EngineKind::from_provider("parakeet"), EngineKind::Parakeet);
-        assert_eq!(EngineKind::from_provider("localWhisper"), EngineKind::Whisper);
+        assert_eq!(EngineKind::of("gigaam", None), EngineKind::Gigaam);
+        assert_eq!(EngineKind::of("gigaam", Some("gigaam-v3-e2e-rnnt")), EngineKind::Gigaam);
+        assert_eq!(EngineKind::of("parakeet", None), EngineKind::Parakeet);
+        assert_eq!(EngineKind::of("localWhisper", Some("tiny")), EngineKind::Whisper);
         // Незнакомое (облачные провайдеры оригинала) уходит на Whisper, как раньше
-        assert_eq!(EngineKind::from_provider("deepgram"), EngineKind::Whisper);
-        for kind in [EngineKind::Whisper, EngineKind::Parakeet, EngineKind::Gigaam] {
-            assert_eq!(EngineKind::from_provider(kind.provider()), kind);
+        assert_eq!(EngineKind::of("deepgram", None), EngineKind::Whisper);
+        for kind in [EngineKind::Whisper, EngineKind::Parakeet, EngineKind::Gigaam, EngineKind::Tinyasr] {
+            assert_eq!(EngineKind::of(kind.provider(), None), kind);
         }
     }
 
+    /// Откат на прежнюю версию: она смотрит только на provider и видит знакомую GigaAM.
     #[test]
-    fn gigaam_ready_is_used_without_checking_others() {
-        let r = choose_gigaam_or_fallback(Ok(()), || panic!("whisper not checked"), || panic!("parakeet not checked"));
-        assert_eq!(r, Ok((EngineKind::Gigaam, None)));
+    fn light_model_is_stored_as_gigaam() {
+        assert_eq!(EngineKind::of("gigaam", Some(crate::tinyasr_engine::TINYASR_MODEL_NAME)), EngineKind::Tinyasr);
     }
 
     #[test]
-    fn missing_or_damaged_gigaam_falls_back_to_whisper_with_reason() {
-        let r = choose_gigaam_or_fallback(Err("GigaAM model files are damaged".into()), || true, || panic!("not needed"));
-        assert_eq!(r, Ok((EngineKind::Whisper, Some("GigaAM model files are damaged".to_string()))));
+    fn gigaam_is_replaced_by_the_most_accurate_ready_model() {
+        use Fallback::*;
+        for lang in ["ru", "en", "ru-en"] {
+            assert_eq!(fallback_order(EngineKind::Gigaam, Some(lang)), [Whisper, Tinyasr, Parakeet, WeakWhisper], "{lang}");
+        }
+        // Язык, которого TinyASR не понимает
+        for lang in [None, Some("auto"), Some("de")] {
+            assert_eq!(fallback_order(EngineKind::Gigaam, lang), [Whisper, Parakeet, WeakWhisper], "{lang:?}");
+        }
+    }
+
+    /// Файлы «Лёгкой» удалены или повреждены: запись идёт на другой модели.
+    #[test]
+    fn light_model_is_replaced_too() {
+        use Fallback::*;
+        assert_eq!(fallback_order(EngineKind::Tinyasr, Some("ru")), [Gigaam, Whisper, Parakeet, WeakWhisper]);
+        assert_eq!(fallback_order(EngineKind::Tinyasr, Some("en")), [Whisper, Parakeet, WeakWhisper]);
     }
 
     #[test]
-    fn without_whisper_falls_back_to_parakeet() {
-        let r = choose_gigaam_or_fallback(Err("GigaAM model is not downloaded".into()), || false, || true);
-        assert_eq!(r.unwrap().0, EngineKind::Parakeet);
-    }
-
-    #[test]
-    fn no_engine_at_all_is_an_error_with_the_gigaam_reason() {
-        let r = choose_gigaam_or_fallback(Err("GigaAM model is not downloaded.".into()), || false, || false);
-        let e = r.unwrap_err();
-        assert!(e.contains("GigaAM model is not downloaded"), "{e}");
+    fn tinyasr_works_while_whisper_downloads() {
+        // Скачан только определитель языка: на Whisper Tiny встречу не ведём
+        assert!(tinyasr_covers_whisper(&["tiny"], "large-v3-turbo-q5_0"));
+        assert!(tinyasr_covers_whisper(&[], "large-v3-turbo-q5_0"));
+        // Выбранная или другая пригодная есть: как раньше
+        assert!(!tinyasr_covers_whisper(&["tiny", "large-v3-turbo-q5_0"], "large-v3-turbo-q5_0"));
+        assert!(!tinyasr_covers_whisper(&["medium"], "large-v3-turbo-q5_0"));
+        // Whisper Tiny выбрана человеком: его выбор
+        assert!(!tinyasr_covers_whisper(&["tiny"], "tiny"));
     }
 }

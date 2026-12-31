@@ -248,7 +248,7 @@ pub async fn generate_with_builtin(
 
     // Parse response
     let response: Response = serde_json::from_str(&response_json)
-        .with_context(|| format!("Failed to parse response: {}", response_json))?;
+        .with_context(|| format!("Failed to parse response ({} bytes)", response_json.len()))?;
 
     match response {
         Response::Response { text, error } => {

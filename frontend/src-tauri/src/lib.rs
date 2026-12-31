@@ -50,10 +50,13 @@ pub mod onboarding;
 pub mod openai;
 pub mod anthropic;
 pub mod gigaam_engine;
+pub mod tinyasr_engine;
 pub mod groq;
 pub mod openrouter;
 pub mod parakeet_engine;
 pub mod shade_diag;
+#[cfg(test)]
+mod shade_diag_guard;
 pub mod state;
 pub mod summary;
 pub mod tray;
@@ -152,12 +155,11 @@ async fn start_recording<R: Runtime>(
     system_device_name: Option<String>,
     meeting_name: Option<String>,
 ) -> Result<(), String> {
-    log_info!("🔥 CALLED start_recording with meeting: {:?}", meeting_name);
     log_info!(
-        "📋 Backend received parameters - mic: {:?}, system: {:?}, meeting: {:?}",
+        "🔥 CALLED start_recording - mic: {:?}, system: {:?}, meeting named: {}",
         mic_device_name,
         system_device_name,
-        meeting_name
+        meeting_name.is_some()
     );
 
     if is_recording().await {
@@ -373,8 +375,8 @@ async fn start_recording_with_devices_and_meeting<R: Runtime>(
     system_device_name: Option<String>,
     meeting_name: Option<String>,
 ) -> Result<(), String> {
-    log_info!("🚀 CALLED start_recording_with_devices_and_meeting - Mic: {:?}, System: {:?}, Meeting: {:?}",
-             mic_device_name, system_device_name, meeting_name);
+    log_info!("🚀 CALLED start_recording_with_devices_and_meeting - Mic: {:?}, System: {:?}, Meeting named: {}",
+             mic_device_name, system_device_name, meeting_name.is_some());
 
     // Clone meeting_name for notification use later
     let meeting_name_for_notification = meeting_name.clone();
@@ -382,19 +384,15 @@ async fn start_recording_with_devices_and_meeting<R: Runtime>(
     // Call the recording module functions that support meeting names
     let recording_result = match (mic_device_name.clone(), system_device_name.clone()) {
         (None, None) => {
-            log_info!(
-                "No devices specified, starting with defaults and meeting: {:?}",
-                meeting_name
-            );
+            log_info!("No devices specified, starting with defaults");
             audio::recording_commands::start_recording_with_meeting_name(app.clone(), meeting_name)
                 .await
         }
         _ => {
             log_info!(
-                "Starting with specified devices: mic={:?}, system={:?}, meeting={:?}",
+                "Starting with specified devices: mic={:?}, system={:?}",
                 mic_device_name,
-                system_device_name,
-                meeting_name
+                system_device_name
             );
             audio::recording_commands::start_recording_with_devices_and_meeting(
                 app.clone(),
@@ -733,6 +731,13 @@ pub fn run() {
             gigaam_engine::commands::gigaam_download_model,
             gigaam_engine::commands::gigaam_cancel_download,
             gigaam_engine::commands::gigaam_delete_corrupted_model,
+            // TinyASR (черновик живого текста): загрузка и обзор модели
+            tinyasr_engine::commands::tinyasr_init,
+            tinyasr_engine::commands::tinyasr_get_available_models,
+            tinyasr_engine::commands::tinyasr_has_available_models,
+            tinyasr_engine::commands::tinyasr_download_model,
+            tinyasr_engine::commands::tinyasr_cancel_download,
+            tinyasr_engine::commands::tinyasr_delete_corrupted_model,
             // Parallel processing commands
             whisper_engine::parallel_commands::initialize_parallel_processor,
             whisper_engine::parallel_commands::start_parallel_processing,
