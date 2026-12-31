@@ -12,7 +12,7 @@
 // работа, прежний текст на месте. Остановили, закрыли окно или приложение, ошибка, пустой
 // результат: прежний текст остаётся. Итоги не пересчитываются сами: после успеха окно
 // предлагает «Обновить итоги», решает человек. Вариант в окне не меняет настройки.
-// Нет модели варианта: окно говорит это словами и предлагает скачать (lib/speech-model.ts),
+// Нет модели варианта: окно называет её и предлагает скачать, размер на кнопке (lib/speech-model.ts),
 // распознавание начинается после загрузки.
 
 import { isAutoRerecognizing } from '@/shade/lib/english-heard';
@@ -29,6 +29,7 @@ import { autoVariant, codeOfKind, langKind } from '@/shade/lib/speech-choice';
 import { useConfig } from '@/contexts/ConfigContext';
 import { getLang, useLang } from '@/shade/lib/lang';
 import { checkSpeechModel, ensureSpeechModel, useSpeechModel } from '@/shade/lib/speech-model';
+import { modelSize } from '@/shade/lib/model-size';
 import { engineName } from '@/shade/lib/speech-names';
 import { classifyFailure, initialVariant, isBusy, nextPhase, rerecSpec, rerecTarget, type RerecPhase } from '@/shade/lib/rerecognize';
 import { parseWords, readWords } from '@/shade/lib/speech-settings';
@@ -221,7 +222,7 @@ export function RerecognizeDialog({ open, onOpenChange, meetingId, folderPath, h
           <>
             <DialogTitle>{downloadFailed ? t('rerecDownloadFailed') : t('rerecModelMissing')}</DialogTitle>
             <DialogDescription>
-              {downloadFailed ? t('rerecDownloadFailedHint') : tf('rerecModelMissingHint', { name: engineName(spec.provider, spec.model), mb: spec.mb })}
+              {downloadFailed ? t('rerecDownloadFailedHint') : tf('rerecModelMissingHint', { name: engineName(spec.provider, spec.model) })}
             </DialogDescription>
             {phase === 'downloading' && (
               <div className="mt-4 flex items-center gap-3" role="status" aria-live="polite">
@@ -237,7 +238,7 @@ export function RerecognizeDialog({ open, onOpenChange, meetingId, folderPath, h
               </DialogClose>
               <Button size="main" onClick={download} disabled={phase === 'downloading'}>
                 <DownloadSimple />
-                {downloadFailed ? t('retry') : t('rerecDownload')}
+                {downloadFailed ? t('retry') : tf('modelDownloadSize', { size: modelSize(spec.mb) })}
               </Button>
             </DialogFooter>
           </>

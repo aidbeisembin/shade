@@ -342,20 +342,10 @@ describe('Настройки: подпись не длиннее двух стр
 
 // «Полотно текста никто не читает» (владелец 31.12.2026, docs/ui/foundations.md, «Меньше текста»).
 // Новая строка: до 80 знаков по-русски, до 90 по-английски; не влезает - число, шкала или значок.
-// LONG: строки, что были длиннее до правила. Список только убывает: сократили - вычеркнуть.
+// Исключений нет: старые длинные строки сокращены 31.12.2026.
 describe('меньше текста', () => {
-  const LONG = new Set([
-    'trashPanelHint', 'noMeetingsHint', 'blockNoMicHint', 'transcriptionLagging', 'silentNoModel',
-    'silentNoMic', 'silentUnknown', 'licensesEmpty', 'noticeCore', 'noticeTinyasr',
-    'privacyLocalNote', 'speechWordsHint', 'rerecBody', 'rerecBodyWords', 'rerecModelMissingHint',
-    'errDbLocked', 'errOllama', 'summaryErrEngineHint', 'summaryErrUnknownHint', 'statsHint',
-    'noSummaryHint', 'silentHeard',
-  ]);
   const isLong = (k: string) => texts(ruD[k]).some((s) => s.length > 80) || texts(enD[k]).some((s) => s.length > 90);
-  test('новых длинных строк нет', () => {
-    expect(keys.filter((k) => isLong(k) && !LONG.has(k))).toEqual([]);
-  });
-  test('в списке старых длинных нет уже сокращённых и удалённых', () => {
-    expect([...LONG].filter((k) => !keys.includes(k) || !isLong(k))).toEqual([]);
+  test('длинных строк нет', () => {
+    expect(keys.filter(isLong)).toEqual([]);
   });
 });
