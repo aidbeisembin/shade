@@ -314,6 +314,15 @@ impl Engine {
         self.starting = None;
     }
 
+    pub fn is_starting(&self) -> bool {
+        self.starting.is_some()
+    }
+
+    /// Плашку не удалось показать: человек её не видел, отказом это не считаем.
+    pub fn drop_pill(&mut self) {
+        self.pill = None;
+    }
+
     pub fn set_enabled(&mut self, on: bool) -> Vec<Action> {
         let mut out = Vec::new();
         if self.rules.enabled != on {
@@ -695,6 +704,16 @@ mod tests {
         assert_eq!(s.e.pill(), None);
         s.run(1);
         assert_eq!(s.e.pill(), Some("telegram"));
+    }
+
+    #[test]
+    fn pill_nobody_saw_is_not_a_miss() {
+        let mut s = Sim::new();
+        s.on(&[call(ZOOM)]).run(6);
+        s.e.drop_pill();
+        s.run(60);
+        assert!(s.e.rules().misses.is_empty());
+        assert_eq!(s.shows().len(), 1);
     }
 
     // ---- Правила человека ----

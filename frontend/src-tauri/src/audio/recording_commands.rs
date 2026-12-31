@@ -990,6 +990,11 @@ pub async fn is_recording() -> bool {
     IS_RECORDING.load(Ordering::SeqCst)
 }
 
+/// То же без async: для потока, который замечает созвон (call_detect)
+pub fn is_recording_now() -> bool {
+    IS_RECORDING.load(Ordering::SeqCst)
+}
+
 /// Get recording statistics
 pub async fn get_transcription_status() -> TranscriptionStatus {
     TranscriptionStatus {

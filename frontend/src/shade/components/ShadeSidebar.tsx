@@ -58,7 +58,7 @@ function NavLink({ item, pathname }: { item: NavItem; pathname: string }) {
 
 /** «Настройки»: открываются на главной по ?view=settings (in-place-router.tsx), выбранность по параметру. */
 function SettingsNav({ pathname }: { pathname: string }) {
-  const params = useSearchParams();
+  const params = useSearchParams()!;
   return <NavLink item={SETTINGS} pathname={params.get('view') === 'settings' ? '/settings' : pathname} />;
 }
 

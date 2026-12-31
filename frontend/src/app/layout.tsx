@@ -27,6 +27,7 @@ import { TooltipProvider as ShadeTooltipProvider } from '@/shade/components/ui/t
 import { ShadeToaster } from '@/shade/components/ShadeToaster'
 import { RecordDock } from '@/shade/components/RecordDock'
 import { SpeechKeeper } from '@/shade/components/SpeechKeeper'
+import { CallKeeper } from '@/shade/components/CallKeeper'
 import { WindowBar } from '@/shade/components/WindowBar'
 import { LaunchScreen } from '@/shade/components/LaunchScreen'
 import { ImportDialog as ShadeImportDialog } from '@/shade/components/ImportDialog'
@@ -332,6 +333,8 @@ export default function RootLayout({
                                           <RecordDock />
                                           {/* Вариант языка встреч: докачка, замена GigaAM, предложение (без разметки) */}
                                           <SpeechKeeper />
+                                          {/* Созвоны: запись по нажатию на плашку, автозапуск (без разметки) */}
+                                          <CallKeeper />
                                         </div>
                                       </div>
                                     </div>

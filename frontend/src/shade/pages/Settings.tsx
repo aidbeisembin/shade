@@ -28,6 +28,7 @@ import { MEETING_LANGUAGE_ID, MeetingLanguage, ModelChoice } from '@/shade/compo
 import { Row, Section, Segmented } from '@/shade/components/settings/kit';
 import { RecordingTab } from '@/shade/components/settings/RecordingTab';
 import { SummaryTab } from '@/shade/components/settings/SummaryTab';
+import { CallsSection } from '@/shade/components/settings/CallsSection';
 import { SpeechWords } from '@/shade/components/SpeechWords';
 import { FeedbackMorph } from '@/shade/components/feedback/FeedbackMorph';
 import { LicensesDialog } from '@/shade/components/LicensesDialog';
@@ -134,6 +135,7 @@ function GeneralTab() {
       <Section title={t('settingsSectionNotifications')}>
         <NotificationsRow />
       </Section>
+      <CallsSection />
     </>
   );
 }
@@ -220,7 +222,7 @@ function AboutTab() {
 
 function SettingsContent() {
   useLang();
-  const params = useSearchParams();
+  const params = useSearchParams()!;
   const router = useRouter();
   const fromUrl = params.get('tab');
   const initial = TABS.some((tab) => tab.value === fromUrl) ? (fromUrl as TabValue) : 'general';

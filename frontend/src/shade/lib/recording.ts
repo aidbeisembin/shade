@@ -179,17 +179,18 @@ export function useShadeRecording() {
 
   /**
    * Старт записи. systemOnly: человек сам выбрал «Записать только звук компьютера»
-   * в карточке про микрофон, проверку микрофона не повторяем.
+   * в карточке про микрофон, проверку микрофона не повторяем. Возвращает, что помешало
+   * (плашка созвона называет причину сама); 'busy': запись уже идёт или запускается.
    */
   const start = useCallback(
-    async (options: { systemOnly?: boolean } = {}) => {
-      if (recording.isRecording || recording.status === RecordingStatus.STARTING || busy || launching.current) return;
+    async (options: { systemOnly?: boolean } = {}): Promise<StartBlocker | 'busy' | null> => {
+      if (recording.isRecording || recording.status === RecordingStatus.STARTING || busy || launching.current) return 'busy';
       // «Запускаю…» с момента нажатия и до ответа ядра, без провала в покой между проверками
       // и событием recording-starting
       launching.current = true;
       setLaunchingNow(true);
       try {
-        await launch(options);
+        return await launch(options);
       } finally {
         launching.current = false;
         setLaunchingNow(false);
@@ -200,13 +201,16 @@ export function useShadeRecording() {
     [recording.isRecording, recording.status, busy, checkPermissions, handleRecordingStart],
   );
   const launch = useCallback(
-    async (options: { systemOnly?: boolean } = {}) => {
+    async (options: { systemOnly?: boolean } = {}): Promise<StartBlocker | null> => {
       setBusy('check');
       // Доступ уже подтверждён раньше: микрофон WebView не открываем (каждое открытие включает
       // обработку голоса macOS: приглушает другие приложения и может оставить встроенный
       // микрофон молчащим, mic-watch.ts). Отзыв доступа поймает ядро (verify_microphone_access)
       const knownGranted = knownMicAccess() === 'granted';
-      const checked = await checkBeforeRecording(checkPermissions, { access: !options.systemOnly && !knownGranted });
+      // Окно скрыто (запись с плашки созвона, из строки меню): WebKit не открывает микрофон невидимой
+      // странице, и проверка висела бы до показа окна. Доступ проверит ядро, дальше страховка
+      const unseen = document.visibilityState === 'hidden';
+      const checked = await checkBeforeRecording(checkPermissions, { access: !options.systemOnly && !knownGranted && !unseen });
       const problem = checked.blocker;
       const mic: MicAccess | null = checked.mic ?? (knownGranted && !options.systemOnly ? 'granted' : null);
       setBusy(null);
@@ -215,7 +219,7 @@ export function useShadeRecording() {
       // Без микрофона, но по выбору человека: модель всё равно нужна
       const blocking = options.systemOnly && isMicBlocker(problem) ? null : problem;
       setBlocker(blocking);
-      if (blocking && blocking.kind !== 'check-failed') return;
+      if (blocking && blocking.kind !== 'check-failed') return blocking;
       setMicMode(options.systemOnly ? 'system-only' : 'mic');
       // Проверить не удалось: стартуем, но первые секунды под страховкой
       setMicCheck(!options.systemOnly && mic !== 'granted' ? 'unverified' : 'confirmed');
@@ -227,12 +231,14 @@ export function useShadeRecording() {
         // но без «Записать только звук компьютера»: ядро так не умеет
         if (isMicRefusal(error)) {
           rememberMicAccess('denied');
-          setBlocker({ kind: 'mic-denied', systemAudio: false, coreRefused: true });
-          return;
+          const refused: StartBlocker = { kind: 'mic-denied', systemAudio: false, coreRefused: true };
+          setBlocker(refused);
+          return refused;
         }
         // ошибку уже записал RecordingStateContext (status ERROR); показываем её на главной
         console.error('[shade] Запись не началась:', error);
       }
+      return null;
     },
     [checkPermissions, handleRecordingStart],
   );

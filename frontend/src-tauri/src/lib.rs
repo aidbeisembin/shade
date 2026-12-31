@@ -853,6 +853,28 @@ pub fn run() {
             audio::recording_preferences::open_recordings_folder,
             shade_diag::shade_system_info,
             shade_diag::shade_show_log,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::calls_ready,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::calls_settings,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::calls_set_enabled,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::calls_unmute,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::calls_start_failed,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::calls_set_login_item,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::calls_login_offered,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::call_view,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::call_size,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::call_answer,
+            #[cfg(target_os = "macos")]
+            call_detect::runtime::call_menu,
             audio::recording_preferences::select_recording_folder,
             audio::recording_preferences::get_available_audio_backends,
             audio::recording_preferences::get_current_audio_backend,

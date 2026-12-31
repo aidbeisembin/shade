@@ -75,8 +75,16 @@ describe('отправка событий', () => {
     });
   });
 
-  test('событий ровно четыре', () => {
-    expect([...STATS_EVENTS]).toEqual(['app_started', 'app_recording_started', 'app_summary_ready', 'app_summary_failed']);
+  test('плашка созвона: только ответ из закрытого списка, программы в событии нет', () => {
+    const { d } = deps();
+    const props = (extra: object) => (statsBody('app_call_offer', '0.5.0', d, extra) as { props: object }).props;
+    for (const answer of ['shown', 'recorded', 'closed']) expect(props({ answer })).toEqual({ macos: '14.5', answer });
+    expect(props({ answer: 'zoom' })).toEqual({ macos: '14.5', answer: 'unknown' });
+    expect(props({ answer: 'shown', app: 'zoom' })).toEqual({ macos: '14.5', answer: 'shown' });
+  });
+
+  test('событий ровно пять', () => {
+    expect([...STATS_EVENTS]).toEqual(['app_started', 'app_recording_started', 'app_summary_ready', 'app_summary_failed', 'app_call_offer']);
   });
 
   test('отказ итогов: только класс из списка, сырая строка ядра не уходит', () => {

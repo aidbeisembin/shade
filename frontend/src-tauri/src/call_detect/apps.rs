@@ -13,7 +13,7 @@ pub enum Kind {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct App {
-    /// Имя для настроек и текстов (`strings.ts`, `callApps`). Хранится у человека на диске:
+    /// Имя для настроек и текстов (`lib/calls.ts`). Хранится у человека на диске:
     /// не переименовывать.
     pub id: &'static str,
     pub kind: Kind,

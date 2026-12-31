@@ -851,7 +851,7 @@ function HomeView({ finish, onStart, blocker, onDismissBlocker, startError, reco
 
 function HomeContent() {
   const rec = useRecordingControls();
-  const params = useSearchParams();
+  const params = useSearchParams()!;
   // Встреча открывается здесь же, по ?id= (open-meeting.ts, in-place-router.tsx)
   const meetingId = params.get('id');
   // Во время записи главная показывает транскрипт; «Назад» переключает на список, запись идёт дальше.
